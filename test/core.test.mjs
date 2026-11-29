@@ -5967,7 +5967,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   const coreSrcRelay = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
   ok("relay: bounds check precedes signing in the executor",
     coreSrcRelay.indexOf("checkRelayStepBounds(route, step, item, wallet.address)") > -1
-    && coreSrcRelay.indexOf("checkRelayStepBounds(route, step, item, wallet.address)") < coreSrcRelay.indexOf("const tx = await broadcastEvmTxRotated(wallet, fromKey, txReq);", coreSrcRelay.indexOf("executeRelaySwapRoute")));
+    && coreSrcRelay.indexOf("checkRelayStepBounds(route, step, item, wallet.address)") < coreSrcRelay.indexOf("const tx = await broadcastEvmTxRotated(wallet, fromKey, txReq, { prepared: opts.preparedFor ? opts.preparedFor(step, item, n) : null });", coreSrcRelay.indexOf("executeRelaySwapRoute")));
 
   // Review-sheet intent: the router is named and the fee is its own
   // clause — the same sentence shape LI.FI routes produce. The fee
@@ -25891,7 +25891,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
       core28.includes('if (route.provider === "wrap") return executeWrapSwapRoute(wallet, route, progress);')
       && core28.includes("const w = await getWrapSwapRoute(planArgs); if (w) routes.push(w);"));
     ok("wrap28: every EVM executor broadcasts through the rotated fleet (relay, across, openocean, mayan, chainflip, 1click, send, wrap)",
-      core28.includes("const tx = await broadcastEvmTxRotated(wallet, fromKey, txReq);")
+      core28.includes("const tx = await broadcastEvmTxRotated(wallet, fromKey, txReq, { prepared: opts.preparedFor ? opts.preparedFor(step, item, n) : null });")
       && core28.includes("const depTx = await broadcastEvmTxRotated(wallet, fromKey, txReq);")
       && core28.includes("const swapTx = await broadcastEvmTxRotated(wallet, fromKey, txReq);")
       && core28.includes('encodeFunctionData("approve", [MAYAN_FORWARDER, need])')
@@ -26059,7 +26059,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
 
     // (e) Source pins: the step path's waits are the raced ones.
     ok("hangfix: simulation and the broadcast offers run through the budget races",
-      core29.includes("raceAttemptTimeout(provider.call(call), EVM_STEP_CALL_TIMEOUT_MS)")
+      core29.includes("raceAttemptTimeout(p.call(call), Math.min(attemptMs, remaining))")
       && core29.includes("raceEndpointAttempts(offers, staggerMs)")
       && core29.includes("deadlineMs: EVM_SETTLE_BUDGET_MS"));
 
@@ -26134,6 +26134,158 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
       FetchRequest.registerGetUrl(defaultGetUrl29);
     }
   } finally { clearInterval(keepAlive29); }
+}
+
+// ============ 2026-11-29 slow-connection repair: hedged simulate/populate + review-time preparation ============
+// The owner's NODE→ETH Relay swap died AGAIN on his phone with
+// the honest step-timeout: the pre-fix simulate asked only two
+// endpoints in sequence (both hung → dead at ~24 s, three
+// healthy fleet endpoints never asked), and the populate loop's
+// per-attempt race equalled its whole 30 s budget (one hanging
+// endpoint consumed everything). A deterministic estimateGas
+// refusal was also retried across the fleet and then MASKED as
+// a timeout. These pins hold the repair: simulate and populate
+// race the fleet, a chain verdict ends the race as itself, and
+// a review-time population is consumed only while its nonce is
+// still the chain's next.
+{
+  const {
+    simulateEvmStepOrThrow: simFix, broadcastEvmTxRotated: bcastFix,
+    broadcastSignedTxRotated: bcastSignedFix,
+    prepareEvmTxBroadcast: prepBcastFix, prepareRelaySwapExecution: prepRelayFix,
+  } = await import("../src/wallet-core.js");
+  const { ethers: ethersFix } = await import("ethers");
+  const coreFix = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  const appFix = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const keepAliveFix = setInterval(() => {}, 40);
+  try {
+    const hangFix = () => new Promise(() => {});
+    const TO_FIX = "0x4444444444444444444444444444444444444444";
+    const txReqFix = { to: TO_FIX, data: "0x12345678", value: 0n, maxFeePerGas: 100000000n, maxPriorityFeePerGas: 0n };
+
+    // (a) Simulate: two hanging endpoints no longer kill the
+    // step — the race reaches the healthy third endpoint.
+    let thirdAskedFix = false;
+    const simHangFix = { call: hangFix };
+    const simGoodFix = { call: async () => { thirdAskedFix = true; return "0x"; } };
+    const tSimFix = Date.now();
+    await simFix("arbitrum", simHangFix, txReqFix, TO_FIX, { providers: [simHangFix, simHangFix, simGoodFix], budgetMs: 4000, attemptTimeoutMs: 300, staggerMs: 40, sleepFn: async () => {} });
+    ok("slowfix: simulation races past hanging endpoints to the first that answers",
+      thirdAskedFix === true && (Date.now() - tSimFix) < 2500);
+
+    // (b) Simulate: a chain revert is a verdict — it ends the
+    // race at once and surfaces as itself, never as a timeout.
+    const revertFix = Object.assign(new Error("execution reverted: ERC20: insufficient allowance"), { code: "CALL_EXCEPTION" });
+    const simRevertFix = { call: async () => { throw revertFix; } };
+    let errSimRevFix = null; const tSimRevFix = Date.now();
+    try { await simFix("arbitrum", simRevertFix, txReqFix, TO_FIX, { providers: [simRevertFix, simHangFix], budgetMs: 4000, attemptTimeoutMs: 300, staggerMs: 400, sleepFn: async () => {} }); }
+    catch (e) { errSimRevFix = e; }
+    ok("slowfix: a simulation revert surfaces immediately as the revert, not a timeout",
+      !!errSimRevFix && !errSimRevFix.stepTimeout && (Date.now() - tSimRevFix) < 1500);
+
+    // (c) Simulate: a fleet-wide silence is still the honest
+    // step timeout, bounded by the total budget.
+    let errSimHangFix = null; const tSimHangFix = Date.now();
+    try { await simFix("arbitrum", simHangFix, txReqFix, TO_FIX, { providers: [simHangFix, simHangFix], budgetMs: 600, attemptTimeoutMs: 250, staggerMs: 40, sleepFn: async () => {} }); }
+    catch (e) { errSimHangFix = e; }
+    ok("slowfix: a silent fleet still fails as the bounded step timeout — nothing was sent",
+      !!errSimHangFix && errSimHangFix.stepTimeout === true && (Date.now() - tSimHangFix) < 3000);
+
+    // Shared fake wallet/provider kit for the broadcast pins:
+    // populate behaviour is keyed by provider identity.
+    const signerFix = new ethersFix.Wallet("0x" + "55".repeat(32));
+    const populatedFix = { to: TO_FIX, data: "0x12345678", value: 0n, nonce: 0, gasLimit: 50000n, chainId: 42161, maxFeePerGas: 100000000n, maxPriorityFeePerGas: 0n, type: 2 };
+    const mkWalletFix = (popByProv) => ({
+      address: signerFix.address,
+      connect: (p) => ({ populateTransaction: async (tx) => popByProv(p, tx) }),
+      signTransaction: (tx) => signerFix.signTransaction(tx),
+    });
+    const goodProvFix = () => ({
+      broadcastTransaction: async (raw) => ({ hash: ethersFix.Transaction.from(raw).hash }),
+      getTransactionReceipt: async () => ({ status: 1, blockNumber: 100 }),
+      getTransactionCount: async () => 0,
+    });
+
+    // (d) Populate: the first endpoint hangs forever; the
+    // second populates and the send completes — pre-fix the
+    // hang consumed the whole 30 s budget.
+    const pHangFix = { broadcastTransaction: hangFix, getTransactionReceipt: hangFix, getTransactionCount: hangFix };
+    const pGoodFix = goodProvFix();
+    const walletPopFix = mkWalletFix((p) => (p === pHangFix ? hangFix() : { ...populatedFix }));
+    const tPopFix = Date.now();
+    const sentFix = await bcastFix(walletPopFix, "arbitrum", txReqFix, { providers: [pHangFix, pGoodFix], staggerMs: 40, sleepFn: async () => {} });
+    ok("slowfix: population races past a hanging endpoint and the send completes",
+      !!sentFix && !!sentFix.hash && (Date.now() - tPopFix) < 8000);
+
+    // (e) Populate: a deterministic refusal (the account cannot
+    // pay) stops the fleet at once and surfaces as itself.
+    let secondPopFix = false;
+    const fundsErrFix = new Error("insufficient funds for gas * price + value");
+    const pFunds1Fix = goodProvFix(); const pFunds2Fix = goodProvFix();
+    const walletFundsFix = mkWalletFix((p) => { if (p === pFunds2Fix) secondPopFix = true; throw fundsErrFix; });
+    let errFundsFix = null; const tFundsFix = Date.now();
+    try { await bcastFix(walletFundsFix, "arbitrum", txReqFix, { providers: [pFunds1Fix, pFunds2Fix], staggerMs: 400 }); }
+    catch (e) { errFundsFix = e; }
+    ok("slowfix: a deterministic populate refusal ends the race and is never masked as a timeout",
+      !!errFundsFix && !errFundsFix.stepTimeout && secondPopFix === false && (Date.now() - tFundsFix) < 3000);
+
+    // (f) Preparation: a review-time population is consumed at
+    // execution while its nonce is still next — no re-populate.
+    const pPrepFix = goodProvFix();
+    const walletPrepFix = mkWalletFix(() => ({ ...populatedFix }));
+    const handleFix = await prepBcastFix(walletPrepFix, "arbitrum", txReqFix, { providers: [pPrepFix] });
+    let repopFix = false;
+    const walletExecFix = mkWalletFix(() => { repopFix = true; throw new Error("must not re-populate"); });
+    const sentPrepFix = await bcastFix(walletExecFix, "arbitrum", txReqFix, { providers: [pPrepFix], prepared: handleFix, staggerMs: 40, sleepFn: async () => {} });
+    ok("slowfix: a fresh prepared population with a current nonce is consumed — execution only signs and broadcasts",
+      !!handleFix && !handleFix.error && !!handleFix.populated && repopFix === false && !!sentPrepFix && !!sentPrepFix.hash);
+
+    // (g) Preparation: a stale nonce is never trusted — the
+    // execution re-populates rather than sign a dead nonce.
+    const pStaleFix = { ...goodProvFix(), getTransactionCount: async () => 5 };
+    let repopStaleFix = false;
+    const walletStaleFix = mkWalletFix(() => { repopStaleFix = true; return { ...populatedFix, nonce: 5 }; });
+    const sentStaleFix = await bcastFix(walletStaleFix, "arbitrum", txReqFix, { providers: [pStaleFix], prepared: handleFix, staggerMs: 40, sleepFn: async () => {} });
+    ok("slowfix: a prepared population whose nonce went stale is discarded and re-populated",
+      repopStaleFix === true && !!sentStaleFix && !!sentStaleFix.hash);
+
+    // (h) Preparation: a deterministic preparation failure is a
+    // verdict the review can surface (handle.deterministic),
+    // while prepare itself never throws.
+    const walletBrokeFix = mkWalletFix(() => { throw fundsErrFix; });
+    const handleBrokeFix = await prepBcastFix(walletBrokeFix, "arbitrum", txReqFix, { providers: [goodProvFix()] });
+    ok("slowfix: prepare records a deterministic failure as a verdict instead of throwing",
+      !!handleBrokeFix && !!handleBrokeFix.error && handleBrokeFix.deterministic === true && !handleBrokeFix.populated);
+
+    // (i) Route preparation never throws and reports an
+    // unexecutable route as a deterministic failure.
+    const prepBadRouteFix = await prepRelayFix(signerFix, { provider: "relay", relay: { originChainId: 42161, steps: [] }, fromToken: { address: TO_FIX, symbol: "X" }, toToken: { symbol: "ETH" } });
+    ok("slowfix: route preparation reports an unexecutable route deterministically and never throws",
+      !!prepBadRouteFix && !!prepBadRouteFix.failure && prepBadRouteFix.failure.deterministic === true);
+
+    // (k) Broadcast: an answering node's chain verdict (cannot
+    // pay) outranks a hanging sibling's timeout once the chain
+    // check confirms the tx is absent — the dust-gas broadcast
+    // no longer reports "slow connection".
+    const signerFix2 = new ethersFix.Wallet("0x" + "66".repeat(32));
+    const signedFix = await signerFix2.signTransaction({ to: TO_FIX, value: 1n, gasLimit: 21000n, gasPrice: 100000000n, nonce: 0, chainId: 42161 });
+    const pOfferHangFix = { broadcastTransaction: hangFix, getTransactionReceipt: async () => null };
+    const pOfferFundsFix = { broadcastTransaction: async () => { throw new Error("insufficient funds for gas * price + value"); }, getTransactionReceipt: async () => null };
+    let errOfferFix = null;
+    try {
+      await bcastSignedFix([pOfferHangFix, pOfferFundsFix], signedFix, { attemptTimeoutMs: 250, staggerMs: 40, verifyAttempts: 1, verifyDelayMs: 1, sleepFn: async () => {}, verifyAttemptTimeoutMs: 250, verifyDeadlineMs: 2000 });
+    } catch (e) { errOfferFix = e; }
+    ok("slowfix: a broadcast refused for funds by an answering node says so — not 'slow connection' — when a sibling hangs",
+      !!errOfferFix && !errOfferFix.stepTimeout && !errOfferFix.outcomeUnknown && !/took too long/i.test(errOfferFix.message));
+
+    // (j) Source pins: the review starts preparation, the
+    // confirm tap consumes it, and the executor passes the
+    // handle for its first item.
+    ok("slowfix: the review sheet starts preparation and the executor consumes it",
+      appFix.includes("prepareRelaySwapExecution(wallet, r)")
+      && appFix.includes("preparedFor: prep && prep.preparedFor ? prep.preparedFor : null")
+      && coreFix.includes("opts.preparedFor(step, item, n)"));
+  } finally { clearInterval(keepAliveFix); }
 }
 
 // ---------- 2026-11-28 NodeOps NODE bridge (LayerZero OFT, Arbitrum <-> BSC) ----------

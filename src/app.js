@@ -41,7 +41,7 @@ import {
   lnErrorText, parseSisPathsInput, lnReceiveTransition, lnReceiveView, lnReceivePlan, lnLsps2OpeningFeeMsat, waitForLnPeerConnected,
   lnNodeStatus, lnLightningAddressState,
   AGENT_POLICY_DEFAULTS, agentAddresses, agentEvmWallet, buildAgentDescriptor, checkAgentPolicy, sendFromAgent,
-  NATIVE_TOKEN_ADDRESS, getSwapRoutes, rankSwapRoutes, swapRouteExecutable, swapRouteCostLabel, swapOwnAddressFor, familyRowsTotalUsd, familyRollupTotalUsd, injectiveCountedOnEvmSide, executeRelaySwapRoute, executeRelayTronSwapRoute, executeRelayTonSwapRoute, TON_SWAP_NATIVE_TOKEN, executeAcrossSwapRoute, executeJupiterSwapRoute, executeCetusSwapRoute, executeSunswapSwapRoute, executeChainflipSwapRoute, executeOneClickSwapRoute, executeWrapSwapRoute, executeNodeBridgeSwapRoute, loadOneClickSwapRecords, pollOneClickSwapStatuses, oneClickSwapHistoryLine, oneClickSwapPhase, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, TRON_EXPLORER, formatSwapIntent, swapAmountToRaw, swapRawToAmount, isNoQuoteSwapError, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapInboundPaused,
+  NATIVE_TOKEN_ADDRESS, getSwapRoutes, rankSwapRoutes, swapRouteExecutable, swapRouteCostLabel, swapOwnAddressFor, familyRowsTotalUsd, familyRollupTotalUsd, injectiveCountedOnEvmSide, executeRelaySwapRoute, prepareRelaySwapExecution, executeRelayTronSwapRoute, executeRelayTonSwapRoute, TON_SWAP_NATIVE_TOKEN, executeAcrossSwapRoute, executeJupiterSwapRoute, executeCetusSwapRoute, executeSunswapSwapRoute, executeChainflipSwapRoute, executeOneClickSwapRoute, executeWrapSwapRoute, executeNodeBridgeSwapRoute, loadOneClickSwapRecords, pollOneClickSwapStatuses, oneClickSwapHistoryLine, oneClickSwapPhase, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, TRON_EXPLORER, formatSwapIntent, swapAmountToRaw, swapRawToAmount, isNoQuoteSwapError, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapInboundPaused,
   fetchTokenTrust, fetchTokenTrustBatch, resolveTokenTrustSync, tokenTrustSwapCheck, assertSwapTokensNotScam, tokenTrustReasonLine, tokenTrustSourceLabel,
   formatSatoraSwapIntent, satoraRifDisclosureLines, formatSatoraArkadeSourceIntent, executeSatoraArkadeSourceRoute, claimSatoraArkadeEvmSwap, saveSatoraSwapRecord, checkSatoraLightningReceivability, classifySatoraLightningDestination, loadSatoraSwapRecords, pollSatoraSwapStatuses, satoraSwapHistoryLine, executeSatoraSwapRoute, resumeSatoraBridgedSwaps,
   rifSmartWalletAddress, rifSmartWalletBalanceRow, readRifSmartWalletState, estimateRifRelayCall, sendRifSmartWalletRbtc,
@@ -12706,6 +12706,28 @@ $("actSwap").onclick = () => {
         const gasLine = formatDestGasLine(r);
         if (gasLine) $("wIntentText").textContent += " " + gasLine;
         show("wConfirm"); msg("wMsg", "");
+        // RELAY SLOW-CONNECTION REPAIR (2026-11-29): start
+        // preparing the execution NOW, while the review is open —
+        // the first step's simulation and population run against
+        // the fleet in the background, so the confirm tap mostly
+        // signs and broadcasts instead of starting every phase
+        // cold on the user's connection. Preparation never gates:
+        // a soft failure (timeouts) is ignored and execution
+        // redoes the work; a DETERMINISTIC failure (the step
+        // would revert, or the account cannot pay the gas) is
+        // stated on the review itself and disarms the confirm
+        // button, instead of surfacing after a long stall.
+        if (r.provider === "relay" && NETWORKS[fromKey]?.family === "evm" && pendingSwap && pendingSwap.route === r) {
+          const prepFor = pendingSwap;
+          $("wDo").disabled = false;
+          prepFor.prepared = prepareRelaySwapExecution(wallet, r).then((prep) => {
+            if (pendingSwap === prepFor && prep && prep.failure && prep.failure.deterministic) {
+              msg("wMsg", "This swap can't run as shown: " + prep.failure.message);
+              $("wDo").disabled = true;
+            }
+            return prep;
+          }).catch(() => null);
+        }
       });
     } catch (e) {
       if (stale()) return; // a newer search owns the sheet now
@@ -12893,7 +12915,14 @@ $("actSwap").onclick = () => {
           srcExplorer = TON_EXPLORER;
           srcLink = `${TON_EXPLORER}/transaction/${hashes[0]}`;
         } else {
-          hashes = await executeRelaySwapRoute(wallet, route, (t) => msg("wMsg", t, true), recordEvmApproval);
+          // Consume the review-time preparation if it landed
+          // (a short grace only — execution never waits long on
+          // preparation; its own hedged phases redo the work).
+          const prep = pendingSwap.prepared
+            ? await Promise.race([pendingSwap.prepared, new Promise((res) => setTimeout(() => res(null), 3000))])
+            : null;
+          hashes = await executeRelaySwapRoute(wallet, route, (t) => msg("wMsg", t, true), recordEvmApproval,
+            { preparedFor: prep && prep.preparedFor ? prep.preparedFor : null });
           srcExplorer = NETWORKS[fromKey].explorer;
         }
       } else if (route.provider === "across") {

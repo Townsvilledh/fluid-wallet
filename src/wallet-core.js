@@ -1467,7 +1467,9 @@ export const EVM_RECEIPT_POLL_TIMEOUT_MS = 5000;      // one receipt poll
 export const EVM_FEE_PIN_BUDGET_MS = 12000;           // fee-pin loop total (an improvement, never a gate)
 export const EVM_POPULATE_BUDGET_MS = 30000;          // populate loop total
 export const EVM_BROADCAST_VERIFY_BUDGET_MS = 12000;  // post-offer on-chain verify total
-export const EVM_SETTLE_BUDGET_MS = 60000;            // post-broadcast settle total
+export const EVM_SETTLE_BUDGET_MS = 60000;
+const EVM_SIMULATE_BUDGET_MS = 20000;
+const EVM_PREPARED_TTL_MS = 120000;            // post-broadcast settle total
 
 /** The plain timeout verdict for a step that never reached
  * broadcast: the wait was stopped, and NOTHING WAS SENT — the
@@ -1484,6 +1486,33 @@ function attemptTimeoutError() {
   return e;
 }
 export function isAttemptTimeout(e) { return !!(e && e.attemptTimeout); }
+/** Every message a node error carries, including the ones nested
+ *  inside ethers' coalesce wrappers and info payloads. */
+function errTextDeep(e) {
+  const out = [];
+  const seen = new Set();
+  const walk = (v, depth) => {
+    if (!v || depth > 4 || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    if (typeof v.message === "string" && v.message) out.push(v.message);
+    if (typeof v.shortMessage === "string" && v.shortMessage) out.push(v.shortMessage);
+    walk(v.error, depth + 1); walk(v.info, depth + 1); walk(v.cause, depth + 1);
+  };
+  if (typeof e === "string") out.push(e); else walk(e, 0);
+  return out.join(" | ");
+}
+/** A chain VERDICT — the transaction reverts, or the account
+ *  cannot pay for it. The same on every honest node, so retrying
+ *  it across the fleet only burns the step's budget and can mask
+ *  the true verdict as a timeout (measured 2026-11-29: a
+ *  deterministic estimateGas refusal ground the whole 30 s
+ *  populate budget and surfaced as "slow connection"). Transport
+ *  failures and unreadable (coalesced) replies are NOT verdicts. */
+function isDeterministicTxError(e) {
+  if (!e || typeof e !== "object" || e.attemptTimeout) return false;
+  if (e.code === "CALL_EXCEPTION" || e.code === "INSUFFICIENT_FUNDS") return true;
+  return /insufficient funds|execution reverted/i.test(errTextDeep(e));
+}
 
 /** Race one provider call against its budget. The losing call is
  * left to settle on its own (its rejection is swallowed here so
@@ -1514,21 +1543,51 @@ async function raceAttemptTimeout(promise, ms) {
  * the fallback is asked — and a timeout on the last available
  * node stops the step with the plain nothing-was-sent verdict
  * instead of hanging the signing sheet. */
-async function simulateEvmStepOrThrow(networkKey, provider, txReq, from) {
+export async function simulateEvmStepOrThrow(networkKey, provider, txReq, from, opts = {}) {
   const call = { from, to: txReq.to, data: txReq.data, value: txReq.value };
-  try { await raceAttemptTimeout(provider.call(call), EVM_STEP_CALL_TIMEOUT_MS); return; }
-  catch (e) {
-    const unreadable = isAttemptTimeout(e) || /could not coalesce/i.test(String((e && e.message) || "")) || (e && e.code === "UNKNOWN_ERROR");
-    const fallback = unreadable ? providerForFallback(networkKey) : null;
-    if (fallback) {
-      try { await raceAttemptTimeout(fallback.call(call), EVM_STEP_CALL_TIMEOUT_MS); return; }
-      catch (e2) {
-        if (isAttemptTimeout(e2)) throw stepTimeoutError();
-        throw new Error(humanizeTxError(e2));
+  // HEDGED SIMULATION (2026-11-29 slow-connection repair). The
+  // pre-fix shape asked the primary provider, then ONE configured
+  // fallback, strictly in sequence, 12 s each: when both accepted
+  // the request and never answered — a routine failure shape on a
+  // slow mobile connection — the step died at ~24 s while the
+  // remaining fleet endpoints were never asked (reproduced in the
+  // throttled harness: his exact "took too long" error with three
+  // healthy endpoints untouched). The simulation now races the
+  // WHOLE fleet the way broadcasts already do: the first answer
+  // wins; a chain revert is a verdict that ends the race at once;
+  // only a fleet-wide silence is the honest step timeout.
+  const budgetMs = opts.budgetMs ?? EVM_SIMULATE_BUDGET_MS;
+  const attemptMs = opts.attemptTimeoutMs ?? EVM_STEP_CALL_TIMEOUT_MS;
+  const deadline = Date.now() + budgetMs;
+  const providers = [];
+  const seenProv = new Set();
+  const provKey = (p) => { try { return p?._getConnection?.().url || p; } catch { return p; } };
+  const addProv = (p) => { if (p && !seenProv.has(provKey(p))) { seenProv.add(provKey(p)); providers.push(p); } };
+  if (Array.isArray(opts.providers) && opts.providers.length) { for (const p of opts.providers) addProv(p); }
+  else {
+    addProv(provider);
+    const net = NETWORKS[networkKey];
+    if (net) for (const url of evmRpcOrder(networkKey)) addProv(new ethers.JsonRpcProvider(url, net.chainId, { staticNetwork: true }));
+  }
+  let timedOut = false;
+  try {
+    await raceEndpointAttempts(providers.map((p) => async () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw attemptTimeoutError();
+      try {
+        return await raceAttemptTimeout(p.call(call), Math.min(attemptMs, remaining));
+      } catch (e) {
+        if (isAttemptTimeout(e)) { timedOut = true; throw e; }
+        if (isDeterministicTxError(e)) { e.noRotate = true; throw e; }
+        throw e;
       }
-    }
-    if (isAttemptTimeout(e)) throw stepTimeoutError();
-    throw new Error(humanizeTxError(e));
+    }), opts.staggerMs ?? EVM_RACE_STAGGER_MS);
+    return;
+  } catch (e) {
+    if (isAttemptTimeout(e) || timedOut) throw stepTimeoutError();
+    const err = new Error(humanizeTxError(e));
+    if (isDeterministicTxError(e)) err.deterministicTx = true;
+    throw err;
   }
 }
 
@@ -1636,6 +1695,7 @@ export async function broadcastSignedTxRotated(providers, signedTx, { verifyAtte
   // a hedge that hears it resolves instead of starting more
   // offers. A late answer from a losing offer is swallowed by
   // raceEndpointAttempts.
+  let offerVerdict = null;
   const offers = list.map((p) => async () => {
     try {
       const res = await raceAttemptTimeout(p.broadcastTransaction(signedTx), attemptTimeoutMs);
@@ -1648,6 +1708,11 @@ export async function broadcastSignedTxRotated(providers, signedTx, { verifyAtte
       if (hash && /already known|already exists|known transaction/i.test(m)) {
         return { hash, response: null, alreadyKnown: true, verified: false };
       }
+      // A chain VERDICT from an answering node (the account
+      // cannot pay, the call reverts) is recorded: it outranks
+      // the timeout sentence at the final verdict below, once
+      // the chain check has confirmed the tx is not there.
+      if (isDeterministicTxError(e)) offerVerdict = offerVerdict || e;
       throw e;
     }
   });
@@ -1671,6 +1736,13 @@ export async function broadcastSignedTxRotated(providers, signedTx, { verifyAtte
       throw err;
     }
   }
+  // A node that ANSWERED with a chain verdict told the truth
+  // faster than the hanging nodes timed out — and the check
+  // above confirmed the tx is not there. The verdict outranks
+  // the timeout sentence: pre-fix, a dust-gas broadcast refused
+  // by every answering node still reported "slow connection"
+  // whenever any sibling offer hung (2026-11-29 harness).
+  if (offerVerdict) throw new Error(humanizeTxError(offerVerdict));
   // At least one node answered the verify polls and the tx is
   // not there: the offers' own failure is the verdict — a
   // timeout reads as the plain nothing-was-sent sentence (the
@@ -1708,12 +1780,109 @@ export function pinnedEvmFeeFields(feeData) {
   return { type: 2, maxFeePerGas: (gp * 11n + 9n) / 10n, maxPriorityFeePerGas: 0n };
 }
 
+/** The identity of a transaction request for preparation reuse:
+ *  every field that changes what would be signed, EXCEPT the
+ *  nonce — a prepared population's nonce is re-verified against
+ *  the chain at use time instead (see broadcastEvmTxRotated). */
+function evmTxKey(txReq) {
+  if (!txReq) return "";
+  const b = (v) => (v == null ? "" : String(v));
+  return [txReq.to || "", txReq.data || "0x", b(txReq.value), b(txReq.gasLimit), b(txReq.maxFeePerGas), b(txReq.maxPriorityFeePerGas), b(txReq.gasPrice)].join("|");
+}
+
+/** Fee pin + population, HEDGED across the endpoint fleet
+ *  (2026-11-29 slow-connection repair). The pre-fix loops walked
+ *  the fleet strictly in sequence, and the populate loop's
+ *  per-attempt race equalled the whole 30 s budget — so ONE
+ *  endpoint that accepted the request and never answered consumed
+ *  the entire budget and the remaining endpoints were never tried
+ *  (reproduced in the throttled harness: the step died at exactly
+ *  30.0 s with three healthy endpoints untouched). Population is a
+ *  read-only operation, so it races like the broadcast does: the
+ *  first complete population wins. A chain VERDICT (revert /
+ *  insufficient funds) ends the race at once and surfaces as
+ *  itself — pre-fix, the sequential loop retried the verdict on
+ *  every endpoint and then masked it as a timeout. Only a
+ *  fleet-wide silence is the honest step timeout. */
+async function populateEvmTxShared(wallet, networkKey, txReq, { list, feePinBudgetMs = EVM_FEE_PIN_BUDGET_MS, populateBudgetMs = EVM_POPULATE_BUDGET_MS, providerAttemptTimeoutMs = EVM_PROVIDER_ATTEMPT_TIMEOUT_MS, staggerMs = EVM_RACE_STAGGER_MS, sleepFn } = {}) {
+  // No-tip-market fee pin (see pinnedEvmFeeFields): applied
+  // before population, from the first endpoint that answers a
+  // fee read, unless the caller already chose fee fields. A
+  // failed fee read everywhere leaves population exactly as
+  // before — the pin is an improvement, never a new gate.
+  let popReq = txReq;
+  if (txReq && txReq.maxFeePerGas == null && txReq.maxPriorityFeePerGas == null && txReq.gasPrice == null) {
+    const feeDeadline = Date.now() + feePinBudgetMs;
+    const fd = await raceEndpointAttempts(list.map((p) => async () => {
+      const remaining = feeDeadline - Date.now();
+      if (remaining <= 0) throw attemptTimeoutError();
+      const got = await raceAttemptTimeout(p.getFeeData(), Math.min(EVM_STEP_CALL_TIMEOUT_MS, remaining));
+      if (!got) throw new Error("no fee data");
+      return got;
+    }), staggerMs).catch(() => null);
+    if (fd) { const pin = pinnedEvmFeeFields(fd); if (pin) popReq = { ...txReq, ...pin }; }
+  }
+  const deadline = Date.now() + populateBudgetMs;
+  let timedOut = false;
+  try {
+    return await raceEndpointAttempts(list.map((p) => async () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw attemptTimeoutError();
+      try {
+        const populated = await raceAttemptTimeout(wallet.connect(p).populateTransaction({ ...popReq }), Math.min(providerAttemptTimeoutMs, remaining));
+        if (!populated) throw new Error("empty population");
+        return populated;
+      } catch (e) {
+        if (isAttemptTimeout(e)) { timedOut = true; throw e; }
+        if (isDeterministicTxError(e)) { e.noRotate = true; throw e; }
+        throw e;
+      }
+    }), staggerMs);
+  } catch (e) {
+    if (isAttemptTimeout(e) || timedOut) throw stepTimeoutError();
+    // The humanized sentence replaces the node's wording, so the
+    // verdict classification travels on the error itself —
+    // prepareEvmTxBroadcast reads it to tell the review the step
+    // cannot run, instead of re-deriving it from plain words.
+    const err = new Error(humanizeTxError(e));
+    if (isDeterministicTxError(e)) err.deterministicTx = true;
+    throw err;
+  }
+}
+
+/** Review-time preparation (2026-11-29): run the fee pin +
+ *  population for a transaction NOW — while the user is reading
+ *  the review sheet — so the confirm tap only has to sign and
+ *  broadcast. Returns a handle broadcastEvmTxRotated can consume
+ *  via opts.prepared. NEVER throws: any failure is recorded on
+ *  the handle and execution simply redoes the work; a failure
+ *  flagged `deterministic` is a chain verdict (e.g. the account
+ *  cannot pay the gas) the review can surface before the tap. */
+export async function prepareEvmTxBroadcast(wallet, networkKey, txReq, opts = {}) {
+  const handle = { txKey: evmTxKey(txReq), populated: null, error: null, deterministic: false, at: Date.now() };
+  try {
+    const net = NETWORKS[networkKey];
+    if (!net) throw new Error("Unknown network: " + networkKey);
+    const list = (opts.providers && opts.providers.length) ? opts.providers
+      : evmRpcOrder(networkKey).map(url => new ethers.JsonRpcProvider(url, net.chainId, { staticNetwork: true }));
+    if (!list.length) throw new Error("No RPC endpoint is configured for " + networkKey + ".");
+    handle.populated = await populateEvmTxShared(wallet, networkKey, txReq, { ...opts, list });
+  } catch (e) {
+    handle.error = e;
+    handle.deterministic = isDeterministicTxError(e) || !!(e && e.deterministicTx);
+  }
+  return handle;
+}
+
 /** Populate → sign once → rotated broadcast, for any EVM step.
  * Population walks the rotated read order too: the first endpoint
  * that can nonce + price the transaction wins, each attempt raced
  * against the fleet attempt budget so a hung node cannot hold the
- * send. Returns { hash } (the shape every caller already uses). */
-export async function broadcastEvmTxRotated(wallet, networkKey, txReq, { providers = null } = {}) {
+ * send. Returns { hash } (the shape every caller already uses).
+ * opts.prepared (from prepareEvmTxBroadcast) is consumed only
+ * when it names THIS transaction, is fresh, and its nonce is
+ * still the chain's next nonce — anything else re-populates. */
+export async function broadcastEvmTxRotated(wallet, networkKey, txReq, { providers = null, prepared = null, populateBudgetMs, providerAttemptTimeoutMs, feePinBudgetMs, staggerMs, sleepFn } = {}) {
   const net = NETWORKS[networkKey];
   if (!net) throw new Error("Unknown network: " + networkKey);
   if (!wallet || typeof wallet.signTransaction !== "function" || typeof wallet.connect !== "function") {
@@ -1722,46 +1891,19 @@ export async function broadcastEvmTxRotated(wallet, networkKey, txReq, { provide
   const list = (providers && providers.length) ? providers
     : evmRpcOrder(networkKey).map(url => new ethers.JsonRpcProvider(url, net.chainId, { staticNetwork: true }));
   if (!list.length) throw new Error("No RPC endpoint is configured for " + networkKey + ".");
-  // No-tip-market fee pin (see pinnedEvmFeeFields): applied
-  // before population, from the first endpoint that answers a
-  // fee read, unless the caller already chose fee fields. A
-  // failed fee read everywhere leaves population exactly as
-  // before — the pin is an improvement, never a new gate.
-  let popReq = txReq;
-  if (txReq && txReq.maxFeePerGas == null && txReq.maxPriorityFeePerGas == null && txReq.gasPrice == null) {
-    // Elapsed budget (2026-11-28 step-2 repair): the pin loop
-    // stops starting reads once EVM_FEE_PIN_BUDGET_MS is spent —
-    // the pin is an improvement, never a reason to keep a
-    // signing step waiting on a dead fleet.
-    const feeT0 = Date.now();
-    for (const p of list) {
-      const remaining = EVM_FEE_PIN_BUDGET_MS - (Date.now() - feeT0);
-      if (remaining <= 0) break;
-      try {
-        const fd = await raceAttemptTimeout(p.getFeeData(), Math.min(EVM_STEP_CALL_TIMEOUT_MS, remaining));
-        const pin = pinnedEvmFeeFields(fd);
-        if (pin) { popReq = { ...txReq, ...pin }; break; }
-        if (fd) break; // a tip market (or unreadable fees): ethers' defaults stand
-      } catch { /* next endpoint */ }
-    }
-  }
-  let populated = null, popErr = null;
-  const popT0 = Date.now();
-  for (const p of list) {
-    // Same repair: population as a whole gets
-    // EVM_POPULATE_BUDGET_MS across the fleet — one hung
-    // endpoint can no longer consume a full per-attempt race
-    // and then hand the step to the next hung endpoint.
-    const remaining = EVM_POPULATE_BUDGET_MS - (Date.now() - popT0);
-    if (remaining <= 0) { if (!popErr) popErr = attemptTimeoutError(); break; }
-    try {
-      populated = await raceAttemptTimeout(wallet.connect(p).populateTransaction({ ...popReq }), Math.min(EVM_PROVIDER_ATTEMPT_TIMEOUT_MS, remaining));
-      if (populated) break;
-    } catch (e) { popErr = e; }
+  let populated = null;
+  if (prepared && prepared.populated && !prepared.error && prepared.txKey === evmTxKey(txReq)
+    && (Date.now() - (prepared.at || 0)) <= EVM_PREPARED_TTL_MS) {
+    // The prepared population is bound to the nonce that was next
+    // when it was made; it is reusable only while that is still
+    // true. One hedged read decides — any doubt re-populates.
+    const nonceNow = await raceEndpointAttempts(list.map((p) => () =>
+      raceAttemptTimeout(p.getTransactionCount(wallet.address, "pending"), EVM_STEP_CALL_TIMEOUT_MS)),
+      staggerMs ?? EVM_RACE_STAGGER_MS).catch(() => null);
+    if (nonceNow != null && Number(nonceNow) === Number(prepared.populated.nonce)) populated = prepared.populated;
   }
   if (!populated) {
-    if (popErr && isAttemptTimeout(popErr)) throw stepTimeoutError();
-    throw new Error(humanizeTxError(popErr));
+    populated = await populateEvmTxShared(wallet, networkKey, txReq, { list, feePinBudgetMs, populateBudgetMs, providerAttemptTimeoutMs, staggerMs, sleepFn });
   }
   const signed = await wallet.signTransaction(populated);
   const sent = await broadcastSignedTxRotated(list, signed);
@@ -31023,7 +31165,18 @@ export function checkRelayStepBounds(route, step, item, owner) {
  *  approvals are reported through onApprove, so
  *  the approvals screen keeps a complete record. EVM sources only;
  *  destination delivery is Relay's solver network, not a step. */
-export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}, onApprove = () => {}) {
+/** The transaction request for one Relay step item, exactly as
+ *  the executor builds it — shared with the review-time
+ *  preparation so both sign the same shape. */
+function relayItemTxReq(data) {
+  const txReq = { to: data.to, data: data.data || "0x", value: data.value != null ? BigInt(data.value) : 0n };
+  if (data.gas != null) { try { txReq.gasLimit = BigInt(data.gas); } catch { /* let the node estimate */ } }
+  if (data.maxFeePerGas != null) { try { txReq.maxFeePerGas = BigInt(data.maxFeePerGas); } catch { /* node default */ } }
+  if (data.maxPriorityFeePerGas != null) { try { txReq.maxPriorityFeePerGas = BigInt(data.maxPriorityFeePerGas); } catch { /* node default */ } }
+  return txReq;
+}
+
+export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}, onApprove = () => {}, opts = {}) {
   const fromKey = Object.keys(NETWORKS).find(k => NETWORKS[k].chainId === Number(route?.relay?.originChainId));
   if (!fromKey) throw new Error("Relay swap source chain is not a Fluid network.");
   const { ok, steps, reason } = swapRouteExecutable(route);
@@ -31042,10 +31195,7 @@ export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}
       onProgress(step.id === "approve"
         ? `Approving ${route.fromToken?.symbol || "token"} for the route (exact amount only)…`
         : `Signing step ${n} of ${total}…`);
-      const txReq = { to: data.to, data: data.data || "0x", value: data.value != null ? BigInt(data.value) : 0n };
-      if (data.gas != null) { try { txReq.gasLimit = BigInt(data.gas); } catch { /* let the node estimate */ } }
-      if (data.maxFeePerGas != null) { try { txReq.maxFeePerGas = BigInt(data.maxFeePerGas); } catch { /* node default */ } }
-      if (data.maxPriorityFeePerGas != null) { try { txReq.maxPriorityFeePerGas = BigInt(data.maxPriorityFeePerGas); } catch { /* node default */ } }
+      const txReq = relayItemTxReq(data);
       // Same pre-broadcast simulation discipline as every EVM
       // executor (the
       // approve items are Relay's own exact-amount approvals — the
@@ -31056,7 +31206,7 @@ export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}
       // included — rides the endpoint fleet, not the one
       // primary node whose unreadable reply killed the owner's
       // unwrap.
-      const tx = await broadcastEvmTxRotated(wallet, fromKey, txReq);
+      const tx = await broadcastEvmTxRotated(wallet, fromKey, txReq, { prepared: opts.preparedFor ? opts.preparedFor(step, item, n) : null });
       hashes.push(tx.hash);
       if (step.id === "approve") {
         try {
@@ -31070,6 +31220,51 @@ export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}
     }
   }
   return hashes;
+}
+
+/** Review-time preparation for a Relay route (2026-11-29
+ *  slow-connection repair): while the review sheet is open,
+ *  bounds-check, simulate and populate the FIRST step item, so
+ *  the confirm tap starts from a ready population instead of a
+ *  cold fleet. Later items are deliberately NOT prepared: their
+ *  simulation and gas estimate depend on the earlier items
+ *  having landed (an approval changes what the swap step's
+ *  estimateGas answers), so a verdict taken now could be wrong
+ *  in either direction — the executor's hedged phases cover
+ *  them at tap time. NEVER throws. A deterministic failure (a
+ *  chain verdict: the step reverts, or the account cannot pay
+ *  the gas) is reported on the result so the review can say so
+ *  before the user taps; a timeout failure is soft — execution
+ *  redoes the work and reaches its own verdict. */
+export async function prepareRelaySwapExecution(wallet, route, opts = {}) {
+  const out = { handles: new Map(), failure: null };
+  out.preparedFor = (step, item, n) => out.handles.get(n) || null;
+  try {
+    const fromKey = Object.keys(NETWORKS).find(k => NETWORKS[k].chainId === Number(route?.relay?.originChainId));
+    if (!fromKey) return out;
+    const { ok, steps, reason } = swapRouteExecutable(route);
+    if (!ok) { out.failure = { n: 0, message: reason, deterministic: true }; return out; }
+    const firstStep = steps[0];
+    const firstItem = firstStep?.items?.[0];
+    if (!firstStep || !firstItem) return out;
+    const bounds = checkRelayStepBounds(route, firstStep, firstItem, wallet.address);
+    if (!bounds.ok) { out.failure = { n: 1, message: bounds.reason, deterministic: true }; return out; }
+    const txReq = relayItemTxReq(firstItem.data);
+    if (firstStep.id !== "approve") {
+      try { await simulateEvmStepOrThrow(fromKey, providerFor(fromKey), txReq, wallet.address, opts.simulateOpts || {}); }
+      catch (e) { out.failure = { n: 1, message: e.message, deterministic: !!(e && e.deterministicTx), timeout: !!e.stepTimeout }; return out; }
+    }
+    const handle = await prepareEvmTxBroadcast(wallet, fromKey, txReq, opts.prepareOpts || {});
+    if (handle.error) {
+      out.failure = { n: 1, message: handle.error.message, deterministic: handle.deterministic, timeout: !!handle.error.stepTimeout };
+      return out;
+    }
+    out.handles.set(1, handle);
+    return out;
+  } catch (e) {
+    out.failure = { n: 0, message: (e && e.message) || String(e), deterministic: false };
+    return out;
+  }
 }
 
 function swapRouteGasUsd(route) {
