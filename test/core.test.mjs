@@ -23,7 +23,7 @@ import { lnReceivePlan, lnLsps2OpeningFeeMsat, lnScidToDecimal, parseLnPeerBook,
 import { humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine, resolveBroadcastOutcome } from "../src/wallet-core.js";
 import { pinnedEvmFeeFields, evmTokenTransferData, assertEvmTokenDecimals, evmRowPriceUsd } from "../src/wallet-core.js";
 import { GAME_HONOUR_LADDER, gameHonoursForCounts, gameTitleForCounts, fluidStorageKeysToWipe } from "../src/wallet-core.js";
-import { TOKEN_TRUST_SCAM_LIST, TOKEN_TRUST_ALLOW_LIST, tokenTrustTtlMs, tokenTrustFresh, tokenTrustKey, tokenTrustIsNative, tokenTrustPinned, tokenTrustOverrideVerdict, goplusMaliciousFlagPresent, parseGoPlusEvmTokenSecurity, parseHoneypotIsResult, parseGoPlusSolanaTokenSecurity, parseGoPlusSuiTokenSecurity, parseJupiterTokenVerdict, parseRugCheckRisks, parseTonApiJetton, parseStellarExpertDirectory, tokenTrustRefusalMessage, resolveTokenTrustSync, fetchTokenTrust, fetchTokenTrustBatch, tokenTrustSwapCheck, assertSwapTokensNotScam, resetTokenTrustCache, getSwapRoutesDirect } from "../src/wallet-core.js";
+import { TOKEN_TRUST_SCAM_LIST, TOKEN_TRUST_ALLOW_LIST, tokenTrustTtlMs, tokenTrustFresh, tokenTrustKey, tokenTrustIsNative, tokenTrustPinned, tokenTrustOverrideVerdict, tokenTrustScamApplies, goplusMaliciousFlagPresent, parseGoPlusEvmTokenSecurity, parseHoneypotIsResult, parseGoPlusSolanaTokenSecurity, parseGoPlusSuiTokenSecurity, parseJupiterTokenVerdict, parseRugCheckRisks, parseTonApiJetton, parseStellarExpertDirectory, tokenTrustRefusalMessage, resolveTokenTrustSync, fetchTokenTrust, fetchTokenTrustBatch, tokenTrustSwapCheck, assertSwapTokensNotScam, resetTokenTrustCache, getSwapRoutesDirect } from "../src/wallet-core.js";
 import { satoraSwapClaimKey, parseLnArkadePair, estimateLnArkadeFeeSats, buildLnArkadeCreateRequest, checkLnArkadeCreateResponse, parseLnArkadeCreation, parseArkadeIntentFees, arkadeOffboardFeeSats, composeBridgeQuote, formatBridgeQuoteLines, loadBridgeRecords, saveBridgeRecord, bridgeCreationIndex, bumpBridgeCreationIndex, bridgePhaseLabel, bridgeHistoryLine, BRIDGE_ROUTE_COST_CAP_SATS } from "../src/wallet-core.js";
 import { fetchPinnedAsset, LnAssetError, sha256Hex } from "../src/ln-download.js";
 import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanSolanaSolOutlay, mayanSolanaFailureText, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
@@ -1176,9 +1176,16 @@ ok("swap intent without fee value omits the clause", !formatSwapIntent({ fromAmo
 // switch stays on; per-rail gating lives at each builder.
 ok("platform fee collection enabled", PLATFORM_FEE_COLLECTION_ENABLED === true);
 // The swap universe is exactly the EVM networks + tron/solana/sui + ton + the six
-// 1Click families. Bitcoin (and every other send-only family) is NOT swappable —
+// 1Click families + bitcoin. Every other send-only family is NOT swappable —
 // pinned so adding a family to the swap universe forces a fee-coverage review
 // instead of silently shipping an unfeed route.
+// Bitcoin joined 2026-11-30 WITH that review (route census fix): the census
+// found swapChainOf's missing bitcoin case made parseOneClickQuote discard
+// EVERY 1Click quote touching BTC in either direction, while the rail quoted
+// them live. Its rail is 1Click in deposit mode (Fluid signs only its own
+// plain BTC transfer — oneClickDepositSend's bitcoin case), its capture is
+// the fleet-wide §117-proven 1Click transform, and BTC destinations price
+// under the fee law's bitcoin ceiling ($1.50, PLATFORM_FEE_TOTAL_CEILINGS_USD).
 // TON joined 2026-11-14 WITH that review done: its destination ceiling sits in the
 // fee law (platformFeeEcosystemOf("ton")) and its capture is proven in §116.
 // NEAR / XRPL / Litecoin / Dogecoin / Bitcoin Cash / Aptos joined 2026-11-14 WITH
@@ -1200,11 +1207,11 @@ ok("platform fee collection enabled", PLATFORM_FEE_COLLECTION_ENABLED === true);
 // as a DESTINATION only (the fleet capture posture; Stellar as an origin is
 // refused by the rail and needs MEMO deposits sendStellar cannot carry).
 // Its destination prices under the fee law's default ceiling.
-ok("swap universe is evm + tron + solana + sui + ton + the seven 1Click families + the six Cosmos slice-1 chains + stellar only", (() => {
+ok("swap universe is evm + tron + solana + sui + ton + the seven 1Click families + the six Cosmos slice-1 chains + stellar + bitcoin only", (() => {
   const evmOk = Object.keys(NETWORKS).every(k => swapChainOf(k) !== null);
   const famOk = ["tron", "solana", "sui", "ton", "near", "xrpl", "litecoin", "dogecoin", "bitcoincash", "aptos", "cardano",
-    "cosmoshub", "osmosis", "noble", "celestia", "injective", "dydx", "cardano", "stellar"].every(k => swapChainOf(k) !== null);
-  const notSwappable = ["bitcoin", "algorand", "sei"].every(k => swapChainOf(k) === null);
+    "cosmoshub", "osmosis", "noble", "celestia", "injective", "dydx", "cardano", "stellar", "bitcoin"].every(k => swapChainOf(k) !== null);
+  const notSwappable = ["algorand", "sei"].every(k => swapChainOf(k) === null);
   return evmOk && famOk && notSwappable && BITCOIN_SWAP_CHAIN_ID === 20000000000001
     && platformFeeEcosystemOf("ton") === "ton";
 })());
@@ -17637,10 +17644,13 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 // below are the DOCUMENTED lifecycle shapes — their live
 // fixtures are captured at the first funded drill (gated on
 // Muse earnings) and are named as unproven in the
-// implementation report. Stellar and TON are NOT wired
-// through 1Click (catalogue-only / quotes fail — Relay stays
-// TON's rail), and the depositMemo guard refuses any quote
-// whose memo a plain transfer cannot carry.
+// implementation report. (Stellar wired through 1Click in
+// §150; TON wired 2026-11-30 by the route census — its asset
+// ids re-verified against the live token list and
+// quote-verified, with a sendTon deposit case; the census
+// pins at the end of this file carry both.) The depositMemo
+// guard refuses any quote whose memo a plain transfer
+// cannot carry.
 {
   const ABANDON = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
   const fixture117 = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
@@ -17914,11 +17924,11 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // Planner coverage: the table, the hub grammar, and
   // composition through the milestone search.
   {
-    ok("oneclick planner: the table serves the six families both ways and refuses TON and same-asset pairs (a Stellar origin is served since §150 — its own pins carry it)",
+    ok("oneclick planner: the table serves the six families both ways and refuses same-asset pairs (a Stellar origin is served since §150 — its own pins carry it; TON is served since the 2026-11-30 census wired its verified rows — the census pins at the end of this file carry it)",
       !!oneClickSupportsPair({ fromChainKey: "near", toChainKey: "base", fromTokenAddress: "near", toTokenAddress: USDC_BASE_117 })
       && !!oneClickSupportsPair({ fromChainKey: "base", toChainKey: "aptos", fromTokenAddress: USDC_BASE_117, toTokenAddress: "apt" })
       && !!oneClickSupportsPair({ fromChainKey: "stellar", toChainKey: "base", fromTokenAddress: "xlm", toTokenAddress: USDC_BASE_117 })
-      && !oneClickSupportsPair({ fromChainKey: "ton", toChainKey: "base", fromTokenAddress: "gram", toTokenAddress: USDC_BASE_117 })
+      && !!oneClickSupportsPair({ fromChainKey: "ton", toChainKey: "base", fromTokenAddress: TON_SWAP_NATIVE_TOKEN, toTokenAddress: USDC_BASE_117 })
       && !oneClickSupportsPair({ fromChainKey: "near", toChainKey: "near", fromTokenAddress: "near", toTokenAddress: "wrap.near" }));
     ok("oneclick planner: NEAR and Aptos join the hub grammar; XRPL, LTC, DOGE and BCH honestly have no hub token",
       hubTokenForChain("near")?.symbol === "USDC" && hubTokenForChain("aptos")?.symbol === "USDC"
@@ -23012,7 +23022,7 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
     parseGoPlusEvmTokenSecurity(GP_EVM_USDT)?.verdict === "verified" && parseGoPlusEvmTokenSecurity(GP_EVM_USDT)?.source === "goplus");
   ok("§146: GoPlus EVM — is_honeypot 1 is a proof-grade scam (honeypot class)",
     parseGoPlusEvmTokenSecurity(GP_EVM_HONEYPOT)?.verdict === "scam" && parseGoPlusEvmTokenSecurity(GP_EVM_HONEYPOT)?.reasonClass === "honeypot");
-  ok("§146: GoPlus EVM — honeypot_with_same_creator 1 is a proof-grade scam (malicious-authority class)",
+  ok("§146: GoPlus EVM — honeypot_with_same_creator 1 parses to a scam verdict (malicious-authority class; a creator-history HEURISTIC — pinned-table membership overrides it since the 2026-11-30 census, see the census pins)",
     parseGoPlusEvmTokenSecurity(GP_EVM_SAME_CREATOR)?.verdict === "scam" && parseGoPlusEvmTokenSecurity(GP_EVM_SAME_CREATOR)?.reasonClass === "malicious-authority");
   ok("§146: GoPlus EVM — traits alone are no verdict (mintable/blacklist-capable/taxes without a proof signal parse to null)",
     parseGoPlusEvmTokenSecurity({ is_mintable: "1", is_blacklisted: "1", buy_tax: "0.3" }) === null && parseGoPlusEvmTokenSecurity({}) === null && parseGoPlusEvmTokenSecurity(null) === null);
@@ -28083,6 +28093,125 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   } finally {
     for (const w of windows160) { try { w.close(); } catch {} }
     process.removeListener("unhandledRejection", swallow160);
+  }
+}
+
+// ---------- Route census fixes (2026-11-30) ----------
+// The fork/impersonation route census
+// (route-census-20261130/CENSUS.md) exercised the in-app
+// construction paths the daily dry-quote census cannot see
+// and found six app bugs. Each fix is pinned here against
+// the census's own live captures and live API answers.
+{
+  const cenFx = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+  const USDC_BASE_CEN = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const OWNER_CEN = "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B";
+  const BTC_REFUND_CEN = "bc1qxtn2gkquphkhazvy6x8ny8tejxm530xlcskqqn";
+
+  // Fix 1 — BTC/1Click parser outage: swapChainOf had no
+  // bitcoin case, so parseOneClickQuote discarded EVERY
+  // 1Click quote touching BTC in either direction while the
+  // rail quoted them live. Fixtures are the census's live
+  // captures (fee-free pass, exact production request body).
+  ok("census fix 1: swapChainOf maps bitcoin to the shared router-space chain id",
+    swapChainOf("bitcoin")?.chainId === BITCOIN_SWAP_CHAIN_ID && BITCOIN_SWAP_CHAIN_ID === 20000000000001);
+  {
+    const btcEntry = oneClickAssetFor("bitcoin", "btc");
+    const rBtcUsdc = parseOneClickQuote(cenFx("quote-btc-usdcbase-nofee.json"), { fromEntry: btcEntry, toEntry: oneClickAssetFor("base", USDC_BASE_CEN), amountRaw: "840000", refundTo: BTC_REFUND_CEN, recipient: OWNER_CEN }, {});
+    ok("census fix 1: the captured BTC -> Base USDC production quote parses to a live route",
+      rBtcUsdc?.provider === "oneclick" && rBtcUsdc.toAmount === "492606266"
+      && rBtcUsdc.oneclick.depositAddress === "bc1q378cqsup622mn4jqrslfny8sxqrvxgyu8q44lv" && rBtcUsdc.executionDuration === 807);
+    const rBtcXlm = parseOneClickQuote(cenFx("quote-btc-xlm-nofee.json"), { fromEntry: btcEntry, toEntry: oneClickAssetFor("stellar", "xlm"), amountRaw: "840000", refundTo: BTC_REFUND_CEN, recipient: "GDUWMOXQQBEJCY7FVEAT4YZOBQKHMW2I5AOFZSC6XY2CR2MZ3SI7H55R" }, {});
+    ok("census fix 1: the captured BTC -> XLM production quote parses to a live route",
+      rBtcXlm?.provider === "oneclick" && rBtcXlm.toAmount === "40477954754" && rBtcXlm.executionDuration === 820);
+  }
+
+  // Fix 2 — 1Click native rows (Arbitrum, Avalanche, Gnosis,
+  // Optimism, Polygon, Robinhood, Scroll) and the TON rows:
+  // every asset id re-verified against 1Click's live token
+  // list and quote-verified 201 -> Base USDC by the census.
+  ok("census fix 2: 1Click native rows exist for the seven EVM chains the census found missing",
+    ["arbitrum", "avalanche", "gnosis", "optimism", "polygon", "robinhood", "scroll"].every(k => oneClickAssetFor(k, null)?.native === true));
+  ok("census fix 2: TON is wired — GRAM and USDT resolve and a TON -> Base pair is served",
+    oneClickAssetFor("ton", TON_SWAP_NATIVE_TOKEN)?.symbol === "GRAM"
+    && oneClickAssetFor("ton", "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs")?.symbol === "USDT"
+    && !!oneClickSupportsPair({ fromChainKey: "ton", toChainKey: "base", fromTokenAddress: TON_SWAP_NATIVE_TOKEN, toTokenAddress: USDC_BASE_CEN }));
+
+  // Fix 3 — Relay Router pin: a cross-chain NATIVE deposit
+  // Relay composes through its pinned Router was refused by
+  // the depository fall-through. The fixture is the census's
+  // live Avalanche -> Base capture.
+  {
+    const route = parseRelayQuote(cenFx("relay-avax-native-router-deposit.json"), { fromChainKey: "avalanche", toChainKey: "base", fromAmount: "1577287066246056700", fromAddress: OWNER_CEN });
+    const step = route.relay.steps[0], item = step.items[0];
+    ok("census fix 3: the captured Avalanche native Router deposit passes the bounds check",
+      route?.provider === "relay" && checkRelayStepBounds(route, step, item, OWNER_CEN).ok === true);
+    const cloneCen = (x) => JSON.parse(JSON.stringify(x));
+    const badTo = cloneCen(route); badTo.relay.steps[0].items[0].data.to = "0x1111111111111111111111111111111111111111";
+    ok("census fix 3: the same deposit retargeted to an unknown contract is refused (no blanket acceptance)",
+      checkRelayStepBounds(badTo, badTo.relay.steps[0], badTo.relay.steps[0].items[0], OWNER_CEN).ok === false);
+    const badData = cloneCen(route); badData.relay.steps[0].items[0].data.data = "0xdeadbeef";
+    ok("census fix 3: a Router deposit whose calldata does not decode as a Router multicall is refused",
+      checkRelayStepBounds(badData, badData.relay.steps[0], badData.relay.steps[0].items[0], OWNER_CEN).ok === false);
+  }
+
+  // Fix 4 — Across served set: zkSync USDC resolves only as
+  // the USDC.e contract Across actually routes (verified
+  // against /api/available-routes + live /swap/approval);
+  // the wallet's canonical NETWORKS row is untouched. BSC
+  // re-verified in the same pass: Across serves exactly the
+  // contracts NETWORKS carries, so no BSC change.
+  {
+    const zksyncUsdc = (NETWORKS.zksync.tokens || []).find(t => t.symbol === "USDC");
+    ok("census fix 4: Across no longer claims zkSync's native USDC in either direction (the rail cannot route it)",
+      acrossSupportsPair({ fromChainKey: "zksync", toChainKey: "base", fromTokenAddress: zksyncUsdc.address, toTokenAddress: USDC_BASE_CEN }) === null
+      && acrossSupportsPair({ fromChainKey: "base", toChainKey: "zksync", fromTokenAddress: USDC_BASE_CEN, toTokenAddress: zksyncUsdc.address }) === null);
+    const planZk = acrossSupportsPair({ fromChainKey: "zksync", toChainKey: "base", fromTokenAddress: "0x3355df6D4c9C3035724Fd0e3914dE96A5a83aaf4", toTokenAddress: USDC_BASE_CEN });
+    ok("census fix 4: zkSync USDC.e — the contract Across serves — resolves with the served address as inputToken",
+      planZk?.asset === "USDC" && planZk.inputToken === "0x3355df6D4c9C3035724Fd0e3914dE96A5a83aaf4");
+    ok("census fix 4: BSC USDC still resolves (Across's served set agrees with the NETWORKS rows — no migration divergence)",
+      !!acrossSupportsPair({ fromChainKey: "bsc", toChainKey: "base", fromTokenAddress: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", toTokenAddress: USDC_BASE_CEN }));
+  }
+
+  // Fix 5 — token trust: the creator-history heuristic
+  // (honeypot_with_same_creator) must not hard-refuse a
+  // canonical asset in Fluid's own pinned table; it still
+  // flags every non-canonical token.
+  {
+    const USDC_OP_CEN = "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85";
+    const NONCANON_CEN = "0x1111111111111111111111111111111111111111";
+    const GP_SAME_CREATOR_CEN = { is_honeypot: "0", honeypot_with_same_creator: "1", token_symbol: "USDC" };
+    const stubCen = (addr) => async (url) => {
+      if (String(url).includes("token_security/10")) return { ok: true, status: 200, json: async () => ({ code: 1, result: { [addr.toLowerCase()]: GP_SAME_CREATOR_CEN } }) };
+      throw new Error("offline in test");
+    };
+    ok("census fix 5: the same-creator partial is marked creator-history, and the carve-out discriminates pinned from non-pinned",
+      parseGoPlusEvmTokenSecurity(GP_SAME_CREATOR_CEN)?.creatorHistory === true
+      && tokenTrustScamApplies("optimism", USDC_OP_CEN, parseGoPlusEvmTokenSecurity(GP_SAME_CREATOR_CEN)) === false
+      && tokenTrustScamApplies("optimism", NONCANON_CEN, parseGoPlusEvmTokenSecurity(GP_SAME_CREATOR_CEN)) === true);
+    resetTokenTrustCache();
+    const recPinnedCen = await fetchTokenTrust("optimism", USDC_OP_CEN, { fetchImpl: stubCen(USDC_OP_CEN) });
+    let gateThrewCen = false;
+    try { await assertSwapTokensNotScam({ fromChainKey: "optimism", fromTokenAddress: USDC_OP_CEN, toChainKey: "base", toTokenAddress: USDC_BASE_CEN }, { fetchImpl: stubCen(USDC_OP_CEN) }); } catch { gateThrewCen = true; }
+    ok("census fix 5: Optimism's canonical USDC passes the trust screen despite the creator-history flag",
+      recPinnedCen?.verdict === "verified" && recPinnedCen?.source === "fluid-table" && gateThrewCen === false);
+    resetTokenTrustCache();
+    const recNonCen = await fetchTokenTrust("optimism", NONCANON_CEN, { fetchImpl: stubCen(NONCANON_CEN) });
+    ok("census fix 5: a NON-canonical token with the same creator history still flags as scam",
+      recNonCen?.verdict === "scam" && recNonCen?.reasonClass === "malicious-authority");
+    resetTokenTrustCache();
+  }
+
+  // Fix 6 — Tron -> Relay request shape, verified live
+  // against Relay's API by the census (the user-less body
+  // is Relay's 400; user + explicit EVM recipient is 200).
+  {
+    const TRON_CEN = "TMdUcLZmKVvKYHMJ12k5AA3ZCCHxPpmSSf";
+    const reqCen = buildRelayQuoteRequest({ fromChainKey: "tron", toChainKey: "base", fromTokenAddress: null, toTokenAddress: USDC_BASE_CEN, fromAmount: "1000000", fromAddress: TRON_CEN, toAddress: OWNER_CEN }, { includeFee: false });
+    ok("census fix 6: a Tron -> Relay request carries user (the Tron address) and an explicit EVM recipient",
+      reqCen?.user === TRON_CEN && reqCen?.recipient === OWNER_CEN && reqCen?.originChainId === RELAY_TRON_CHAIN_ID && reqCen?.destinationChainId === 8453);
+    ok("census fix 6: a Relay request with no fromAddress fails closed instead of emitting a user-less body Relay rejects",
+      buildRelayQuoteRequest({ fromChainKey: "ethereum", toChainKey: "base", fromTokenAddress: null, toTokenAddress: null, fromAmount: "1", fromAddress: undefined, toAddress: undefined }, { includeFee: false }) === null);
   }
 }
 

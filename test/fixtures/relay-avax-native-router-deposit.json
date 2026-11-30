@@ -1,0 +1,379 @@
+{
+  "requestId": "0x1796053256cf8e6bd11a7bc87caa670846b53053fa371b780bcab662715a9bd7",
+  "steps": [
+    {
+      "id": "deposit",
+      "action": "Confirm transaction in your wallet",
+      "description": "Depositing funds to the relayer to execute the swap for USDC",
+      "kind": "transaction",
+      "items": [
+        {
+          "status": "incomplete",
+          "data": {
+            "from": "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B",
+            "to": "0x0729e2a4716d9f7dd17858d5d504426d228697f7",
+            "data": "0xcd6e13f700000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006c000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000034000000000000000000000000020f6ee51340adeed01a59b0e65cb3703f3dc860c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000015e3a63adc6a0afc0000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000024446ec278a000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000001e801c200800729e2a4716d9f7dd17858d5d504426d228697f70000000000000000000000000000000000000000b97ef9ef8734c71904d8002f8b6bc66dd9c48a6e00000000000000000000000000000000000000000000000015e3a63adc6a0afce00114e80119e8011dd4bab7c80cd411884b18508d554ca0309e595c30c0646af115b15994b8358ca6f001210009e4b27c44ba498f678473f054759d97e3771e1a5a474cf07b97b78558e2825273da45ac72eb94be03af9a033e1556b64004ba7a13a6e7e5cd53280e37a2b2921c00e06b0d9a36e8957efbe8988c05f02710128acb08f801c015e3a63adc6a0afc00000000000000000000000000000000000000000000000000000001000276a400000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000014b31f66aa3c1e785363f0875a1b74e27b85fd66c7000000000000000000000000010123060301270e01290129040132008041100c6d2c6920b10d12cd8d59c8a9aa2ef56fc700070a0000000000000000000000000000000000000000000000000000000000000301d70500200200700200700705006000004001b201c301c307002001f801fe000006002001fe02010000030000020102080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000022473b7bb2f000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001e00000000000000000000000000000000000000000000000000000000000000001000000000000000000000000b97ef9ef8734c71904d8002f8b6bc66dd9c48a6e00000000000000000000000000000000000000000000000000000000000000010000000000000000000000004cd00e387622c35bddb9b4c962c136462338bc310000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000645a1ee3ac0000000000000000000000007fe638235fad0fdfbbcc759640d881e0fa62135b000000000000000000000000b97ef9ef8734c71904d8002f8b6bc66dd9c48a6ec17cadda76dc6b78d99f3418c77879b77f38fe379b96c458e075fa7c62b0d5f500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000217db9a517266bacb087b173af35035b648076aac78cb7a11db6e8fc65235069710000000000000000000000000000000000000000000000000000000000000000c17cadda76dc6b78d99f3418c77879b77f38fe379b96c458e075fa7c62b0d5f5",
+            "value": "1577287066246056700",
+            "chainId": 43114,
+            "gas": "493357",
+            "maxFeePerGas": "8350000000",
+            "maxPriorityFeePerGas": "100000000"
+          },
+          "check": {
+            "endpoint": "/intents/status/v3?requestId=0x1796053256cf8e6bd11a7bc87caa670846b53053fa371b780bcab662715a9bd7",
+            "method": "GET"
+          }
+        }
+      ],
+      "requestId": "0x1796053256cf8e6bd11a7bc87caa670846b53053fa371b780bcab662715a9bd7",
+      "depositAddress": ""
+    }
+  ],
+  "fees": {
+    "gas": {
+      "currency": {
+        "chainId": 43114,
+        "address": "0x0000000000000000000000000000000000000000",
+        "symbol": "AVAX",
+        "name": "Avax",
+        "decimals": 18,
+        "metadata": {
+          "logoURI": "https://raw.githubusercontent.com/Uniswap/assets/master/blockchains/avalanchec/assets/0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7/logo.png",
+          "verified": true
+        }
+      },
+      "amount": "4119530950000000",
+      "amountFormatted": "0.00411953095",
+      "amountUsd": "0.026073",
+      "minimumAmount": "4119530950000000"
+    },
+    "relayer": {
+      "currency": {
+        "chainId": 43114,
+        "address": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+        "symbol": "USDC",
+        "name": "USD Coin",
+        "decimals": 6,
+        "metadata": {
+          "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+          "verified": true
+        }
+      },
+      "amount": "39879",
+      "amountFormatted": "0.039879",
+      "amountUsd": "0.039872",
+      "minimumAmount": "39879"
+    },
+    "relayerGas": {
+      "currency": {
+        "chainId": 43114,
+        "address": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+        "symbol": "USDC",
+        "name": "USD Coin",
+        "decimals": 6,
+        "metadata": {
+          "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+          "verified": true
+        }
+      },
+      "amount": "982",
+      "amountFormatted": "0.000982",
+      "amountUsd": "0.000982",
+      "minimumAmount": "982"
+    },
+    "relayerService": {
+      "currency": {
+        "chainId": 43114,
+        "address": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+        "symbol": "USDC",
+        "name": "USD Coin",
+        "decimals": 6,
+        "metadata": {
+          "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+          "verified": true
+        }
+      },
+      "amount": "38897",
+      "amountFormatted": "0.038897",
+      "amountUsd": "0.038890",
+      "minimumAmount": "38897"
+    },
+    "app": {
+      "currency": {
+        "chainId": 43114,
+        "address": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+        "symbol": "USDC",
+        "name": "USD Coin",
+        "decimals": 6,
+        "metadata": {
+          "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+          "verified": true
+        }
+      },
+      "amount": "0",
+      "amountFormatted": "0.0",
+      "amountUsd": "0",
+      "minimumAmount": "0"
+    },
+    "subsidized": {
+      "currency": {
+        "chainId": 43114,
+        "address": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+        "symbol": "USDC",
+        "name": "USD Coin",
+        "decimals": 6,
+        "metadata": {
+          "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+          "verified": true
+        }
+      },
+      "amount": "0",
+      "amountFormatted": "0.0",
+      "amountUsd": "0",
+      "minimumAmount": "0"
+    }
+  },
+  "details": {
+    "operation": "swap",
+    "sender": "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B",
+    "recipient": "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B",
+    "currencyIn": {
+      "currency": {
+        "chainId": 43114,
+        "address": "0x0000000000000000000000000000000000000000",
+        "symbol": "AVAX",
+        "name": "Avax",
+        "decimals": 18,
+        "metadata": {
+          "logoURI": "https://raw.githubusercontent.com/Uniswap/assets/master/blockchains/avalanchec/assets/0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7/logo.png",
+          "verified": true
+        }
+      },
+      "amount": "1577287066246056700",
+      "amountFormatted": "1.5772870662460567",
+      "amountUsd": "9.982901",
+      "minimumAmount": "1577287066246056700"
+    },
+    "currencyOut": {
+      "currency": {
+        "chainId": 8453,
+        "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "symbol": "USDC",
+        "name": "USD Coin",
+        "decimals": 6,
+        "metadata": {
+          "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+          "verified": true
+        }
+      },
+      "amount": "9956624",
+      "amountFormatted": "9.956624",
+      "amountUsd": "9.955021",
+      "minimumAmount": "9757491"
+    },
+    "refundCurrency": {
+      "currency": {
+        "chainId": 43114,
+        "address": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+        "symbol": "USDC",
+        "name": "USD Coin",
+        "decimals": 6,
+        "metadata": {
+          "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+          "verified": true
+        }
+      },
+      "amount": "9997317",
+      "amountFormatted": "9.997317",
+      "amountUsd": "9.995459",
+      "minimumAmount": "9797370"
+    },
+    "totalImpact": {
+      "usd": "-0.027880",
+      "percent": "-0.28"
+    },
+    "swapImpact": {
+      "usd": "0.011992",
+      "percent": "0.12"
+    },
+    "expandedPriceImpact": {
+      "swap": {
+        "usd": "0.008075"
+      },
+      "execution": {
+        "usd": "-0.020981"
+      },
+      "relay": {
+        "usd": "-0.014973"
+      },
+      "app": {
+        "usd": "0"
+      },
+      "sponsored": {
+        "usd": "0"
+      }
+    },
+    "rate": "6.312499616",
+    "slippageTolerance": {
+      "total": "200",
+      "origin": {
+        "usd": "0.199909",
+        "value": "199947",
+        "percent": "2.00"
+      },
+      "destination": {
+        "usd": "0.199100",
+        "value": "199133",
+        "percent": "2.00"
+      }
+    },
+    "timeEstimate": 1,
+    "userBalance": "0",
+    "isFixedRate": false,
+    "route": {
+      "origin": {
+        "inputCurrency": {
+          "currency": {
+            "chainId": 43114,
+            "address": "0x0000000000000000000000000000000000000000",
+            "symbol": "AVAX",
+            "name": "Avax",
+            "decimals": 18,
+            "metadata": {
+              "logoURI": "https://raw.githubusercontent.com/Uniswap/assets/master/blockchains/avalanchec/assets/0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7/logo.png",
+              "verified": true
+            }
+          },
+          "amount": "1577287066246056700",
+          "amountFormatted": "1.5772870662460567",
+          "amountUsd": "9.982901",
+          "minimumAmount": "1577287066246056700"
+        },
+        "outputCurrency": {
+          "currency": {
+            "chainId": 43114,
+            "address": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "metadata": {
+              "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+              "verified": true
+            }
+          },
+          "amount": "9997317",
+          "amountFormatted": "9.997317",
+          "amountUsd": "9.995459",
+          "minimumAmount": "9797370"
+        },
+        "router": "magpie"
+      },
+      "destination": {
+        "inputCurrency": {
+          "currency": {
+            "chainId": 8453,
+            "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "metadata": {
+              "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+              "verified": true
+            }
+          },
+          "amount": "9956624",
+          "amountFormatted": "9.956624",
+          "amountUsd": "9.955021",
+          "minimumAmount": "9757491"
+        },
+        "outputCurrency": {
+          "currency": {
+            "chainId": 8453,
+            "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "metadata": {
+              "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+              "verified": true
+            }
+          },
+          "amount": "9956624",
+          "amountFormatted": "9.956624",
+          "amountUsd": "9.955021",
+          "minimumAmount": "9757491"
+        },
+        "router": "relay"
+      }
+    }
+  },
+  "protocol": {
+    "v2": {
+      "orderId": "0xc17cadda76dc6b78d99f3418c77879b77f38fe379b96c458e075fa7c62b0d5f5",
+      "hubType": "onchain",
+      "orderData": {
+        "version": "v1",
+        "solverChainId": "base",
+        "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+        "salt": "0xa55a74be7893ece1d19fbee7bb5edc7f8863dc761a59fb40fffe416b4ddf6ce8",
+        "inputs": [
+          {
+            "payment": {
+              "chainId": "avalanche",
+              "currency": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+              "amount": "9997317",
+              "weight": "1"
+            },
+            "refunds": [
+              {
+                "chainId": "avalanche",
+                "recipient": "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B",
+                "currency": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+                "minimumAmount": "0",
+                "deadline": 1796658058,
+                "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+              },
+              {
+                "chainId": "base",
+                "recipient": "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B",
+                "currency": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+                "minimumAmount": "0",
+                "deadline": 1796658058,
+                "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+              }
+            ]
+          }
+        ],
+        "output": {
+          "chainId": "base",
+          "payments": [
+            {
+              "recipient": "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B",
+              "currency": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+              "minimumAmount": "9757491",
+              "expectedAmount": "9956624"
+            }
+          ],
+          "calls": [],
+          "deadline": 1796658058,
+          "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+        },
+        "fees": []
+      },
+      "paymentDetails": {
+        "chainId": "avalanche",
+        "depository": "0x4cd00e387622c35bddb9b4c962c136462338bc31",
+        "currency": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+        "amount": "9997317"
+      }
+    }
+  },
+  "deprecation": {
+    "message": "POST /quote/v2 is deprecated. Migrate to POST /quote/v3 with an API key or access token. Relay reduces the POST /quote/v2 rate limit in stages from January 9, 2027. Relay retires POST /quote/v2 on February 23, 2027.",
+    "deprecatedAt": "2026-11-25T00:00:00Z",
+    "migrationGuide": "https://docs.relay.link/references/api/api_guides/migrating-to-quote-v3",
+    "throttledFrom": "2027-01-09T00:00:00Z",
+    "sunsetAt": "2027-02-23T00:00:00Z",
+    "successor": "https://api.relay.link/quote/v3"
+  }
+}

@@ -9998,12 +9998,18 @@ export const SOLANA_SWAP_NATIVE_TOKEN = "11111111111111111111111111111111";
 // "native token" is the SUI coin type in zero-padded long form.
 export const SUI_SWAP_CHAIN_ID = 9270000000000000;
 export const SUI_SWAP_NATIVE_TOKEN = "0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI";
-// Bitcoin's id in the router chain-id space. Fluid deliberately
-// does NOT put Bitcoin in the swap universe as a SOURCE
-// (swapChainOf returns null for it): a BTC-sourced route's step
-// payload is a PSBT-shaped blob Fluid has not inspected, and Fluid
-// never signs a payload shape it has not inspected. Bitcoin is a
-// swap DESTINATION through Satora (see the Satora section).
+// Bitcoin's id in the router chain-id space. Bitcoin IS in
+// swapChainOf (census fix, 2026-11-30): its rail (1Click) is a
+// deposit-mode protocol — the only thing Fluid ever signs for
+// a BTC-sourced route is its OWN plain Bitcoin transfer to the
+// quote's deposit address (oneClickDepositSend's bitcoin case,
+// a payload Fluid builds and inspects itself), never a
+// router-supplied PSBT-shaped blob. While swapChainOf returned
+// null for bitcoin, parseOneClickQuote discarded EVERY 1Click
+// quote touching BTC in either direction — the rail quoted
+// them fine (live 201s) and the app threw them away. Bitcoin
+// is also a swap DESTINATION through Satora (see the Satora
+// section), which shares this id.
 export const BITCOIN_SWAP_CHAIN_ID = 20000000000001;
 // Polkadot Asset Hub's id in the same router chain-id space
 // (…002 Lightning and …003 Arkade live in the Satora section).
@@ -10091,6 +10097,7 @@ export const TON_SWAP_NATIVE_TOKEN = "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 /** Resolve a swap-side chain key to {chainId, name}: a NETWORKS key, or
  *  a non-EVM family key ("tron", "solana", "sui"). Null when unknown. */
 export function swapChainOf(chainKey) {
+  if (chainKey === "bitcoin") return { chainId: BITCOIN_SWAP_CHAIN_ID, name: "Bitcoin" };
   if (chainKey === "tron") return { chainId: TRON_SWAP_CHAIN_ID, name: "Tron" };
   if (chainKey === "solana") return { chainId: SOLANA_SWAP_CHAIN_ID, name: "Solana" };
   if (chainKey === "sui") return { chainId: SUI_SWAP_CHAIN_ID, name: "Sui" };
@@ -10323,6 +10330,14 @@ export function relayCurrencyFor(chainId, tokenAddress) {
 export function buildRelayQuoteRequest({ fromChainKey, toChainKey, fromTokenAddress, toTokenAddress, fromAmount, fromAddress, toAddress }, { includeFee = null, feeBps = null, topupGasAmount = null } = {}) {
   const from = relayChainOf(fromChainKey), to = relayChainOf(toChainKey);
   if (!from || !to) return null;
+  // Census fix (2026-11-30): `user` is REQUIRED in Relay's
+  // request schema. A missing fromAddress used to drop the
+  // key silently (JSON.stringify omits undefined values) and
+  // Relay rejected the body outright ("body must have
+  // required property 'user'" — the exact error that killed
+  // every Tron quote in the census). Fail closed here
+  // instead of emitting a body Relay cannot accept.
+  if (typeof fromAddress !== "string" || !fromAddress) return null;
   const withFee = includeFee ?? PLATFORM_FEE_COLLECTION_ENABLED;
   const originCurrency = relayCurrencyFor(from.chainId, fromTokenAddress);
   // Denomination follows the currency: a native pick arrives at
@@ -10345,6 +10360,18 @@ export function buildRelayQuoteRequest({ fromChainKey, toChainKey, fromTokenAddr
   };
   const destAddress = toAddress || fromAddress;
   if (destAddress && destAddress !== fromAddress) body.recipient = destAddress;
+  // Census fix (2026-11-30): a NON-EVM origin (Tron, TON —
+  // chains with no NETWORKS entry) must ALWAYS name the
+  // recipient explicitly, even when it equals the destination
+  // address the caller passed. Verified live against Relay:
+  // with recipient omitted, Relay defaults it to `user`, and
+  // a Tron address is not a valid recipient on an EVM
+  // destination chain ("Invalid recipient address"); with
+  // the explicit EVM recipient the same quote returns 200.
+  // EVM origins keep the historical shape — the default
+  // recipient is the user themselves, a valid same-format
+  // address (pinned by the existing suite).
+  else if (destAddress && !NETWORKS[fromChainKey]) body.recipient = destAddress;
   if (withFee) body.appFees = [{ recipient: RELAY_APP_FEE_RECIPIENT, fee: String(feeBps ?? PLATFORM_FEE_BPS) }];
   // Destination gas (2026-11-11): Relay's gas top-up. The amount is
   // denominated in the ORIGIN currency's base units (Relay's own
@@ -10787,7 +10814,18 @@ export function oneClickConfig({ feeRecipient = ONECLICK_FEE_RECIPIENT, jwt = ON
  *  Bitcoin) are here because 1Click legs cross between them
  *  and the six families — every entry is a valid DESTINATION;
  *  an ORIGIN additionally needs a plain-transfer send, which
- *  oneClickDepositSend carries for every chain listed. */
+ *  oneClickDepositSend carries for every chain listed.
+ *  Census additions (2026-11-30): NATIVE rows for Arbitrum,
+ *  Avalanche, Gnosis, Optimism, Polygon, Robinhood and Scroll
+ *  and the TON rows (GRAM + USDT) — every asset id re-verified
+ *  against the live token list AND quote-verified (HTTP 201
+ *  to Base USDC) the same day. Before this pass those chains
+ *  could receive value but their native coins had no row, so
+ *  the value could not swap out — the composability law. TON
+ *  previously had no row at all (an early id guess quoted
+ *  back a different chain's asset); its ids below are the
+ *  verified ones, and oneClickDepositSend carries a "ton"
+ *  case, so TON is wired end to end. */
 const ONECLICK_ASSETS = [
   // The six families, plus Cardano (audit gap #3).
   { chainKey: "near", address: NEAR_SWAP_NATIVE_TOKEN, asset: "nep141:wrap.near", symbol: "NEAR", decimals: 24, native: true },
@@ -10832,23 +10870,44 @@ const ONECLICK_ASSETS = [
   // Tron.
   { chainKey: "tron", address: TRON_SWAP_NATIVE_TOKEN, asset: "nep141:tron.omft.near", symbol: "TRX", decimals: 6, native: true },
   { chainKey: "tron", address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", asset: "nep141:tron-d28a265909efecdcee7c5028585214ea0b96f015.omft.near", symbol: "USDT", decimals: 6, stable: true },
+  // TON (census, 2026-11-30): ids verified against the live
+  // token list and quote-verified 201 to Base USDC with a
+  // TON-shaped refund address. GRAM's asset id is the chain's
+  // nep245 prefix with an empty suffix (1117_) — how the rail
+  // names the native coin. USDT's swap-space address is the
+  // jetton master, the form balance rows key TON USDT by.
+  { chainKey: "ton", address: TON_SWAP_NATIVE_TOKEN, asset: "nep245:v2_1.omni.hot.tg:1117_", symbol: "GRAM", decimals: 9, native: true },
+  { chainKey: "ton", address: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", asset: "nep245:v2_1.omni.hot.tg:1117_3tsdfyziyc7EJbP2aULWSKU4toBaAcN4FdTgfm5W1mC4ouR", symbol: "USDT", decimals: 6, stable: true },
   // EVM hubs (native = the swap universe's native sentinel).
   { chainKey: "ethereum", address: NATIVE_TOKEN_ADDRESS, asset: "nep141:eth.omft.near", symbol: "ETH", decimals: 18, native: true },
   { chainKey: "ethereum", address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", asset: "nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near", symbol: "USDC", decimals: 6, stable: true },
   { chainKey: "ethereum", address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", asset: "nep141:eth-0xdac17f958d2ee523a2206206994597c13d831ec7.omft.near", symbol: "USDT", decimals: 6, stable: true },
   { chainKey: "base", address: NATIVE_TOKEN_ADDRESS, asset: "nep141:base.omft.near", symbol: "ETH", decimals: 18, native: true },
   { chainKey: "base", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", asset: "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near", symbol: "USDC", decimals: 6, stable: true },
+  { chainKey: "arbitrum", address: NATIVE_TOKEN_ADDRESS, asset: "nep141:arb.omft.near", symbol: "ETH", decimals: 18, native: true },
   { chainKey: "arbitrum", address: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", asset: "nep141:arb-0xaf88d065e77c8cc2239327C5EDb3A432268e5831.omft.near", symbol: "USDC", decimals: 6, stable: true },
   { chainKey: "arbitrum", address: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", asset: "nep141:arb-0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9.omft.near", symbol: "USDT", decimals: 6, stable: true },
+  { chainKey: "polygon", address: NATIVE_TOKEN_ADDRESS, asset: "nep141:pol.omdep.near", symbol: "POL", decimals: 18, native: true },
   { chainKey: "polygon", address: "0x3c499c542cEF5E3811e1192ce70d8cc03d5c3359", asset: "nep141:pol-0x3c499c542cef5e3811e1192ce70d8cc03d5c3359.omdep.near", symbol: "USDC", decimals: 6, stable: true },
   { chainKey: "polygon", address: "0xc2132D05D31c914a87C6611C10748aEB04B58e8F", asset: "nep141:pol-0xc2132d05d31c914a87c6611c10748aeb04b58e8f.omdep.near", symbol: "USDT", decimals: 6, stable: true },
   { chainKey: "bsc", address: NATIVE_TOKEN_ADDRESS, asset: "nep141:bnb.omdep.near", symbol: "BNB", decimals: 18, native: true },
   { chainKey: "bsc", address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", asset: "nep141:bnb-0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d.omdep.near", symbol: "USDC", decimals: 18, stable: true },
   { chainKey: "bsc", address: "0x55d398326f99059fF775485246999027B3197955", asset: "nep141:bnb-0x55d398326f99059ff775485246999027B3197955.omdep.near", symbol: "USDT", decimals: 18, stable: true },
+  { chainKey: "avalanche", address: NATIVE_TOKEN_ADDRESS, asset: "nep141:avax.omdep.near", symbol: "AVAX", decimals: 18, native: true },
   { chainKey: "avalanche", address: "0xB97EF9Ef8734C71904D8002f8b6Bc66Dd9C48a6E", asset: "nep141:avax-0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e.omdep.near", symbol: "USDC", decimals: 6, stable: true },
   { chainKey: "avalanche", address: "0x9702230A8Ea53601f5Cd2dC00fDbc13d4df4A8C7", asset: "nep141:avax-0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7.omdep.near", symbol: "USDT", decimals: 6, stable: true },
+  { chainKey: "gnosis", address: NATIVE_TOKEN_ADDRESS, asset: "nep141:gnosis.omft.near", symbol: "xDAI", decimals: 18, native: true },
   { chainKey: "gnosis", address: "0x2a22f9C3b484C3629090FeED35F17ff8f88F76f0", asset: "nep141:gnosis-0x2a22f9c3b484c3629090feed35f17ff8f88f76f0.omft.near", symbol: "USDC", decimals: 6, stable: true },
   { chainKey: "gnosis", address: "0x4eCaba5870353805a9f068101a40e0F32Ed605C6", asset: "nep141:gnosis-0x4ecaba5870353805a9f068101a40e0f32ed605c6.omft.near", symbol: "USDT", decimals: 6, stable: true },
+  // Optimism, Scroll and Robinhood Chain (census, 2026-11-30):
+  // these chains had NO 1Click row at all before this pass;
+  // native rows verified against the live token list and
+  // quote-verified 201 to Base USDC. The rail names them by
+  // nep245 HOT-omni ids (Optimism chain 10, Scroll 534352)
+  // and nep141 hood.omft.near (catalogue blockchain "hood").
+  { chainKey: "optimism", address: NATIVE_TOKEN_ADDRESS, asset: "nep245:v2_1.omni.hot.tg:10_11111111111111111111", symbol: "ETH", decimals: 18, native: true },
+  { chainKey: "scroll", address: NATIVE_TOKEN_ADDRESS, asset: "nep245:v2_1.omni.hot.tg:534352_11111111111111111111", symbol: "ETH", decimals: 18, native: true },
+  { chainKey: "robinhood", address: NATIVE_TOKEN_ADDRESS, asset: "nep141:hood.omft.near", symbol: "ETH", decimals: 18, native: true },
 ];
 const ONECLICK_ASSET_BY_KEY = new Map(ONECLICK_ASSETS.map(e => [`${e.chainKey}|${String(e.address).toLowerCase()}`, e]));
 /** The 1Click table entry for a swap-space (chain, token), or
@@ -11417,6 +11476,7 @@ function oneClickDepositAddressOk(chainKey, address) {
     case "bitcoin": return isValidBitcoinAddress(address);
     case "solana": return isValidSolanaAddress(address);
     case "stellar": return isValidStellarAddress(address);
+    case "ton": return isValidTonAddress(address);
     case "tron": return isValidTronAddress(address);
     case "sui": { try { return !!normalizeSuiAddress(address); } catch { return false; } }
     default: return NETWORKS[chainKey] ? /^0x[0-9a-fA-F]{40}$/.test(address) : false;
@@ -11469,6 +11529,11 @@ async function oneClickDepositSend(wallet, { entry, to, amountRaw, destinationTa
     case "solana": return hashOf(await sendSolana(phrase, { to, amount: Number(human), token }));
     case "sui": return hashOf(await sendSui(phrase, { to, amount: human, token }));
     case "tron": return hashOf(await sendTron(wallet, { to, amount: Number(human), token }));
+    // TON (census, 2026-11-30): sendTon's own convention —
+    // phrase-first, token = the jetton master address string
+    // oneClickDepositToken's generic fallback returns, null
+    // for native GRAM.
+    case "ton": return hashOf(await sendTon(phrase, { to, amount: human, token }));
     default: {
       if (!NETWORKS[entry.chainKey]) throw new Error(`No deposit send exists for ${destChainName(entry.chainKey)} — nothing was sent.`);
       if (typeof wallet?.connect !== "function") throw new Error("The wallet isn't unlocked for an EVM deposit — nothing was sent.");
@@ -14630,12 +14695,36 @@ const ACROSS_INSTRUCTIONS_TYPE = "tuple(tuple(address target, bytes data, uint25
  *  ARGUMENTS, which is what decides where funds can go. */
 const ACROSS_HANDLER_DELIVER_SELECTOR = "0xef8738d3";
 const ACROSS_ADAPTER_SELECTOR = "0xd836083e";
+/** Where Across's SERVED stablecoin for a chain differs from
+ *  the wallet's canonical NETWORKS row, the address Across
+ *  actually routes (verified against GET /api/available-routes
+ *  + live /swap/approval answers). Keyed chainKey → symbol →
+ *  served address. zkSync Era (census, 2026-11-30): Across
+ *  routes USDC as the bridged USDC.e contract below, NOT the
+ *  chain's native USDC that NETWORKS carries for balances and
+ *  display — quoting the native address asked the Swap API
+ *  for a token it does not route. The NETWORKS row is NOT
+ *  changed (it is the wallet's canonical token); only the
+ *  Across resolver follows the rail's served set. BSC was
+ *  re-verified in the same pass: Across serves exactly the
+ *  Binance-Peg USDC/USDT contracts NETWORKS carries (18
+ *  decimals, absorbed by the Swap API), so BSC needs no
+ *  override. */
+export const ACROSS_SERVED_STABLE = {
+  zksync: { USDC: "0x3355df6D4c9C3035724Fd0e3914dE96A5a83aaf4" },
+};
 /** Resolve one side of a swap to its Across hub asset: the chain's
  *  native pick maps to the WETH hub asset only where the native
  *  coin is ETH; a token pick must be the chain's pinned USDC/USDT
  *  (NETWORKS' curated rows — on BSC those are the Binance-Peg
  *  contracts at 18 decimals, which the Swap API absorbs) or the
  *  chain's canonical WETH. Anything else is not an Across lane.
+ *  One served-set exception: where ACROSS_SERVED_STABLE names a
+ *  different contract for a symbol than the canonical row, only
+ *  the SERVED contract resolves — a pick of the canonical row
+ *  for that symbol is not an Across lane at all (the rail
+ *  cannot route it), and the served contract resolves under
+ *  its symbol even though it is not a NETWORKS row.
  *  One predeploy exception (GAP-4): on a chain whose native coin IS
  *  a stablecoin through its predeploy (Arc's USDC), a native pick
  *  and a pick of the predeploy are the same lane — resolved to the
@@ -14658,6 +14747,18 @@ function acrossAssetOf(chainKey, tokenAddress) {
   const weth = ACROSS_WETH[chainKey];
   if (weth && String(tokenAddress).toLowerCase() === weth.toLowerCase())
     return { asset: "WETH", token: tokenAddress, native: false };
+  const served = ACROSS_SERVED_STABLE[chainKey];
+  if (served) {
+    const pick = String(tokenAddress).toLowerCase();
+    for (const [symbol, servedAddr] of Object.entries(served)) {
+      if (pick === servedAddr.toLowerCase())
+        return { asset: symbol, token: servedAddr, native: false };
+      // A pick of the wallet's canonical row for this symbol
+      // is a token Across does not route on this chain.
+      if ((net.tokens || []).some(x => x.symbol === symbol && x.address.toLowerCase() === pick))
+        return null;
+    }
+  }
   const t = (net.tokens || []).find(x => x.address.toLowerCase() === String(tokenAddress).toLowerCase());
   if (t && (t.symbol === "USDC" || t.symbol === "USDT"))
     return { asset: t.symbol, token: t.address, native: false };
@@ -29970,13 +30071,17 @@ export function goplusMaliciousFlagPresent(obj, depth = 0) {
 /** GoPlus EVM token_security entry → partial verdict.
  *  is_honeypot 1 is a confirmed honeypot (proof-grade);
  *  honeypot_with_same_creator 1 ties the token to a known
- *  honeypot's creator; trust_list 1 is GoPlus's verified
- *  registry. is_mintable / is_blacklisted-capable / taxes are
- *  deliberately NOT read as scam signals. */
+ *  honeypot's creator — a HEURISTIC about the creator's
+ *  history, not proof about this token, so the partial is
+ *  marked creatorHistory: tokenTrustScamApplies lets Fluid's
+ *  own pinned table override it (scam tags need proof);
+ *  trust_list 1 is GoPlus's verified registry. is_mintable /
+ *  is_blacklisted-capable / taxes are deliberately NOT read
+ *  as scam signals. */
 export function parseGoPlusEvmTokenSecurity(entry) {
   if (!entry || typeof entry !== "object") return null;
   if (String(entry.is_honeypot) === "1") return { verdict: "scam", source: "goplus", reasonClass: "honeypot", reason: "It can't be sold once bought (honeypot)." };
-  if (String(entry.honeypot_with_same_creator) === "1") return { verdict: "scam", source: "goplus", reasonClass: "malicious-authority", reason: "Its creator also made a known honeypot token." };
+  if (String(entry.honeypot_with_same_creator) === "1") return { verdict: "scam", source: "goplus", reasonClass: "malicious-authority", reason: "Its creator also made a known honeypot token.", creatorHistory: true };
   if (String(entry.trust_list) === "1") return { verdict: "verified", source: "goplus", reasonClass: null, reason: null };
   return null;
 }
@@ -30088,16 +30193,44 @@ async function fetchGoPlusEvmEntries(chainId, addresses, fetchImpl) {
   if (!data || data.code !== 1 || !data.result || typeof data.result !== "object") return null;
   return data.result;
 }
+/** Whether a scam record actually BLOCKS this token.
+ *  Proof-grade evidence — the token's OWN is_honeypot flag, a
+ *  malicious-authority flag on the token itself, a registry
+ *  listing, Fluid's own scam list — blocks everywhere. The
+ *  creator-history signal is different: GoPlus's
+ *  honeypot_with_same_creator says the token's CREATOR also
+ *  deployed a honeypot — a heuristic about a third party's
+ *  history, not proof about this token (route census,
+ *  2026-11-30: it intermittently hard-refused Optimism's
+ *  canonical USDC, a pinned-table token). Scam tags need
+ *  proof, so a heuristic-only record does NOT block a token
+ *  in Fluid's own pinned table (tokenTrustPinned); it still
+ *  blocks every non-canonical token exactly as before.
+ *  Records cached before the creatorHistory marker existed
+ *  are recognised by their (source, reasonClass, reason)
+ *  shape. Pure. */
+export function tokenTrustScamApplies(chainKey, tokenId, rec) {
+  if (!rec || rec.verdict !== "scam") return false;
+  const heuristic = rec.creatorHistory === true
+    || (rec.source === "goplus" && rec.reasonClass === "malicious-authority"
+      && typeof rec.reason === "string" && /creator also made a known honeypot/.test(rec.reason));
+  if (!heuristic) return true;
+  return !tokenTrustPinned(chainKey, tokenId);
+}
 /** Combine one token's fetched partial with the static
  *  signals into the record to cache. Scam beats Verified
- *  beats pinned-table beats unknown; a fetch that never
- *  answered keeps the stale cached record (the gate's
- *  offline rule) and otherwise records a short-lived failed
- *  unknown so an outage is retried in minutes, not hours. */
+ *  beats pinned-table beats unknown — with one carve-out
+ *  (census, 2026-11-30): a creator-history HEURISTIC scam
+ *  does not beat pinned-table membership
+ *  (tokenTrustScamApplies); proof-grade scam still does.
+ *  A fetch that never answered keeps the stale cached
+ *  record (the gate's offline rule) and otherwise records
+ *  a short-lived failed unknown so an outage is retried in
+ *  minutes, not hours. */
 function trustCombine(chainKey, tokenId, partial, { fetched, cached, risks } = {}) {
   const pinned = tokenTrustPinned(chainKey, tokenId);
   let rec = null;
-  if (partial && partial.verdict === "scam") rec = { ...partial };
+  if (partial && partial.verdict === "scam" && tokenTrustScamApplies(chainKey, tokenId, partial)) rec = { ...partial };
   else if (partial && partial.verdict === "verified") rec = { ...partial };
   else if (pinned) rec = { verdict: "verified", source: "fluid-table", reasonClass: null, reason: null };
   else if (!fetched && cached) return cached;
@@ -30109,17 +30242,19 @@ function trustCombine(chainKey, tokenId, partial, { fetched, cached, risks } = {
   return rec;
 }
 /** The synchronous verdict for rendering: native → override
- *  lists → a cached scam (a demotion is never hidden by table
- *  membership) → pinned table → the last cached verdict →
- *  null (nothing known; rows render untagged). Never fetches,
- *  never throws. */
+ *  lists → a cached scam (a proof-grade demotion is never
+ *  hidden by table membership — the one carve-out is the
+ *  creator-history heuristic, tokenTrustScamApplies) →
+ *  pinned table → the last cached verdict → null (nothing
+ *  known; rows render untagged). Never fetches, never
+ *  throws. */
 export function resolveTokenTrustSync(chainKey, tokenId) {
   try {
     if (tokenTrustIsNative(chainKey, tokenId)) return { verdict: "verified", source: "native", reasonClass: null, reason: null, at: Date.now() };
     const ov = tokenTrustOverrideVerdict(chainKey, tokenId);
     if (ov) return { ...ov, at: Date.now() };
     const cached = trustCacheGet(tokenTrustKey(chainKey, tokenId));
-    if (cached && cached.verdict === "scam") return cached;
+    if (cached && cached.verdict === "scam" && tokenTrustScamApplies(chainKey, tokenId, cached)) return cached;
     if (tokenTrustPinned(chainKey, tokenId)) return { verdict: "verified", source: "fluid-table", reasonClass: null, reason: null, at: Date.now() };
     return cached;
   } catch { return null; }
@@ -30136,8 +30271,16 @@ export async function fetchTokenTrust(chainKey, tokenId, opts = {}) {
     const key = tokenTrustKey(chainKey, tokenId);
     const cached = trustCacheGet(key);
     if (cached && tokenTrustFresh(cached) && !opts.force) {
-      if (cached.verdict !== "unknown") return cached;
-      if (!tokenTrustPinned(chainKey, tokenId)) return cached;
+      // Census carve-out (2026-11-30): a fresh cached record
+      // that is only the creator-history heuristic against a
+      // pinned-table token is not served — fall through and
+      // recompute (trustCombine applies the same carve-out
+      // to the fresh partial, landing on the table verdict).
+      const heuristicOnly = cached.verdict === "scam" && !tokenTrustScamApplies(chainKey, tokenId, cached);
+      if (!heuristicOnly) {
+        if (cached.verdict !== "unknown") return cached;
+        if (!tokenTrustPinned(chainKey, tokenId)) return cached;
+      }
     }
     const F = opts.fetchImpl;
     let partial = null, risks = null, fetched = false;
@@ -31835,7 +31978,11 @@ export function relayComposedHandoffOk(call, owner, depository) {
  *     (the sold token has no direct bridge path) — its approval
  *     names the pinned proxy, and its deposit step is a proxy
  *     multicall held to the composed branch's own pins, ending
- *     in a depository deposit naming the user. */
+ *     in a depository deposit naming the user. A second measured
+ *     exception (census fix, 2026-11-30): a cross-chain NATIVE
+ *     deposit Relay composes through its pinned Router — held
+ *     to the Router branch's own pins below, ending in the same
+ *     depository handoff. */
 export function checkRelayStepBounds(route, step, item, owner) {
   const refuse = (m) => ({ ok: false, reason: "Fluid refused this route: " + m + " Pick another route." });
   const data = item?.data;
@@ -32028,6 +32175,53 @@ export function checkRelayStepBounds(route, step, item, owner) {
     }
     if (!relayComposedHandoffOk(calls[calls.length - 1], owner, relayDepositoryFor(route?.relay?.originChainId)))
       return refuse("a Relay composed step did not end by depositing into Relay's pinned depository in your name.");
+    return { ok: true };
+  }
+  if (step?.id === "deposit" && isNative
+    && Number(route?.relay?.originChainId) !== Number(route?.relay?.destinationChainId)
+    && String(data.to).toLowerCase() === RELAY_ROUTER
+    && relaySameChainTargetFor(route?.relay?.originChainId, true)) {
+    // Census fix (2026-11-30): a CROSS-CHAIN NATIVE deposit
+    // Relay composes through its Router. Measured live
+    // (Avalanche native → Base USDC): the deposit step targets
+    // the pinned Router with the full native amount; the
+    // Router multicall swaps on the origin chain through the
+    // solver's plumbing and its LAST inner call sweeps the
+    // proceeds into the pinned depository as a deposit naming
+    // the user — the same terminal handoff grammar as the
+    // composed ApprovalProxy shape. Before this branch the
+    // route fell through to the H-B pin below and was refused
+    // (the Router is not the depository), so native cross-chain
+    // deposits on Router chains (Avalanche, Polygon, Mantle…)
+    // could quote but never execute. The acceptance is narrow
+    // by construction: native input only, cross-chain only,
+    // the target must be the pinned Router constant itself
+    // (never a response-supplied address), the chain must
+    // carry the Router in Fluid's own pin set, the multicall's
+    // refund/recipient may name only the user or the zero
+    // address (the same party rule as the same-chain Router
+    // branch), inner calls may carry no more native value in
+    // total than the transaction's own value (itself pinned
+    // above to the exact swap amount), and the terminal
+    // handoff into the pinned depository naming the user is
+    // mandatory. Anything else falls through to the refusal
+    // below — an unknown contract is never accepted.
+    const depository = relayDepositoryFor(route?.relay?.originChainId);
+    if (!depository) return refuse("Fluid has no pinned Relay depository for the swap's source chain.");
+    let p = null;
+    try { p = new ethers.Interface(RELAY_ROUTER_ABI).parseTransaction({ data: data.data }); } catch { p = null; }
+    if (!p || p.name !== "multicall") return refuse("a Relay Router deposit step's calldata did not decode as a RelayRouter call.");
+    const calls = p.args[0];
+    if (!calls || calls.length < 1) return refuse("a Relay Router deposit step carried no calls to execute.");
+    let innerTotal = 0n;
+    for (const c of calls) innerTotal += BigInt(c.value ?? 0);
+    if (innerTotal > value) return refuse("a Relay Router deposit step's inner calls carried more native value than the swap itself.");
+    const zeroAddr = "0x0000000000000000000000000000000000000000";
+    const partyOk = (a) => { const s = String(a || "").toLowerCase(); return s === String(owner).toLowerCase() || s === zeroAddr; };
+    if (!partyOk(p.args[1]) || !partyOk(p.args[2]))
+      return refuse("a Relay Router deposit step named a refund or recipient address that is not you.");
+    if (!relayComposedHandoffOk(calls[calls.length - 1], owner, depository))
+      return refuse("a Relay Router deposit step did not end by depositing into Relay's pinned depository in your name.");
     return { ok: true };
   }
   // H-B (2026-11-15): the deposit step itself — target pinned
