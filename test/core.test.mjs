@@ -27859,4 +27859,231 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   }
 }
 
+// §160 (2026-11-30, build-9 observation + build-10 CONFIRMED
+// FAIL): the All view's header dropped the partial-failure
+// qualifier while its own rows showed the failures. A fresh
+// wallet on a collapsed connection rendered five BNB Chain
+// rows — every one "couldn't load" — under a bare "$0.00 /
+// Across all networks", the qualifier nowhere on the page,
+// while the scoped views carried it. Root cause: the combined
+// list stamps the ACTIVE chain's items with held evidence by
+// definition (§159 familyHeldEvidence — the active network is
+// always reportable), so its failed rows ARE constituents of
+// the All list; but allViewUnloaded's active-EVM branch
+// demanded record/cache evidence (evidenceFams,
+// evmChainEvidence, a positive row) before counting the
+// failure, and its only other path — the cold-start fallback —
+// requires that NO live read anywhere succeeded, so one
+// unrelated family's landed read (Sui, in the walk) silenced
+// the header over a wholly failed list. The fix: the active
+// branch follows the list's rule — a failed/null active read
+// is evidence-bearing by definition. The drive below is the
+// walk's shape in jsdom: fresh wallet, the active chain (BSC)
+// down from creation, Sui answering (the fallback stays dead),
+// then the in-app Refresh with BSC restored.
+{
+  const app160 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const seg160 = app160.slice(app160.indexOf("function allViewUnloaded()"), app160.indexOf("function balancesUnloadedInView()"));
+  ok("§160: the All-view signal treats the ACTIVE chain's failed read as evidence-bearing, exactly as the list's §159 stamp does",
+    seg160.includes("if (evmLoadFailed || nul(balances)) { raw = true; evid = true; }"));
+}
+{
+  const { JSDOM } = await import("jsdom");
+  const { build: esbuild160 } = await import("esbuild");
+  const PW160 = "WalkPass160!";
+  const NAME160 = "verify160" + Math.floor(100000 + Math.random() * 899999);
+  let bscDown160 = true;
+  let reqCount160 = 0;
+  const bundleRes160 = await esbuild160({
+    entryPoints: [new URL("../src/app.js", import.meta.url).pathname], bundle: true, minify: true, write: false,
+    format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
+    alias: { zod: new URL("../node_modules/zod/index.js", import.meta.url).pathname },
+  });
+  const bundle160 = bundleRes160.outputFiles[0].text;
+  const html160 = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  const fixtureFetch160 = (input, init) => {
+    reqCount160++;
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    let u = null; try { u = new URL(url); } catch {}
+    const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
+    const fail = () => Promise.resolve(new Response("fixture 503", { status: 503 }));
+    if (!u) return fail();
+    if (u.hostname === "graphql.mainnet.sui.io") {
+      return Promise.resolve(json({ data: { address: { balances: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }));
+    }
+    if (u.hostname === "api.coingecko.com" && u.pathname.includes("/simple/token_price/")) {
+      return Promise.resolve(json({}));
+    }
+    const IDPX160 = { ethereum: 3000, "usd-coin": 1, tether: 1, bitcoin: 90000, binancecoin: 600, solana: 200, ripple: 0.6, cardano: 0.6, dogecoin: 0.16, polkadot: 4.2, "the-open-network": 5.5, stellar: 0.12, near: 4.8, aptos: 8, sui: 1.1, tron: 0.27, litecoin: 105, "bitcoin-cash": 490, zcash: 55, dash: 32, "hedera-hashgraph": 0.3, tezos: 0.9, algorand: 0.4, cosmos: 9, stacks: 1.8, "avalanche-2": 40, "matic-network": 0.9, chainlink: 22 };
+    if (u.hostname === "api.coingecko.com" && u.pathname.includes("/simple/price")) {
+      const ids = (u.searchParams.get("ids") || "").split(",").filter(Boolean);
+      const out = {}; for (const id of ids) out[id] = { usd: IDPX160[id] != null ? IDPX160[id] : 1 };
+      return Promise.resolve(json(out));
+    }
+    const SYMPX160 = { ETHUSDT: "3000", BNBUSDT: "600", BTCUSDT: "90000", SOLUSDT: "200", USDCUSDT: "1", XRPUSDT: "0.6", ADAUSDT: "0.6", DOGEUSDT: "0.16", DOTUSDT: "4.2", TONUSDT: "5.5", XLMUSDT: "0.12", NEARUSDT: "4.8", APTUSDT: "8", SUIUSDT: "1.1", TRXUSDT: "0.27", LTCUSDT: "105", BCHUSDT: "490", ZECUSDT: "55", DASHUSDT: "32", HBARUSDT: "0.3", XTZUSDT: "0.9", ALGOUSDT: "0.4", ATOMUSDT: "9", STXUSDT: "1.8", AVAXUSDT: "40", MATICUSDT: "0.9", LINKUSDT: "22", POLUSDT: "0.9" };
+    if (u.hostname === "api.binance.com" && u.pathname.includes("/ticker/price")) {
+      let syms = [];
+      try { syms = JSON.parse(u.searchParams.get("symbols") || "[]"); } catch {}
+      return Promise.resolve(json(syms.map(s => ({ symbol: s, price: SYMPX160[s] || "1" }))));
+    }
+    const BSC_HOSTS160 = ["bsc-rpc.publicnode.com", "bsc-dataseed.binance.org", "bsc-dataseed1.binance.org", "bsc-dataseed2.binance.org", "bsc-dataseed3.binance.org", "bsc-dataseed4.binance.org", "bsc-mainnet.public.blastapi.io", "bsc-dataseed1.defibit.io", "bsc-dataseed1.ninicoin.io"];
+    const isBsc160 = BSC_HOSTS160.includes(u.hostname) || (u.hostname === "1rpc.io" && u.pathname.includes("bsc"));
+    if (isBsc160) {
+      if (bscDown160) return fail();
+      const u256 = (h) => "0x" + String(h).padStart(64, "0");
+      const BSC_DUST_WEI160 = (2667n * (10n ** 11n)).toString(16);
+      const bscAnswer = (req) => {
+        switch (req.method) {
+          case "eth_chainId": return "0x38";
+          case "net_version": return "56";
+          case "eth_blockNumber": return "0x1000000";
+          case "eth_getBalance": return "0x" + BSC_DUST_WEI160;
+          case "eth_getCode": return "0x";
+          case "eth_getTransactionCount": return "0x1";
+          case "eth_gasPrice": return "0x3b9aca00";
+          case "eth_maxPriorityFeePerGas": return "0x3b9aca00";
+          case "eth_feeHistory": return { oldestBlock: "0x1000000", baseFeePerGas: ["0x3b9aca00"], gasUsedRatio: [0.5] };
+          case "eth_call": return u256("0");
+          default: return "0x0";
+        }
+      };
+      let bodyText = "";
+      if (init && init.body != null) {
+        const b = init.body;
+        if (typeof b === "string") bodyText = b;
+        else if (ArrayBuffer.isView(b) || b instanceof ArrayBuffer) bodyText = new TextDecoder().decode(b);
+      }
+      let parsed = null; try { parsed = JSON.parse(bodyText); } catch {}
+      if (Array.isArray(parsed)) return Promise.resolve(json(parsed.map(r => ({ jsonrpc: "2.0", id: r.id, result: bscAnswer(r) }))));
+      if (parsed && parsed.method) return Promise.resolve(json({ jsonrpc: "2.0", id: parsed.id, result: bscAnswer(parsed) }));
+      return Promise.resolve(json({ jsonrpc: "2.0", id: 1, result: "0x0" }));
+    }
+    return fail();
+  };
+  const makeWindow160 = (seedEntries) => {
+    const dom = new JSDOM(html160, { url: "https://fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
+    const { window } = dom;
+    window.CSS = window.CSS || {};
+    if (!window.CSS.escape) window.CSS.escape = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
+    if (!window.matchMedia) window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+    if (!window.IntersectionObserver) window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    if (!window.ResizeObserver) window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    window.WebSocket = class { constructor() {} close() {} send() {} addEventListener() {} removeEventListener() {} };
+    window.fetch = (input, init) => fixtureFetch160(input, init);
+    if (seedEntries) for (const [k, v] of Object.entries(seedEntries)) window.localStorage.setItem(k, v);
+    return window;
+  };
+  const sleep160 = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor160 = async (window, fn, label, timeoutMs = 90000) => {
+    const t0 = Date.now();
+    for (;;) {
+      let v = null;
+      try { v = fn(window.document); } catch {}
+      if (v) return v;
+      if (Date.now() - t0 > timeoutMs) throw new Error("§160 drive timeout: " + label);
+      await sleep160(400);
+    }
+  };
+  const btnByText160 = (doc, text, last = false) => {
+    const all = [...doc.querySelectorAll("button")].filter(b => (b.textContent || "").trim() === text);
+    return last ? all[all.length - 1] : all[0];
+  };
+  const btnStarts160 = (doc, text) => [...doc.querySelectorAll("button")].find(b => (b.textContent || "").trim().startsWith(text));
+  const hero160 = (w) => ({
+    total: ((w.document.querySelector("#totalUsd") || {}).textContent || "").trim(),
+    sub: ((w.document.querySelector("#totalSub") || {}).textContent || "").replace(/\s+/g, " ").trim(),
+  });
+  const settle160 = async (w) => {
+    let last = -1, stable = 0;
+    const t0 = Date.now();
+    while (stable < 3 && Date.now() - t0 < 120000) {
+      await sleep160(1200);
+      const sub = (w.document.querySelector("#totalSub") || {}).textContent || "";
+      if (reqCount160 === last && !sub.includes("Updating")) stable++; else { stable = 0; last = reqCount160; }
+    }
+  };
+  const unlockIfAsked160 = async (w) => {
+    await waitFor160(w, (d) => (d.body.textContent || "").includes("Across all networks") || (d.body.textContent || "").includes(" only") || d.querySelector("#unlockPw") ? true : null, "home or unlock");
+    if (w.document.querySelector("#unlockPw")) {
+      w.document.querySelector("#unlockPw").value = PW160;
+      const ub = btnByText160(w.document, "Unlock Fluid"); if (ub) ub.click();
+      await sleep160(2500);
+    }
+  };
+  let strayRejections160 = 0;
+  const swallow160 = () => { strayRejections160++; };
+  process.on("unhandledRejection", swallow160);
+  const windows160 = [];
+  try {
+    // Phase A: create the wallet through the real DOM flow
+    // with the active chain DOWN from the start (the walk's
+    // fresh-wallet shape: no cache, no records, no evidence).
+    const wA = makeWindow160(null); windows160.push(wA);
+    wA.eval(bundle160);
+    await waitFor160(wA, (d) => btnByText160(d, "Create new wallet"), "welcome create button");
+    btnByText160(wA.document, "Create new wallet").click();
+    await sleep160(600);
+    wA.document.querySelector("#createName").value = NAME160;
+    wA.document.querySelector("#createPw").value = PW160;
+    wA.document.querySelector("#createPw2").value = PW160;
+    const seedCheck160 = wA.document.querySelector("#seedCheck"); if (seedCheck160) seedCheck160.click();
+    await sleep160(300);
+    btnByText160(wA.document, "Create new wallet", true).click();
+    await waitFor160(wA, (d) => (d.body.textContent || "").includes("I wrote my seed phrase down") ? true : null, "seed screen", 60000);
+    [...wA.document.querySelectorAll("input[type=checkbox]")].forEach(c => { if (!c.checked) c.click(); });
+    await sleep160(300);
+    const cont160 = btnStarts160(wA.document, "Continue"); if (cont160) cont160.click();
+    await waitFor160(wA, (d) => btnByText160(d, "I'll confirm later"), "confirm later", 60000);
+    btnByText160(wA.document, "I'll confirm later").click();
+    await waitFor160(wA, (d) => btnStarts160(d, "Continue without a username"), "no-username", 60000);
+    btnStarts160(wA.document, "Continue without a username").click();
+    await waitFor160(wA, (d) => (d.body.textContent || "").includes("Across all networks") || d.querySelector("#unlockPw") ? true : null, "phase A home", 90000);
+    const dump160 = {};
+    for (let i = 0; i < wA.localStorage.length; i++) { const k = wA.localStorage.key(i); dump160[k] = wA.localStorage.getItem(k); }
+    wA.close();
+    // Phase B: reboot with BSC still down. (a) the All header
+    // must carry the qualifier over its own failed rows; then
+    // (c) restore BSC, run the in-app Refresh, and the
+    // qualifier must clear.
+    const wB = makeWindow160(dump160); windows160.push(wB);
+    wB.eval(bundle160);
+    await unlockIfAsked160(wB);
+    await settle160(wB);
+    {
+      const h = hero160(wB);
+      const list = (wB.document.querySelector("#assetList") || {}).textContent || "";
+      ok("§160 drive (a): All view with the active chain's read failed renders the qualifier in the header, over rendered couldn't-load rows (the build-10 defect, fenced)",
+        h.sub.startsWith("Across all networks") && h.sub.includes("+ some balances couldn't load") && list.includes("couldn't load"));
+    }
+    {
+      bscDown160 = false;
+      const moreTab = wB.document.querySelector('button.tab[data-tab="more"]'); if (moreTab) moreTab.click();
+      await sleep160(800);
+      wB.document.querySelector("#refreshBtn").click();
+      await settle160(wB);
+      const h = hero160(wB);
+      ok("§160 drive (c): a successful refresh removes the qualifier (the signal follows live state, never latches)",
+        !h.sub.includes("couldn't load") && h.sub.startsWith("Across all networks"));
+    }
+    wB.close();
+    // Phase C: fresh boot from the same stored wallet with
+    // BSC up from the start. (b) everything the All list
+    // renders has loaded — no qualifier.
+    const wC = makeWindow160(dump160); windows160.push(wC);
+    wC.eval(bundle160);
+    await unlockIfAsked160(wC);
+    await settle160(wC);
+    {
+      const h = hero160(wC);
+      const list = (wC.document.querySelector("#assetList") || {}).textContent || "";
+      ok("§160 drive (b): All view fully loaded renders NO qualifier, and its rows are real loaded rows",
+        !h.sub.includes("couldn't load") && list.includes("BNB") && !list.includes("couldn't load"));
+    }
+    wC.close();
+  } finally {
+    for (const w of windows160) { try { w.close(); } catch {} }
+    process.removeListener("unhandledRejection", swallow160);
+  }
+}
+
 console.log(`\n${passed} checks passed`);

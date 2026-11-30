@@ -2266,12 +2266,20 @@ function allViewUnloaded() {
     raw = true;
     if (evidenceFams.has(key) || pos(rows)) evid = true;
   };
-  // Active EVM chain: its failure shape is all-null rows, so the
-  // record/cache evidence decides, exactly as for its list rows.
-  if (evmLoadFailed || nul(balances)) {
-    raw = true;
-    if (evidenceFams.has("evm") || evmChainEvidence(networkKey) || pos(balances)) evid = true;
-  }
+  // Active EVM chain: its failure shape is all-null rows. The
+  // list stamps the active chain's items with held evidence BY
+  // DEFINITION (§159, familyHeldEvidence: the active network is
+  // always reportable — its read is running on this very
+  // paint), so whenever its read fails or a row nulls, its
+  // couldn't-load rows ARE constituents of the combined list
+  // and the header must say so (§160, 2026-11-30: build-9
+  // observation, build-10 confirmed FAIL — a fresh wallet on a
+  // bad connection rendered five failed BNB Chain rows under a
+  // bare "Across all networks", because this branch demanded
+  // record/cache evidence the list never asks the active chain
+  // for, and the cold-start fallback below dies the moment any
+  // unrelated family's read lands).
+  if (evmLoadFailed || nul(balances)) { raw = true; evid = true; }
   // Per-network EVM reads (§147).
   for (const [k, st] of evmChainState) {
     if (!st) continue;
