@@ -4715,6 +4715,39 @@ async function solanaRpc(method, params) {
   }
   throw lastErr || new Error("Solana network error.");
 }
+/** Rounds of the full fleet race a swap-execution read
+ *  gets before it is allowed to fail (thatguy01 wave 3,
+ *  2026-11-30). solanaRpc's racy path is ONE round: both
+ *  endpoints raced once, and if both attempts die — a
+ *  connection reset apiece on a 17 K/s phone link, exactly
+ *  what the incident phone had — the read throws. The EVM
+ *  swap executors got fleet-hedged reads in the Relay
+ *  slow-connection repairs; the Solana executors never
+ *  did, so the Mayan affordability gate's single-round
+ *  balance read failed on a connection where the review
+ *  screen had fetched the same balance seconds earlier,
+ *  and the gate refused a swap it could have judged. An
+ *  execution read now retries the whole fleet race for
+ *  this many rounds, with a short pause between rounds so
+ *  a radio that dropped a packet gets a moment to recover.
+ *  Only a read that fails EVERY round throws — the honesty
+ *  contract is unchanged, it just takes a genuinely dead
+ *  fleet to reach it. Pure reads only: a broadcast must
+ *  still happen exactly once, so sendTransaction never
+ *  rides this helper. */
+export const SOLANA_EXEC_READ_ROUNDS = 3;
+const SOLANA_EXEC_READ_PAUSE_MS = 350;
+export async function solanaRpcHedged(method, params, { rounds = SOLANA_EXEC_READ_ROUNDS } = {}) {
+  let lastErr = null;
+  for (let r = 0; r < rounds; r++) {
+    try { return await solanaRpc(method, params); }
+    catch (e) {
+      lastErr = e;
+      if (r + 1 < rounds) await new Promise(res => setTimeout(res, SOLANA_EXEC_READ_PAUSE_MS));
+    }
+  }
+  throw lastErr || new Error("Solana network error.");
+}
 /** Solana balances shaped like getBalances(): native SOL first (address
  *  null), then the SPL tokens. Token reads go through the ATAs
  *  (plain getAccountInfo — see solanaMintRawBalance), NOT the
@@ -4753,8 +4786,8 @@ export function solanaAtaAddress(ownerAddress, mintAddress, programId = SOLANA_P
     new SolPublicKey(SOLANA_PROGRAMS.ata));
   return pda.toBase58();
 }
-async function solanaAccountExists(address) {
-  const r = await solanaRpc("getAccountInfo", [address, { encoding: "base64" }]);
+async function solanaAccountExists(address, rpc = solanaRpc) {
+  const r = await rpc("getAccountInfo", [address, { encoding: "base64" }]);
   return !!(r && r.value);
 }
 /** The raw amount in an SPL token account's data bytes, or null
@@ -4882,7 +4915,7 @@ async function solanaBroadcast(serializedBytes, what) {
 export async function readSolanaSignatureVerdict(signature, { searchHistory = false } = {}) {
   if (!signature || typeof signature !== "string") return { verdict: "unknown" };
   let st = null;
-  try { st = await solanaRpc("getSignatureStatuses", [[signature], { searchTransactionHistory: !!searchHistory }]); }
+  try { st = await solanaRpcHedged("getSignatureStatuses", [[signature], { searchTransactionHistory: !!searchHistory }], { rounds: 2 }); }
   catch { return { verdict: "unknown" }; }
   const v = Array.isArray(st?.value) ? st.value[0] : null;
   if (!v) return { verdict: "unknown" };
@@ -4904,8 +4937,8 @@ export async function sendSolana(phrase, { to, amount, token = null }) {
   const kp = solanaKeypair(phrase);
   const from = kp.publicKey;
   const fromAddr = from.toBase58();
-  const balance = BigInt((await solanaRpc("getBalance", [fromAddr]))?.value ?? 0);
-  const { blockhash } = (await solanaRpc("getLatestBlockhash", [])).value;
+  const balance = BigInt((await solanaRpcHedged("getBalance", [fromAddr]))?.value ?? 0);
+  const { blockhash } = (await solanaRpcHedged("getLatestBlockhash", [])).value;
   const tx = new SolTransaction({ feePayer: from, recentBlockhash: blockhash });
   let createsAta = false;
   if (!token) {
@@ -20705,7 +20738,7 @@ async function satoraBridgeBurnSolana(wallet, rec, storage, onProgress) {
   const owner = kp.publicKey.toBase58();
   const caller = rec.bridge.destinationCaller || await chooseSatoraBridgeCaller(wallet.address);
   rec.bridge.destinationCaller = caller;
-  const { blockhash } = (await solanaRpc("getLatestBlockhash", [{ commitment: "finalized" }]))?.value || {};
+  const { blockhash } = (await solanaRpcHedged("getLatestBlockhash", [{ commitment: "finalized" }], { rounds: 2 }))?.value || {};
   if (!blockhash) throw new Error("Solana did not return a recent blockhash for the crossing.");
   const priorityFee = await suggestSatoraSolanaPriorityFee(owner);
   const built = buildSatoraSolanaCctpBurn({
@@ -20717,7 +20750,7 @@ async function satoraBridgeBurnSolana(wallet, rec, storage, onProgress) {
   if (!check.ok) throw new Error(check.reason);
   // Simulate the exact artifact (message-account signature in
   // place) before the owner signs anything.
-  const sim = await solanaRpc("simulateTransaction", [base64.encode(built.transaction), { sigVerify: false, commitment: "processed" }]);
+  const sim = await solanaRpcHedged("simulateTransaction", [base64.encode(built.transaction), { sigVerify: false, commitment: "processed" }], { rounds: 2 });
   const simErr = sim?.value?.err ?? sim?.err;
   if (simErr) throw new Error("Solana refused the crossing in simulation (" + JSON.stringify(simErr) + ") — nothing was signed.");
   const seed = solanaSeedFromSeed(mnemonicToSeedSync(phrase.trim().toLowerCase().replace(/\s+/g, " ")));
@@ -21414,6 +21447,55 @@ export function planJupiterSwapSpend({ balanceLamports, nativeLamports, feeLampo
       ? `Your SOL balance (${solLamportsToSol(bal)} SOL) doesn't cover this swap plus its network fee and the token accounts it opens (about ${solLamportsToSol(need)} SOL on top of the amount) — nothing was sent. Add a little SOL, or swap a smaller amount.`
       : `This swap needs about ${solLamportsToSol(need)} SOL for its network fee and the token accounts it opens, but your wallet holds ${solLamportsToSol(bal)} SOL — nothing was sent.` };
 }
+/** How old a session balance snapshot may be and still
+ *  judge an affordability gate (thatguy01 wave 3,
+ *  2026-11-30): the snapshot is the balance the app itself
+ *  read at the review / Confirm gate seconds-to-minutes
+ *  earlier — fresh enough that the only realistic drift is
+ *  the user's own concurrent activity, and the transaction
+ *  the gate waves through is atomic: if the balance truly
+ *  moved, the chain refuses it and nothing but the network
+ *  fee is charged, the same failure the gate exists to
+ *  make rare rather than impossible. Older than this, the
+ *  snapshot is no evidence at all and the gate is back to
+ *  live reads or an honest refusal. */
+export const SOLANA_BALANCE_SNAPSHOT_MAX_AGE_MS = 5 * 60 * 1000;
+/** The lamports a session balance snapshot vouches for,
+ *  or null when it vouches for nothing: not an object, a
+ *  different owner than the gate's, no usable timestamp,
+ *  from the future, older than the freshness bound, or a
+ *  lamports figure that does not parse as a non-negative
+ *  integer. Pure. */
+export function solanaSnapshotLamports(snapshot, owner, now = Date.now()) {
+  if (!snapshot || typeof snapshot !== "object") return null;
+  if (snapshot.address !== owner) return null;
+  const at = Number(snapshot.atMs);
+  if (!Number.isFinite(at) || at <= 0 || at > now || now - at > SOLANA_BALANCE_SNAPSHOT_MAX_AGE_MS) return null;
+  let lamports;
+  try { lamports = BigInt(snapshot.lamports); } catch { return null; }
+  return lamports >= 0n ? lamports : null;
+}
+/** The balance an affordability gate judges by: the live
+ *  balance, read through the hedged execution read — and
+ *  when every live read fails, the session snapshot the
+ *  app threaded in, provided it is fresh and names this
+ *  owner (thatguy01 wave 3: the gate on his phone refused
+ *  a swap for an unreadable balance the app had read
+ *  successfully seconds earlier at the review). Only when
+ *  neither source can establish a balance does this throw
+ *  — the caller's honest couldn't-check refusal, exactly
+ *  as before: an unverifiable balance never waves a swap
+ *  through on no evidence at all. */
+async function solanaGateBalance(owner, balanceSnapshot) {
+  try {
+    const balRes = await solanaRpcHedged("getBalance", [owner]);
+    return { balanceLamports: BigInt(balRes?.value ?? 0), balanceFromSnapshot: false };
+  } catch (e) {
+    const snap = solanaSnapshotLamports(balanceSnapshot, owner);
+    if (snap === null) throw e;
+    return { balanceLamports: snap, balanceFromSnapshot: true };
+  }
+}
 /** Resolve a Jupiter route's affordability against the
  *  chain: the payer's balance, and the rent for every ATA
  *  the build would open that is not already on-chain (an
@@ -21421,19 +21503,18 @@ export function planJupiterSwapSpend({ balanceLamports, nativeLamports, feeLampo
  *  errs on the side that never broadcasts a doomed
  *  transaction). Throws when the balance itself cannot be
  *  read: an unverifiable balance never waves a swap through. */
-async function jupiterSwapAffordability(route, owner) {
+async function jupiterSwapAffordability(route, owner, { balanceSnapshot = null } = {}) {
   const outlay = jupiterSwapSolOutlay(route);
   const feeLamports = jupiterNetworkLamports(route.jupiter.instructions.computeBudgetInstructions);
   let rentLamports = 0n;
   for (const acct of outlay.ataAccounts) {
     let exists = false;
-    try { exists = await solanaAccountExists(acct); } catch { exists = false; }
+    try { exists = await solanaAccountExists(acct, solanaRpcHedged); } catch { exists = false; }
     if (!exists) rentLamports += BigInt(SOLANA_ATA_RENT_LAMPORTS);
   }
-  const balRes = await solanaRpc("getBalance", [owner]);
-  const balanceLamports = BigInt(balRes?.value ?? 0);
+  const { balanceLamports, balanceFromSnapshot } = await solanaGateBalance(owner, balanceSnapshot);
   const plan = planJupiterSwapSpend({ balanceLamports, nativeLamports: outlay.nativeLamports, feeLamports, rentLamports });
-  return { ...plan, balanceLamports, nativeLamports: outlay.nativeLamports, feeLamports, rentLamports };
+  return { ...plan, balanceLamports, balanceFromSnapshot, nativeLamports: outlay.nativeLamports, feeLamports, rentLamports };
 }
 /** Plain text for a Jupiter swap transaction the chain
  *  refused. Error 6024 is Jupiter's own InsufficientFunds —
@@ -21475,14 +21556,14 @@ async function confirmSolanaSignature(signature, { timeoutMs = 25000, intervalMs
  *  throws: a soft failure (an unreadable balance) leaves
  *  failure null and the executor redoes the check at tap
  *  time and reaches its own verdict. */
-export async function prepareJupiterSwapExecution(route) {
+export async function prepareJupiterSwapExecution(route, { balanceSnapshot = null } = {}) {
   const out = { failure: null, note: null, reducedNativeLamports: null };
   try {
     const gate = swapRouteExecutable(route);
     if (!gate.ok || !gate.jupiter) { out.failure = { message: gate.reason || "That route does not start on Solana.", deterministic: true }; return out; }
     const bounds = checkJupiterSwapBounds(route, route.jupiter.taker);
     if (!bounds.ok) { out.failure = { message: bounds.reason, deterministic: true }; return out; }
-    const aff = await jupiterSwapAffordability(route, route.jupiter.taker);
+    const aff = await jupiterSwapAffordability(route, route.jupiter.taker, { balanceSnapshot });
     if (aff.action === "refuse") { out.failure = { message: aff.message, deterministic: true }; return out; }
     if (aff.action === "reduce") {
       out.reducedNativeLamports = aff.reducedNativeLamports.toString();
@@ -21582,8 +21663,8 @@ export function verifyJupiterLookupTables(declared, chainTables) {
   return { ok: true };
 }
 /** One lookup table's addresses, read from chain state. */
-async function jupiterLookupTableAddresses(address) {
-  const info = await solanaRpc("getAccountInfo", [address, { encoding: "base64" }]);
+async function jupiterLookupTableAddresses(address, rpc = solanaRpc) {
+  const info = await rpc("getAccountInfo", [address, { encoding: "base64" }]);
   const parsed = parseSolanaLookupTableAddresses(info?.value?.data?.[0]);
   if (!parsed) throw new Error("Jupiter: a lookup table account could not be read from the chain.");
   return parsed;
@@ -21609,7 +21690,7 @@ function jupiterInstructionToWeb3(ix) {
  *  signing time (the quote's may have aged while the user read
  *  the review); the instructions themselves are blockhash-free,
  *  so the bounds-checked set is exactly what gets signed. */
-export async function executeJupiterSwapRoute(phrase, route, onProgress = () => {}) {
+export async function executeJupiterSwapRoute(phrase, route, onProgress = () => {}, { balanceSnapshot = null } = {}) {
   const gate = swapRouteExecutable(route);
   if (!gate.ok || !gate.jupiter) throw new Error(gate.reason || "That route does not start on Solana.");
   const kp = solanaKeypair(phrase);
@@ -21632,8 +21713,9 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
   // and no doomed transaction is broadcast.
   let execRoute = route;
   let aff;
-  try { aff = await jupiterSwapAffordability(route, myAddr); }
+  try { aff = await jupiterSwapAffordability(route, myAddr, { balanceSnapshot }); }
   catch { throw new Error("Couldn't check your SOL balance on Solana — check your connection, then try again. Nothing was sent."); }
+  if (aff.balanceFromSnapshot) onProgress("Couldn't re-read your SOL balance just now — judging by the balance from a moment ago…");
   if (aff.action === "refuse") {
     const err = new Error(aff.message);
     err.legNothingSent = true;
@@ -21651,7 +21733,7 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
       err.legNothingSent = true;
       throw err;
     }
-    const aff2 = await jupiterSwapAffordability(requoted, myAddr).catch(() => null);
+    const aff2 = await jupiterSwapAffordability(requoted, myAddr, { balanceSnapshot }).catch(() => null);
     if (!aff2 || aff2.action !== "execute") {
       const err = new Error(aff2?.action === "refuse" ? aff2.message : "Your SOL balance still doesn't cover that swap plus its network fee and account rent — nothing was sent.");
       err.legNothingSent = true;
@@ -21684,7 +21766,7 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
   // tables are never compiled against.
   const declaredLuts = j.addressesByLookupTableAddress || {};
   const chainLuts = {};
-  for (const lut of Object.keys(declaredLuts)) chainLuts[lut] = await jupiterLookupTableAddresses(lut);
+  for (const lut of Object.keys(declaredLuts)) chainLuts[lut] = await jupiterLookupTableAddresses(lut, solanaRpcHedged);
   const lutCheck = verifyJupiterLookupTables(declaredLuts, chainLuts);
   if (!lutCheck.ok) throw new Error(lutCheck.reason);
   const lutAccounts = Object.entries(chainLuts).map(([lut, addresses]) => new SolAddressLookupTableAccount({
@@ -21698,7 +21780,7 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
   }));
   let blockhash = j.blockhash;
   try {
-    const latest = await solanaRpc("getLatestBlockhash", [{ commitment: "processed" }]);
+    const latest = await solanaRpcHedged("getLatestBlockhash", [{ commitment: "processed" }], { rounds: 2 });
     if (latest?.value?.blockhash) blockhash = latest.value.blockhash;
   } catch { /* the quote's own blockhash stands */ }
   if (!blockhash) throw new Error("No blockhash available for that swap — please try again.");
@@ -24163,8 +24245,8 @@ export function checkMayanSolanaSwapBounds(route, built, owner) {
 }
 /** One lookup-table account, fetched and parsed (the address
  *  list begins after the 56-byte table metadata). */
-async function mayanLookupTableAccount(address) {
-  const info = await solanaRpc("getAccountInfo", [address, { encoding: "base64" }]);
+async function mayanLookupTableAccount(address, rpc = solanaRpc) {
+  const info = await rpc("getAccountInfo", [address, { encoding: "base64" }]);
   const raw = info?.value?.data?.[0];
   if (!raw) throw new Error("Mayan: a lookup table account could not be read.");
   const bytes = base64.decode(raw);
@@ -24979,18 +25061,17 @@ export function mayanSolanaSolOutlay(built, owner) {
  *  visible, so that path reserves the fee plus the visible
  *  ATA rents only — strictly more than the nothing it
  *  reserved before this gate existed. */
-async function mayanSolanaAffordability(built, owner) {
+async function mayanSolanaAffordability(built, owner, { balanceSnapshot = null } = {}) {
   const outlay = mayanSolanaSolOutlay(built, owner);
   let rentLamports = 0n;
   for (const acct of outlay.ataAccounts) {
     let exists = false;
-    try { exists = await solanaAccountExists(acct); } catch { exists = false; }
+    try { exists = await solanaAccountExists(acct, solanaRpcHedged); } catch { exists = false; }
     if (!exists) rentLamports += BigInt(SOLANA_ATA_RENT_LAMPORTS);
   }
-  const balRes = await solanaRpc("getBalance", [owner]);
-  const balanceLamports = BigInt(balRes?.value ?? 0);
+  const { balanceLamports, balanceFromSnapshot } = await solanaGateBalance(owner, balanceSnapshot);
   const plan = planJupiterSwapSpend({ balanceLamports, nativeLamports: outlay.nativeLamports, feeLamports: outlay.feeLamports, rentLamports });
-  return { ...plan, balanceLamports, nativeLamports: outlay.nativeLamports, feeLamports: outlay.feeLamports, rentLamports };
+  return { ...plan, balanceLamports, balanceFromSnapshot, nativeLamports: outlay.nativeLamports, feeLamports: outlay.feeLamports, rentLamports };
 }
 /** Plain text for a Mayan Solana transaction the chain
  *  refused. The conversion leg IS a Jupiter swap (Mayan
@@ -25017,7 +25098,7 @@ export function mayanSolanaFailureText(err) {
  *  with the user's key (plus the CCTP message account on a
  *  direct Fast MCTP). Returns the source transaction hash in
  *  an array, like the other executors. */
-export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}, onApprove = null) {
+export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}, onApprove = null, { balanceSnapshot = null } = {}) {
   const gate = swapRouteExecutable(route);
   if (!gate.ok) throw new Error(gate.reason);
   if (route.mayan.fromChainName === "solana") {
@@ -25050,8 +25131,9 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
       // anything else unaffordable refuses here with the
       // true reason, and no doomed transaction is broadcast.
       let aff;
-      try { aff = await mayanSolanaAffordability(built, owner); }
+      try { aff = await mayanSolanaAffordability(built, owner, { balanceSnapshot }); }
       catch { throw new Error("Couldn't check your SOL balance on Solana — check your connection, then try again. Nothing was sent."); }
+      if (aff.balanceFromSnapshot) onProgress("Couldn't re-read your SOL balance just now — judging by the balance from a moment ago…");
       if (aff.action === "refuse") {
         const err = new Error(aff.message);
         err.legNothingSent = true;
@@ -25079,7 +25161,7 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
         built = await buildMayanSolanaInstructions(requoted, owner);
         bounds = checkMayanSolanaSwapBounds(requoted, built, owner);
         if (!bounds.ok) throw new Error(bounds.reason);
-        const aff2 = await mayanSolanaAffordability(built, owner).catch(() => null);
+        const aff2 = await mayanSolanaAffordability(built, owner, { balanceSnapshot }).catch(() => null);
         if (!aff2 || aff2.action !== "execute") {
           const err = new Error(aff2?.action === "refuse" ? aff2.message : "Your SOL balance still doesn't cover that swap plus its network fee and account rent — nothing was sent.");
           err.legNothingSent = true;
@@ -25089,8 +25171,8 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
         route.executedToAmount = requoted.toAmount;
       }
       const tables = [];
-      for (const addr of [...new Set(built.lookupTableAddresses)]) tables.push(await mayanLookupTableAccount(addr));
-      const latest = await solanaRpc("getLatestBlockhash", [{ commitment: "finalized" }]);
+      for (const addr of [...new Set(built.lookupTableAddresses)]) tables.push(await mayanLookupTableAccount(addr, solanaRpcHedged));
+      const latest = await solanaRpcHedged("getLatestBlockhash", [{ commitment: "finalized" }], { rounds: 2 });
       const blockhash = latest?.value?.blockhash;
       if (!blockhash) throw new Error("Mayan: no recent Solana blockhash.");
       const message = new SolTransactionMessage({
@@ -25766,7 +25848,7 @@ export async function pollDestNativeCredit(chainKey, address, preRaw, minDeltaRa
  *  of their own providers). The provider set dispatched here
  *  is mirrored by GAS_FALLBACK_LEG_PROVIDERS at the
  *  executability gate — keep the two in step. */
-async function dispatchSwapExecution(wallet, route, progress, { onApprove = null, onApproveMayan = null, storage = null, onDeposit = null } = {}) {
+async function dispatchSwapExecution(wallet, route, progress, { onApprove = null, onApproveMayan = null, storage = null, onDeposit = null, balanceSnapshot = null } = {}) {
   if (route.provider === "relay") {
     if (Number(route.relay?.originChainId) === RELAY_TRON_CHAIN_ID)
       return executeRelayTronSwapRoute(wallet, route, progress, onApprove);
@@ -25775,8 +25857,8 @@ async function dispatchSwapExecution(wallet, route, progress, { onApprove = null
     return executeRelaySwapRoute(wallet, route, progress, onApprove);
   }
   if (route.provider === "across") return executeAcrossSwapRoute(wallet, route, progress, onApprove);
-  if (route.provider === "mayan") return executeMayanSwapRoute(wallet, route, progress, onApproveMayan || onApprove);
-  if (route.provider === "jupiter") return executeJupiterSwapRoute(wallet?.mnemonic?.phrase, route, progress);
+  if (route.provider === "mayan") return executeMayanSwapRoute(wallet, route, progress, onApproveMayan || onApprove, { balanceSnapshot });
+  if (route.provider === "jupiter") return executeJupiterSwapRoute(wallet?.mnemonic?.phrase, route, progress, { balanceSnapshot });
   if (route.provider === "cetus") return executeCetusSwapRoute(wallet, route, progress);
   if (route.provider === "sunswap") return executeSunswapSwapRoute(wallet, route, progress, onApprove);
   if (route.provider === "chainflip") return executeChainflipSwapRoute(wallet, route, progress, onApprove);
@@ -25886,7 +25968,7 @@ async function runGasFallbackLeg2(wallet, record, progress, { storage = null, on
  *  actually arrived. If the credit outlasts the window the
  *  result is { pending: true } — the advancer + the sheet's
  *  completion button carry it from there. */
-export async function executeGasFallbackRoute(wallet, route, progress = () => {}, { storage = null, onApprove = null, onApproveMayan = null, onLegBroadcast = null } = {}) {
+export async function executeGasFallbackRoute(wallet, route, progress = () => {}, { storage = null, onApprove = null, onApproveMayan = null, onLegBroadcast = null, balanceSnapshot = null } = {}) {
   const plan = route?.destGas;
   if (!plan?.needed || route?.provider !== "gasfallback" || !route.legs?.leg1)
     throw new Error("That route is not a gas-fallback route.");
@@ -25894,7 +25976,7 @@ export async function executeGasFallbackRoute(wallet, route, progress = () => {}
   const destAddress = route.gasDestAddress;
   const pre = await readDestNativeRaw(destKey, destAddress);
   const leg1 = route.legs.leg1;
-  const hashes = await dispatchSwapExecution(wallet, leg1, progress, { onApprove, onApproveMayan });
+  const hashes = await dispatchSwapExecution(wallet, leg1, progress, { onApprove, onApproveMayan, balanceSnapshot });
   const record = newGasFallbackRecord({
     id: hashes[0],
     fromChainKey: route.fromChainKey || null, toChainKey: destKey,
@@ -27744,7 +27826,7 @@ export function gasFallbackRecordDestinationCheck(record, own) {
  *  claim (arkadeClaimPayout — completes an intermediate
  *  Arkade leg), and the booted session's address
  *  (arkadeAddress — re-resolves the search-time marker). */
-async function runMilestoneForward(wallet, record, progress, { storage = null, onApprove = null, onApproveMayan = null, payInvoice = null, firstRoute = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null } = {}) {
+async function runMilestoneForward(wallet, record, progress, { storage = null, onApprove = null, onApproveMayan = null, payInvoice = null, firstRoute = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null, balanceSnapshot = null } = {}) {
   // Activity-truth hook (auto-continuation addendum,
   // 2026-11-14): the app is told the moment a leg broadcasts
   // (and when the record lands done), so a composed swap has
@@ -27918,7 +28000,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
           ? await executeArkadeOffboardRoute({ route, btcAddress: leg.toAddress, amountSats: leg.fromAmount, offboard: arkadeOffboard, onProgress: progress })
         : route.provider === "satora"
           ? await executeSatoraSwapRoute(wallet, route, progress, { storage, onApprove })
-          : await dispatchSwapExecution(wallet, route, progress, { onApprove, onApproveMayan, storage });
+          : await dispatchSwapExecution(wallet, route, progress, { onApprove, onApproveMayan, storage, balanceSnapshot });
     } catch (e) {
       // A leg whose executor PROVED nothing moved — a
       // pre-broadcast refusal (legNothingSent: an
@@ -28154,7 +28236,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
  *  leg follows from what actually arrived. If a credit
  *  outlasts the in-flow window the result is { pending: true }
  *  — the advancer + the sheet's completion button carry it. */
-export async function executeMilestoneRoute(wallet, route, progress = () => {}, { storage = null, onApprove = null, onApproveMayan = null, payInvoice = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null } = {}) {
+export async function executeMilestoneRoute(wallet, route, progress = () => {}, { storage = null, onApprove = null, onApproveMayan = null, payInvoice = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null, balanceSnapshot = null } = {}) {
   if (!route || route.provider !== "milestone" || !route.milestone?.legs?.length)
     throw new Error("That route is not a milestone route.");
   const record = newMilestoneRecord({
@@ -28164,7 +28246,7 @@ export async function executeMilestoneRoute(wallet, route, progress = () => {}, 
     fromSymbol: route.fromToken?.symbol || null, toSymbol: route.toToken?.symbol || null,
     fromDecimals: route.fromToken?.decimals ?? null,
   });
-  const out = await runMilestoneForward(wallet, record, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop, firstRoute: route.milestoneLegRoutes?.[0] || null });
+  const out = await runMilestoneForward(wallet, record, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop, balanceSnapshot, firstRoute: route.milestoneLegRoutes?.[0] || null });
   if (!record.id && out.hashes?.[0]) { record.id = out.hashes[0]; if (storage) saveMilestoneRecord(storage, record); }
   return out;
 }

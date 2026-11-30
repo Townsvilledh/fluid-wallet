@@ -17,7 +17,7 @@ import { schnorr as nobleSchnorr } from "@noble/curves/secp256k1.js";
 import { hex as scureHex } from "@scure/base";
 import { SATORA_PERMIT2_TYPE_STRING, SATORA_WITNESS_TYPE_STRING, SATORA_WITNESS_TYPEHASH, SATORA_FUNDING_DEADLINE_SECS, SATORA_HTLC_ERC20_REFUND_SELECTOR, satoraPermitRefundAddress, satoraRandomPermitNonce, buildSatoraPermitTypedData, buildSatoraEip2612Permit, buildSatoraFundGaslessBody, submitSatoraFundGasless, buildSatoraUnilateralRefundCall } from "../src/wallet-core.js";
 import { SATORA_BRIDGE_SOURCES, SATORA_CCTP_TOKEN_MESSENGER_V2, SATORA_CCTP_MESSAGE_TRANSMITTER_V2, parseIrisCctpFee, computeSatoraCctpMaxFee, fetchSatoraCctpAttestation, checkSatoraCctpMessage, buildSatoraCctpEvmBurn, checkSatoraCctpEvmBurn, buildSatoraCctpReceiveMessageCall, satoraCctpSolanaPdas, buildSatoraSolanaBurnInstruction, buildSatoraSolanaCctpBurn, checkSatoraSolanaCctpBurn, satoraFundingAmount, resumeSatoraBridgedSwaps } from "../src/wallet-core.js";
-import { JUPITER_AGGREGATOR_PROGRAM, JUPITER_FEE_WALLET, JUPITER_WRAPPED_SOL_MINT, jupiterMintOf, jupiterSupportsPair, buildJupiterBuildParams, parseJupiterBuild, checkJupiterSwapBounds, jupiterFeeAccountFor, resetJupiterCaches, getJupiterSwapRoute, executeJupiterSwapRoute, jupiterSwapSolOutlay, planJupiterSwapSpend, prepareJupiterSwapExecution, jupiterSwapFailureText, readSolanaSignatureVerdict, solanaTxErrorText } from "../src/wallet-core.js";
+import { JUPITER_AGGREGATOR_PROGRAM, JUPITER_FEE_WALLET, JUPITER_WRAPPED_SOL_MINT, jupiterMintOf, jupiterSupportsPair, buildJupiterBuildParams, parseJupiterBuild, checkJupiterSwapBounds, jupiterFeeAccountFor, resetJupiterCaches, getJupiterSwapRoute, executeJupiterSwapRoute, jupiterSwapSolOutlay, planJupiterSwapSpend, prepareJupiterSwapExecution, jupiterSwapFailureText, readSolanaSignatureVerdict, solanaTxErrorText, solanaRpcHedged, solanaSnapshotLamports, SOLANA_BALANCE_SNAPSHOT_MAX_AGE_MS } from "../src/wallet-core.js";
 import { fetchChainTokenList, fetchChainToken, COINGECKO_TOKEN_LIST_SLUGS, relayTronExecutableSteps, buildTronTriggerRawData, checkRelayTronStepBounds, decodeTronRawData, executeRelayTronSwapRoute, firstExecutableRoute, getPrices, PRICES_TTL_MS, resetPricesCache, pollSwapTokenCredit, MILESTONE_FAST_TOTAL_SEC, TON_SWAP_CHAIN_ID, TON_SWAP_NATIVE_TOKEN, RELAY_TON_CHAIN_ID, RELAY_TON_DEPOSITORY, relayTonExecutableSteps, buildRelayTonDepositBody, parseRelayTonDepositBody, checkRelayTonStepBounds, tonAddressEquals, executeRelayTonSwapRoute } from "../src/wallet-core.js";
 import { lnReceivePlan, lnLsps2OpeningFeeMsat, lnScidToDecimal, parseLnPeerBook, serializeLnPeerBook, upsertLnPeer, removeLnPeer, lnPeerConnState, waitForLnPeerConnected, lnNodeStatus, lnLightningAddressState } from "../src/wallet-core.js";
 import { humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine, resolveBroadcastOutcome } from "../src/wallet-core.js";
@@ -26912,7 +26912,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   const appSrcSF = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   const coreSrcSF = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
   ok("solfix: the swap review prepares Jupiter routes at review time and disarms Confirm on a proven unaffordable swap",
-    appSrcSF.includes("prepareJupiterSwapExecution(r)") && appSrcSF.includes("prepFor.preparedJupiter")
+    appSrcSF.includes("prepareJupiterSwapExecution(r, { balanceSnapshot:") && appSrcSF.includes("prepFor.preparedJupiter")
     && appSrcSF.includes("This swap can't run as shown"));
   ok("solfix: core confirms Jupiter broadcasts before reporting success and closes refused 1Click sends as send-failed",
     coreSrcSF.includes("const verdict = await confirmSolanaSignature(sig);") && coreSrcSF.includes("err.legProvenFailed = true")
@@ -27160,8 +27160,335 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   // Wiring (source pins).
   const coreSrcMG = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
   ok("mayangate: core gates the Mayan Solana spend before signing and reads the chain's verdict after broadcast",
-    coreSrcMG.includes("mayanSolanaAffordability(built, owner)") && coreSrcMG.includes("confirmSolanaSignature(preSig)")
+    coreSrcMG.includes("mayanSolanaAffordability(built, owner, { balanceSnapshot })") && coreSrcMG.includes("confirmSolanaSignature(preSig)")
     && coreSrcMG.includes("mayanSolanaFailureText(verdict.err)"));
+}
+
+// ---------- THATGUY01 WAVE 3 — SOLANA READ RESILIENCE +
+// SESSION-BALANCE SNAPSHOT FALLBACK (2026-11-30) ----------
+// thatguy01 retried SOL->BNB on build 0af0454b37 and got
+// "Couldn't check your SOL balance on Solana — check your
+// connection, then try again. Nothing was sent." The wave-2
+// Mayan gate refused pre-broadcast because its FRESH
+// balance read failed on his slow connection (17 K/s) —
+// even though the swap sheet had read the same balance
+// seconds earlier to paint the review (chain-verified:
+// nothing broadcast, balance intact at 20,234,996
+// lamports). The EVM executors got fleet-hedged reads in
+// the Relay slow-connection repairs; the Solana
+// swap-execution reads never did. This block pins the
+// class fix: execution reads go through solanaRpcHedged
+// (the endpoint fleet raced per round, retried across
+// rounds), and both affordability gates judge by the
+// session snapshot the app threaded in when every live
+// read fails — proceeding when the snapshot says the swap
+// is affordable, refusing with the plan's true reason
+// when it says it is not, and refusing with the honest
+// couldn't-check message only when neither source can
+// establish a balance.
+{
+  const phraseSH = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+  const ownerSH = solanaAddressFromPhrase(phraseSH);
+  const walletSH = { mnemonic: { phrase: phraseSH } };
+  const jsonResSH = (body, okFlag = true, status = 200) => ({ ok: okFlag, status, json: async () => body });
+  const withFetchSH = async (impl, fn) => { const real = globalThis.fetch; globalThis.fetch = impl; try { return await fn(); } finally { globalThis.fetch = real; } };
+
+  // The snapshot validator: only a fresh, owner-matching,
+  // parseable figure vouches for anything.
+  {
+    const nowSH = Date.now();
+    ok("solhedge: the snapshot validator accepts a fresh owner-matching figure and rejects stale, future, foreign and garbage snapshots",
+      solanaSnapshotLamports({ address: ownerSH, lamports: "20234996", atMs: nowSH - 1000 }, ownerSH, nowSH) === 20234996n
+      && solanaSnapshotLamports({ address: ownerSH, lamports: "20234996", atMs: nowSH - SOLANA_BALANCE_SNAPSHOT_MAX_AGE_MS - 1 }, ownerSH, nowSH) === null
+      && solanaSnapshotLamports({ address: ownerSH, lamports: "20234996", atMs: nowSH + 60000 }, ownerSH, nowSH) === null
+      && solanaSnapshotLamports({ address: "5E3euATBb48r86FHtwMAzA9TygZ1c61xk6F4iNhBo9hS", lamports: "20234996", atMs: nowSH }, ownerSH, nowSH) === null
+      && solanaSnapshotLamports({ address: ownerSH, lamports: "not-a-number", atMs: nowSH }, ownerSH, nowSH) === null
+      && solanaSnapshotLamports(null, ownerSH, nowSH) === null);
+  }
+
+  // The Mayan fixture set, mirroring the mayangate block:
+  // a Solana-source SWIFT needsSwap route SOL -> USDC on
+  // Arbitrum, with Mayan's server building the conversion
+  // leg from the get-swap request itself.
+  const WSOL_SH = "So11111111111111111111111111111111111111112";
+  const USDC_SOL_SH = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const USDC_ARB_SH = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
+  const DEST_SH = "0x9780504dEE2cDcD003484816a3731eb48bE8Ee34";
+  const TOKEN_SH = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  const ATA_PROG_SH = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+  const SYS_SH = "11111111111111111111111111111111";
+  const CB_SH = "ComputeBudget111111111111111111111111111111";
+  const userWsolAtaSH = solanaAtaAddress(ownerSH, WSOL_SH);
+  const futureDlSH = () => String(Math.floor(Date.now() / 1000) + 3600);
+  const mayanSwapQuoteSH = (amountLamports) => {
+    const inHuman = Number(amountLamports) / 1e9;
+    const midHuman = inHuman * 87.38 * 0.995;
+    const outHuman = midHuman * 0.9993;
+    const outRaw = String(Math.round(outHuman * 1e6));
+    return {
+      type: "SWIFT", gasless: false, swiftVersion: "V2", fromChain: "solana", toChain: "arbitrum",
+      fromToken: { contract: WSOL_SH, symbol: "SOL", decimals: 9, standard: "spl" },
+      toToken: { contract: USDC_ARB_SH, symbol: "USDC", decimals: 6, standard: "erc20" },
+      effectiveAmountIn: inHuman, effectiveAmountIn64: String(amountLamports),
+      expectedAmountOut: outHuman, expectedAmountOutBaseUnits: outRaw,
+      minAmountOut: outHuman, minReceived: outHuman, minReceivedBaseUnits: outRaw,
+      minMiddleAmount: midHuman, price: outHuman / inHuman, toTokenPrice: 0.99976019,
+      protocolBps: 0, protocolFeeUsd: 0, referrerBps: 0, referrerFeeUsd: 0,
+      swiftMayanContract: "mayan34VedncxdK2XobtvWFDXQASUTBXhUVzt2kKgny", swiftInputContract: USDC_SOL_SH,
+      swiftInputDecimals: 6, swiftInputContractStandard: "spl", swiftWrapAndLock: false, swiftAuctionMode: 3,
+      cancelRelayerFee64: "4476", refundRelayerFee64: "15339", submitRelayerFee64: "0",
+      deadline64: futureDlSH(), gasDrop: 0, slippageBps: 100, etaSeconds: 3,
+      rentCost: "3000000", suggestedPriorityFee: 30000, quoteId: "0xeba18d1fc6e6c2ff778e500e330fba53",
+    };
+  };
+  const withFeeSH = (q, bps) => {
+    const outHuman = q.expectedAmountOut - (bps / 100) / 0.99976019;
+    const outRaw = String(Math.round(outHuman * 1e6));
+    return { ...q, referrerBps: bps, referrerFeeUsd: bps / 100, expectedAmountOut: outHuman, expectedAmountOutBaseUnits: outRaw, minAmountOut: outHuman, minReceived: outHuman, minReceivedBaseUnits: outRaw };
+  };
+  const argsSH = (amount) => ({ fromChainKey: "solana", toChainKey: "arbitrum", fromTokenAddress: SOLANA_SWAP_NATIVE_TOKEN, toTokenAddress: USDC_ARB_SH, fromAmount: String(amount), fromAddress: ownerSH, toAddress: DEST_SH });
+  const routeSH = (amount) => parseMayanQuote(mayanSwapQuoteSH(amount), argsSH(amount), { feeBps: 0, solPriceUsd: 87.38 });
+  const getSwapAmountsSH = [];
+  const clientSwapSH = (url) => {
+    const p = new URL(url).searchParams;
+    const amount = p.get("amountIn64");
+    getSwapAmountsSH.push(amount);
+    const stateAccount = solanaAtaAddress(p.get("userLedger"), USDC_SOL_SH);
+    const b64 = (bytes) => Buffer.from(bytes).toString("base64");
+    const u64le = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
+    const acct = (pubkey, isSigner = false, isWritable = false) => ({ pubkey, isSigner, isWritable });
+    const jupData = Buffer.alloc(30);
+    Buffer.from("bb64facc31c4af14", "hex").copy(jupData, 0);
+    jupData.writeBigUInt64LE(BigInt(amount), 8);
+    jupData.writeBigUInt64LE(BigInt(Math.floor(Number(amount) * 87.38 * 0.995 / 1000)), 16);
+    jupData.writeUInt16LE(100, 24); jupData.writeUInt16LE(0, 26);
+    const limitData = Buffer.alloc(5); limitData[0] = 2; limitData.writeUInt32LE(400000, 1);
+    return {
+      computeBudgetInstructions: [
+        { programId: CB_SH, accounts: [], data: b64(limitData) },
+        { programId: CB_SH, accounts: [], data: b64(Buffer.concat([Buffer.from([3]), u64le(10000)])) },
+      ],
+      setupInstructions: [
+        { programId: ATA_PROG_SH, accounts: [acct(ownerSH, true, true), acct(userWsolAtaSH, false, true), acct(ownerSH), acct(WSOL_SH), acct(SYS_SH), acct(TOKEN_SH)], data: b64(Buffer.from([1])) },
+        { programId: SYS_SH, accounts: [acct(ownerSH, true, true), acct(userWsolAtaSH, false, true)], data: b64(Buffer.concat([Buffer.from([2, 0, 0, 0]), u64le(amount)])) },
+        { programId: TOKEN_SH, accounts: [acct(userWsolAtaSH, false, true)], data: b64(Buffer.from([17])) },
+      ],
+      swapInstruction: { programId: JUPITER_AGGREGATOR_PROGRAM, accounts: [acct(ownerSH, true), acct(userWsolAtaSH, false, true), acct(stateAccount, false, true), acct(WSOL_SH), acct(USDC_SOL_SH), acct(TOKEN_SH), acct(SYS_SH), acct(stateAccount, false, true)], data: b64(jupData) },
+      cleanupInstruction: null,
+      addressLookupTableAddresses: [],
+    };
+  };
+  // Scriptable Solana RPC: the wSOL ATA reads as missing
+  // (rent is owed), every other account read serves a
+  // lookup-table body, the signature verdict is landed,
+  // and getBalance is scripted per scenario — fail the
+  // first N reads across the whole fleet, fail every read,
+  // or hang the first read outright.
+  const rpcSH = ({ balance = 100000000, failBalanceFirst = 0, failBalanceAlways = false, hangBalanceFirst = false } = {}) => {
+    let sends = 0, balanceCalls = 0, hangDone = false;
+    const impl = async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === "getBalance") {
+        balanceCalls++;
+        if (failBalanceAlways) throw new Error("network down");
+        if (balanceCalls <= failBalanceFirst) throw new Error("network down");
+        if (hangBalanceFirst && !hangDone) {
+          hangDone = true;
+          return new Promise((_, reject) => setTimeout(() => reject(new Error("hung endpoint")), 1200));
+        }
+        return jsonResSH({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: balance } });
+      }
+      if (body.method === "getAccountInfo") {
+        const addr = body.params[0];
+        if (addr === userWsolAtaSH) return jsonResSH({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: null } });
+        const lutBytes = Buffer.concat([Buffer.alloc(56), ...[ownerSH, WSOL_SH, USDC_SOL_SH].map(a => new SolPublicKey(a).toBuffer())]);
+        return jsonResSH({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { data: [lutBytes.toString("base64"), "base64"], executable: false, lamports: 1, owner: "AddressLookupTab1e1111111111111111111111111", rentEpoch: 0 } } });
+      }
+      if (body.method === "getLatestBlockhash") return jsonResSH({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { blockhash: new SolPublicKey(new Uint8Array(32).fill(3)).toBase58(), lastValidBlockHeight: 999 } } });
+      if (body.method === "getSignatureStatuses") return jsonResSH({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: [{ slot: 1, confirmations: 10, err: null, confirmationStatus: "confirmed" }] } });
+      if (body.method === "sendTransaction") { sends++; return jsonResSH({ jsonrpc: "2.0", id: 1, result: "111111111111111111111111111111111111111111111" }); }
+      throw new Error("unexpected rpc in solhedge stub: " + body.method);
+    };
+    return { impl, sends: () => sends, balanceCalls: () => balanceCalls };
+  };
+  const fetchSH = (rpc) => async (url, opts) => {
+    const u = String(url);
+    if (u.includes("lite-api.jup.ag/price")) return jsonResSH({ [WSOL_SH]: { usdPrice: 87.38, decimals: 9 } });
+    if (u.includes("price-api.mayan.finance/v3/quote")) { const b = JSON.parse(opts.body); return jsonResSH({ quotes: [b.referrerBps ? withFeeSH(mayanSwapQuoteSH(b.amountIn64), b.referrerBps) : mayanSwapQuoteSH(b.amountIn64)] }); }
+    if (u.includes("price-api.mayan.finance/v3/get-swap/solana")) return jsonResSH(clientSwapSH(u));
+    if (u.includes("publicnode") || u.includes("api.mainnet-beta.solana.com")) return rpc.impl(url, opts);
+    throw new Error("unexpected fetch in solhedge stub: " + u);
+  };
+
+  // The hedged read itself: a round that fails on every
+  // endpoint is retried; only total failure across every
+  // round throws.
+  {
+    const rpc = rpcSH({ balance: 42424242, failBalanceFirst: 2 });
+    const v = await withFetchSH(fetchSH(rpc), () => solanaRpcHedged("getBalance", [ownerSH]));
+    ok("solhedge: the hedged read survives a whole failed round and answers from a later round",
+      v?.value === 42424242 && rpc.balanceCalls() >= 3);
+    const rpcAll = rpcSH({ failBalanceAlways: true });
+    let threw = false;
+    try { await withFetchSH(fetchSH(rpcAll), () => solanaRpcHedged("getBalance", [ownerSH], { rounds: 2 })); } catch { threw = true; }
+    ok("solhedge: the hedged read throws only after every round fails",
+      threw && rpcAll.balanceCalls() >= 4);
+  }
+
+  // (a) The gate's balance read fails on the first fleet
+  // round and succeeds on a later endpoint: the gate
+  // proceeds and the swap executes.
+  {
+    resetJupiterCaches();
+    const rpc = rpcSH({ balance: 100000000, failBalanceFirst: 2 });
+    const hashes = await withFetchSH(fetchSH(rpc), () => executeMayanSwapRoute(walletSH, routeSH(20000000), () => {}, null));
+    ok("solhedge: (a) a gate read that fails on the first endpoints and succeeds on a later fleet endpoint proceeds — the swap executes",
+      hashes.length === 1 && rpc.sends() === 1 && rpc.balanceCalls() >= 3);
+  }
+
+  // (b) Every live gate read fails, but a fresh snapshot
+  // says the swap is affordable: the gate judges by the
+  // snapshot, says so out loud, and the swap executes.
+  {
+    resetJupiterCaches();
+    const rpc = rpcSH({ failBalanceAlways: true });
+    const notes = [];
+    const hashes = await withFetchSH(fetchSH(rpc), () => executeMayanSwapRoute(walletSH, routeSH(20000000), (t) => notes.push(t), null,
+      { balanceSnapshot: { address: ownerSH, lamports: "100000000", atMs: Date.now() } }));
+    ok("solhedge: (b) all live gate reads failing with a fresh affordable snapshot present proceeds on the snapshot, disclosed in progress",
+      hashes.length === 1 && rpc.sends() === 1 && notes.some((t) => t.includes("balance from a moment ago")));
+  }
+
+  // (c) Every live read fails and the snapshot says the
+  // swap does NOT cover its own costs: refuse pre-broadcast
+  // with the plan's true reason, zero broadcasts.
+  {
+    resetJupiterCaches();
+    const rpc = rpcSH({ failBalanceAlways: true });
+    const err = await withFetchSH(fetchSH(rpc), async () => {
+      try {
+        await executeMayanSwapRoute(walletSH, routeSH(20000000), () => {}, null,
+          { balanceSnapshot: { address: ownerSH, lamports: "4000", atMs: Date.now() } });
+        return null;
+      } catch (e) { return e; }
+    });
+    ok("solhedge: (c) all live reads failing with an unaffordable snapshot refuses pre-broadcast with the true affordability reason, zero broadcasts",
+      !!err && err.legNothingSent === true && err.message.includes("doesn't cover this swap") && rpc.sends() === 0);
+  }
+
+  // (d) Every live read fails and there is no snapshot:
+  // the honest couldn't-check refusal, zero broadcasts —
+  // on BOTH gates (Mayan here, Jupiter below).
+  {
+    resetJupiterCaches();
+    const rpc = rpcSH({ failBalanceAlways: true });
+    const err = await withFetchSH(fetchSH(rpc), async () => {
+      try { await executeMayanSwapRoute(walletSH, routeSH(20000000), () => {}, null); return null; } catch (e) { return e; }
+    });
+    ok("solhedge: (d) the Mayan gate with every read failing and no snapshot refuses with the couldn't-check message, zero broadcasts",
+      !!err && err.message.includes("Couldn't check your SOL balance") && rpc.sends() === 0);
+  }
+  {
+    const b64J = (bytes) => Buffer.from(bytes).toString("base64");
+    const sysTransferDataJ = (amount) => { const b = new Uint8Array(12); new DataView(b.buffer).setUint32(0, 2, true); new DataView(b.buffer).setBigUint64(4, BigInt(amount), true); return b64J(b); };
+    const cbLimitDataJ = () => { const b = new Uint8Array(5); b[0] = 2; new DataView(b.buffer).setUint32(1, 200000, true); return b64J(b); };
+    const cbPriceDataJ = () => { const b = new Uint8Array(9); b[0] = 3; new DataView(b.buffer).setBigUint64(1, 10000n, true); return b64J(b); };
+    const userWsolAtaJ = solanaAtaAddress(ownerSH, WSOL_SH, TOKEN_SH);
+    const userUsdcAtaJ = solanaAtaAddress(ownerSH, USDC_SOL_SH, TOKEN_SH);
+    const LUT_J = new SolPublicKey(new Uint8Array(32).fill(9)).toBase58();
+    const ataIxJ = (owner, mint) => ({ programId: ATA_PROG_SH, accounts: [
+      { pubkey: ownerSH, isSigner: true, isWritable: true },
+      { pubkey: solanaAtaAddress(owner, mint, TOKEN_SH), isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: false },
+      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: SYS_SH, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_SH, isSigner: false, isWritable: false },
+    ], data: b64J(new Uint8Array([1])) });
+    const buildRespJ = (amount) => {
+      const inAmt = BigInt(amount);
+      const gross = (inAmt * 20000000n) / 227500000n;
+      const inA = inAmt / 2n, inB = inAmt - inA, outA = gross / 2n, outB = gross - outA;
+      return {
+        inputMint: WSOL_SH, outputMint: USDC_SOL_SH, inAmount: String(inAmt), outAmount: gross.toString(),
+        otherAmountThreshold: String((gross * 995n) / 1000n), swapMode: "ExactIn", slippageBps: 50, priceImpactPct: "0.01",
+        routePlan: [
+          { percent: 50, swapInfo: { ammKey: "FixtureAmmA111111111111111111111111111111111", label: "FixtureA", inputMint: WSOL_SH, outputMint: USDC_SOL_SH, inAmount: inA.toString(), outAmount: outA.toString() } },
+          { percent: 50, swapInfo: { ammKey: "FixtureAmmB111111111111111111111111111111111", label: "FixtureB", inputMint: WSOL_SH, outputMint: USDC_SOL_SH, inAmount: inB.toString(), outAmount: outB.toString() } },
+        ],
+        computeBudgetInstructions: [
+          { programId: CB_SH, accounts: [], data: cbLimitDataJ() },
+          { programId: CB_SH, accounts: [], data: cbPriceDataJ() },
+        ],
+        setupInstructions: [
+          ataIxJ(ownerSH, WSOL_SH),
+          { programId: SYS_SH, accounts: [
+            { pubkey: ownerSH, isSigner: true, isWritable: true },
+            { pubkey: userWsolAtaJ, isSigner: false, isWritable: true },
+          ], data: sysTransferDataJ(inAmt) },
+          { programId: TOKEN_SH, accounts: [{ pubkey: userWsolAtaJ, isSigner: false, isWritable: true }], data: b64J(new Uint8Array([17])) },
+          ataIxJ(ownerSH, USDC_SOL_SH),
+        ],
+        swapInstruction: { programId: JUPITER_AGGREGATOR_PROGRAM, accounts: [
+          { pubkey: ownerSH, isSigner: true, isWritable: false },
+          { pubkey: userWsolAtaJ, isSigner: false, isWritable: true },
+          { pubkey: userUsdcAtaJ, isSigner: false, isWritable: true },
+          { pubkey: WSOL_SH, isSigner: false, isWritable: false },
+          { pubkey: USDC_SOL_SH, isSigner: false, isWritable: false },
+          { pubkey: TOKEN_SH, isSigner: false, isWritable: false },
+        ], data: b64J(new Uint8Array(40).fill(7)) },
+        cleanupInstruction: { programId: TOKEN_SH, accounts: [
+          { pubkey: userWsolAtaJ, isSigner: false, isWritable: true },
+          { pubkey: ownerSH, isSigner: false, isWritable: true },
+          { pubkey: ownerSH, isSigner: false, isWritable: false },
+        ], data: b64J(new Uint8Array([9])) },
+        otherInstructions: [], tipInstruction: null,
+        addressesByLookupTableAddress: { [LUT_J]: [ownerSH, WSOL_SH, USDC_SOL_SH] },
+        blockhashWithMetadata: { blockhash: Array.from({ length: 32 }, (_, i) => i + 1), lastValidBlockHeight: 445116750 },
+        transactionVersion: 0,
+      };
+    };
+    const routeJ = parseJupiterBuild(buildRespJ("20000000"),
+      { fromChainKey: "solana", toChainKey: "solana", fromTokenAddress: SOLANA_SWAP_NATIVE_TOKEN, toTokenAddress: USDC_SOL_SH, fromAmount: "20000000", fromAddress: ownerSH, toAddress: ownerSH },
+      { prices: new Map([[WSOL_SH, { usdPrice: 88, decimals: 9 }], [USDC_SOL_SH, { usdPrice: 1, decimals: 6 }]]) });
+    let sendsJ = 0;
+    const rpcJ = async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === "getBalance") throw new Error("network down");
+      if (body.method === "getAccountInfo") return jsonResSH({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { owner: TOKEN_SH, data: ["", "base64"], lamports: 2039280, executable: false, rentEpoch: 0 } } });
+      if (body.method === "sendTransaction") { sendsJ++; return jsonResSH({ jsonrpc: "2.0", id: 1, result: "111111111111111111111111111111111111111111111" }); }
+      throw new Error("unexpected rpc in solhedge jupiter stub: " + body.method);
+    };
+    const err = await withFetchSH(rpcJ, async () => {
+      try { await executeJupiterSwapRoute(phraseSH, routeJ, () => {}); return null; } catch (e) { return e; }
+    });
+    ok("solhedge: (d) the Jupiter gate with every read failing and no snapshot refuses with the couldn't-check message, zero broadcasts",
+      !!err && err.message.includes("Couldn't check your SOL balance") && sendsJ === 0);
+  }
+
+  // (e) thatguy01's exact shape on the retry: balance
+  // 20,234,996 lamports, a 0.02 SOL Mayan swap, and the
+  // first endpoint HANGING (the sibling endpoint answers
+  // at the race stagger). The gate proceeds, the plan
+  // reduces the spend to leave fee + wSOL ATA rent behind
+  // (20,234,996 − 9,000 − 2,039,280 = 18,186,716), the
+  // swap re-quotes at the reduced amount and executes.
+  {
+    resetJupiterCaches();
+    getSwapAmountsSH.length = 0;
+    const rpc = rpcSH({ balance: 20234996, hangBalanceFirst: true });
+    const route = routeSH(20000000);
+    const hashes = await withFetchSH(fetchSH(rpc), () => executeMayanSwapRoute(walletSH, route, () => {}, null));
+    ok("solhedge: (e) thatguy01's exact shape (20,234,996 balance, 0.02 SOL Mayan swap) under a first-endpoint hang executes with the plan's reduction applied",
+      hashes.length === 1 && rpc.sends() === 1 && route.executedFromAmount === "18186716"
+      && JSON.stringify(getSwapAmountsSH) === JSON.stringify(["20000000", "18186716"]));
+  }
+
+  // Wiring (source pins).
+  const coreSrcSH = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  const appSrcSH = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  ok("solhedge: core routes the gates' balance and ATA reads through the hedged read, and the app threads the review balance into execution as the snapshot",
+    coreSrcSH.includes("solanaRpcHedged(\"getBalance\"") && coreSrcSH.includes("solanaAccountExists(acct, solanaRpcHedged)")
+    && coreSrcSH.includes("balanceFromSnapshot") && appSrcSH.includes("pendingSwap.solSnapshot") && appSrcSH.includes("balanceSnapshot: solSnapshot"));
 }
 
 console.log(`\n${passed} checks passed`);

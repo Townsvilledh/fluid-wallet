@@ -12517,6 +12517,19 @@ $("actSwap").onclick = () => {
           return;
         }
         msg("wMsg", "");
+        // THATGUY01 WAVE 3 (2026-11-30): the balance this
+        // gate just read is the freshest in-session figure
+        // there is — keep it as the snapshot core's Solana
+        // affordability gates may judge by when their own
+        // execution-time reads all fail on a slow connection
+        // (his phone: the review read the balance fine, the
+        // gate's fresh read died, and the swap refused).
+        // Native SOL sources only: the gates judge the
+        // NATIVE balance, and gate0's figure for a token
+        // input is the token's balance, not SOL's.
+        pendingSwap.solSnapshot = (fromKey === "solana" && fromTok.native && gate0.have != null && Number.isFinite(gate0.have))
+          ? { address: solAddr, lamports: String(Math.round(gate0.have * 1e9)), atMs: Date.now() }
+          : null;
         if (r.provider === "satora") {
           // Receivability gate first (Lightning): an invoice paying
           // the user's own channel-less Lightning wallet is blocked
@@ -12770,7 +12783,7 @@ $("actSwap").onclick = () => {
         if (r.provider === "jupiter" && pendingSwap && pendingSwap.route === r) {
           const prepFor = pendingSwap;
           $("wDo").disabled = false;
-          prepFor.preparedJupiter = prepareJupiterSwapExecution(r).then((prep) => {
+          prepFor.preparedJupiter = prepareJupiterSwapExecution(r, { balanceSnapshot: prepFor.solSnapshot || null }).then((prep) => {
             if (pendingSwap === prepFor && prep) {
               if (prep.failure && prep.failure.deterministic) {
                 msg("wMsg", "This swap can't run as shown: " + prep.failure.message);
@@ -12815,6 +12828,13 @@ $("actSwap").onclick = () => {
       $("wIntentText").textContent = gate1.line;
       return msg("wMsg", gate1.line);
     }
+    // The Confirm gate's own read is fresher than the
+    // review's — it becomes the snapshot the executors'
+    // Solana affordability gates fall back on when their
+    // live reads all fail (wave 3; see the gate0 snapshot).
+    const solSnapshot = (fromKey === "solana" && fromTok.native && gate1.have != null && Number.isFinite(gate1.have))
+      ? { address: solAddr, lamports: String(Math.round(gate1.have * 1e9)), atMs: Date.now() }
+      : (pendingSwap.solSnapshot || null);
     const btn = $("wDo"); setSendBusy(btn, true);
     try {
       // Auto-continuation registry (2026-11-14): while a
@@ -12840,7 +12860,7 @@ $("actSwap").onclick = () => {
         // error says exactly where the money is (the native
         // token, in the user's wallet, movable) and the sheet's
         // "Complete the swap" button finishes it later.
-        const out = await executeGasFallbackRoute(wallet, route, (t) => msg("wMsg", t, true), { storage: localStorage, onApprove: recordEvmApproval, onLegBroadcast: (rec) => syncPendingSwapHistory("gasfallback", rec, { amount, fromSymbol: fromTok.symbol, toSymbol: toTok.symbol, explorer: swapSrcExplorerFor(fromKey) }) });
+        const out = await executeGasFallbackRoute(wallet, route, (t) => msg("wMsg", t, true), { storage: localStorage, balanceSnapshot: solSnapshot, onApprove: recordEvmApproval, onLegBroadcast: (rec) => syncPendingSwapHistory("gasfallback", rec, { amount, fromSymbol: fromTok.symbol, toSymbol: toTok.symbol, explorer: swapSrcExplorerFor(fromKey) }) });
         hashes = out.hashes;
         srcExplorer = fromKey === "solana" ? SOLANA_EXPLORER : fromKey === "tron" ? TRON_EXPLORER : fromKey === "sui" ? SUI_EXPLORER : NETWORKS[fromKey].explorer;
         if (fromKey === "solana") srcLink = `${SOLANA_EXPLORER}/tx/${hashes[0]}`;
@@ -12866,7 +12886,7 @@ $("actSwap").onclick = () => {
           try { await arkEnsureSession(); } catch { /* the runner parks the Arkade leg with the reason */ }
         }
         const epoch = lockEpoch; // pause-on-lock (audit WS2 F6)
-        const out = await executeMilestoneRoute(wallet, route, (t) => msg("wMsg", t, true), { storage: localStorage, onApprove: recordEvmApproval, payInvoice: payLnSwapInvoice, ...milestoneArkadeInjections(), arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec, { explorer: swapSrcExplorerFor(fromKey) }), shouldStop: () => lockEpoch !== epoch });
+        const out = await executeMilestoneRoute(wallet, route, (t) => msg("wMsg", t, true), { storage: localStorage, balanceSnapshot: solSnapshot, onApprove: recordEvmApproval, payInvoice: payLnSwapInvoice, ...milestoneArkadeInjections(), arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec, { explorer: swapSrcExplorerFor(fromKey) }), shouldStop: () => lockEpoch !== epoch });
         hashes = out.hashes;
         srcExplorer = fromKey === "lightning" ? "" : fromKey === "bitcoin" ? "https://mempool.space" : fromKey === "solana" ? SOLANA_EXPLORER : fromKey === "tron" ? TRON_EXPLORER : fromKey === "sui" ? SUI_EXPLORER : NETWORKS[fromKey].explorer;
         if (fromKey === "solana") srcLink = `${SOLANA_EXPLORER}/tx/${hashes[0]}`;
@@ -12990,7 +13010,7 @@ $("actSwap").onclick = () => {
         // Jupiter route (Solana same-chain primary): Fluid
         // assembled the transaction itself from the decomposed
         // instructions and signs with the wallet's Solana key.
-        hashes = await executeJupiterSwapRoute(wallet.mnemonic.phrase, route, (t) => msg("wMsg", t, true));
+        hashes = await executeJupiterSwapRoute(wallet.mnemonic.phrase, route, (t) => msg("wMsg", t, true), { balanceSnapshot: solSnapshot });
         srcExplorer = SOLANA_EXPLORER;
         srcLink = `${SOLANA_EXPLORER}/tx/${hashes[0]}`;
       } else if (route.provider === "cetus") {
@@ -13038,7 +13058,7 @@ $("actSwap").onclick = () => {
           const list = JSON.parse(localStorage.getItem(APPROVALS_KEY) || "[]");
           list.unshift({ chainKey: fromKey, token: fromTok.address, tokenSymbol: sanitizePersistedSymbol(fromTok.symbol), spender: rec.spender, amount: rec.amount, at: Date.now() });
           localStorage.setItem(APPROVALS_KEY, JSON.stringify(list.slice(0, 50)));
-        });
+        }, { balanceSnapshot: solSnapshot });
         saveMayanSwapRecord(localStorage, {
           id: hashes[0], status: "INPROGRESS",
           routeType: route.mayan.routeType, fromChainKey: fromKey, toChainKey: toKey,
