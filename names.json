@@ -303,5 +303,13 @@
     "sol": "9mKVKJCYZJbrc1tJAMCom1hoL5ABJaHBRMuzoCtGJ45d",
     "tron": "TS7NB5hA5MM2G2RPihENVxDrP2Vp9nxcZb",
     "sui": "0x99acc62a9ca002ec0844b930ee51406ba413c00b0cb1829dc827d25c5f572710"
+  },
+  "thatguy01": {
+    "evm": "0x6F17a2dc619716BbE672FD043dCA22D6A9156631",
+    "btc": "bc1qwgq82pvmkzvfpmd29uk5k02axwxura54ck052e",
+    "algo": "5X3MWMSTRGMAEV76AS5U4K6MSCOPGYWF7LQ2M3HAHXYDHJO7ZKI4SO4OW4",
+    "sol": "5E3euATBb48r86FHtwMAzA9TygZ1c61xk6F4iNhBo9hS",
+    "tron": "TL6cKd45v9vsBsJbzdzFnXVN6bGkE5GAau",
+    "sui": "0x09f42c6f26f8083f7e9bb1f6d61693d64313061ca378d47f60ff4d24ca13a657"
   }
 }
