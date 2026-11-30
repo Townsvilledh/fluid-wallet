@@ -41,7 +41,7 @@ import {
   lnErrorText, parseSisPathsInput, lnReceiveTransition, lnReceiveView, lnReceivePlan, lnLsps2OpeningFeeMsat, waitForLnPeerConnected,
   lnNodeStatus, lnLightningAddressState,
   AGENT_POLICY_DEFAULTS, agentAddresses, agentEvmWallet, buildAgentDescriptor, checkAgentPolicy, sendFromAgent,
-  NATIVE_TOKEN_ADDRESS, getSwapRoutes, rankSwapRoutes, swapRouteExecutable, swapRouteCostLabel, swapOwnAddressFor, familyRowsTotalUsd, familyRollupTotalUsd, injectiveCountedOnEvmSide, executeRelaySwapRoute, prepareRelaySwapExecution, executeRelayTronSwapRoute, executeRelayTonSwapRoute, TON_SWAP_NATIVE_TOKEN, executeAcrossSwapRoute, executeJupiterSwapRoute, executeCetusSwapRoute, executeSunswapSwapRoute, executeChainflipSwapRoute, executeOneClickSwapRoute, executeWrapSwapRoute, executeNodeBridgeSwapRoute, loadOneClickSwapRecords, pollOneClickSwapStatuses, oneClickSwapHistoryLine, oneClickSwapPhase, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, TRON_EXPLORER, formatSwapIntent, swapAmountToRaw, swapRawToAmount, isNoQuoteSwapError, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapInboundPaused,
+  NATIVE_TOKEN_ADDRESS, getSwapRoutes, rankSwapRoutes, swapRouteExecutable, swapRouteCostLabel, swapOwnAddressFor, familyRowsTotalUsd, familyRollupTotalUsd, injectiveCountedOnEvmSide, executeRelaySwapRoute, prepareRelaySwapExecution, prepareJupiterSwapExecution, executeRelayTronSwapRoute, executeRelayTonSwapRoute, TON_SWAP_NATIVE_TOKEN, executeAcrossSwapRoute, executeJupiterSwapRoute, executeCetusSwapRoute, executeSunswapSwapRoute, executeChainflipSwapRoute, executeOneClickSwapRoute, executeWrapSwapRoute, executeNodeBridgeSwapRoute, loadOneClickSwapRecords, pollOneClickSwapStatuses, oneClickSwapHistoryLine, oneClickSwapPhase, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, TRON_EXPLORER, formatSwapIntent, swapAmountToRaw, swapRawToAmount, isNoQuoteSwapError, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapInboundPaused,
   fetchTokenTrust, fetchTokenTrustBatch, resolveTokenTrustSync, tokenTrustSwapCheck, assertSwapTokensNotScam, tokenTrustReasonLine, tokenTrustSourceLabel,
   formatSatoraSwapIntent, satoraRifDisclosureLines, formatSatoraArkadeSourceIntent, executeSatoraArkadeSourceRoute, claimSatoraArkadeEvmSwap, saveSatoraSwapRecord, checkSatoraLightningReceivability, classifySatoraLightningDestination, loadSatoraSwapRecords, pollSatoraSwapStatuses, satoraSwapHistoryLine, executeSatoraSwapRoute, resumeSatoraBridgedSwaps,
   rifSmartWalletAddress, rifSmartWalletBalanceRow, readRifSmartWalletState, estimateRifRelayCall, sendRifSmartWalletRbtc,
@@ -12724,6 +12724,33 @@ $("actSwap").onclick = () => {
             if (pendingSwap === prepFor && prep && prep.failure && prep.failure.deterministic) {
               msg("wMsg", "This swap can't run as shown: " + prep.failure.message);
               $("wDo").disabled = true;
+            }
+            return prep;
+          }).catch(() => null);
+        }
+        // THATGUY01 REPAIR (2026-11-30): the same review-time
+        // honesty for Jupiter routes — the affordability
+        // verdict runs while the review is open. A swap the
+        // wallet provably cannot pay for (the full-balance
+        // trap: the amount leaves nothing for the network
+        // fee and the token accounts the swap opens) is
+        // stated on the review and disarms Confirm instead
+        // of being discovered at the tap; a full-balance
+        // swap that CAN run at a reduced amount says so on
+        // the review, so the executed amount is never a
+        // surprise. Preparation never gates on a soft
+        // failure — the executor redoes the check at the tap.
+        if (r.provider === "jupiter" && pendingSwap && pendingSwap.route === r) {
+          const prepFor = pendingSwap;
+          $("wDo").disabled = false;
+          prepFor.preparedJupiter = prepareJupiterSwapExecution(r).then((prep) => {
+            if (pendingSwap === prepFor && prep) {
+              if (prep.failure && prep.failure.deterministic) {
+                msg("wMsg", "This swap can't run as shown: " + prep.failure.message);
+                $("wDo").disabled = true;
+              } else if (prep.note) {
+                $("wIntentText").textContent += " " + prep.note;
+              }
             }
             return prep;
           }).catch(() => null);

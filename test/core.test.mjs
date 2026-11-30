@@ -17,7 +17,7 @@ import { schnorr as nobleSchnorr } from "@noble/curves/secp256k1.js";
 import { hex as scureHex } from "@scure/base";
 import { SATORA_PERMIT2_TYPE_STRING, SATORA_WITNESS_TYPE_STRING, SATORA_WITNESS_TYPEHASH, SATORA_FUNDING_DEADLINE_SECS, SATORA_HTLC_ERC20_REFUND_SELECTOR, satoraPermitRefundAddress, satoraRandomPermitNonce, buildSatoraPermitTypedData, buildSatoraEip2612Permit, buildSatoraFundGaslessBody, submitSatoraFundGasless, buildSatoraUnilateralRefundCall } from "../src/wallet-core.js";
 import { SATORA_BRIDGE_SOURCES, SATORA_CCTP_TOKEN_MESSENGER_V2, SATORA_CCTP_MESSAGE_TRANSMITTER_V2, parseIrisCctpFee, computeSatoraCctpMaxFee, fetchSatoraCctpAttestation, checkSatoraCctpMessage, buildSatoraCctpEvmBurn, checkSatoraCctpEvmBurn, buildSatoraCctpReceiveMessageCall, satoraCctpSolanaPdas, buildSatoraSolanaBurnInstruction, buildSatoraSolanaCctpBurn, checkSatoraSolanaCctpBurn, satoraFundingAmount, resumeSatoraBridgedSwaps } from "../src/wallet-core.js";
-import { JUPITER_AGGREGATOR_PROGRAM, JUPITER_FEE_WALLET, JUPITER_WRAPPED_SOL_MINT, jupiterMintOf, jupiterSupportsPair, buildJupiterBuildParams, parseJupiterBuild, checkJupiterSwapBounds, jupiterFeeAccountFor, resetJupiterCaches, getJupiterSwapRoute, executeJupiterSwapRoute } from "../src/wallet-core.js";
+import { JUPITER_AGGREGATOR_PROGRAM, JUPITER_FEE_WALLET, JUPITER_WRAPPED_SOL_MINT, jupiterMintOf, jupiterSupportsPair, buildJupiterBuildParams, parseJupiterBuild, checkJupiterSwapBounds, jupiterFeeAccountFor, resetJupiterCaches, getJupiterSwapRoute, executeJupiterSwapRoute, jupiterSwapSolOutlay, planJupiterSwapSpend, prepareJupiterSwapExecution, jupiterSwapFailureText, readSolanaSignatureVerdict, solanaTxErrorText } from "../src/wallet-core.js";
 import { fetchChainTokenList, fetchChainToken, COINGECKO_TOKEN_LIST_SLUGS, relayTronExecutableSteps, buildTronTriggerRawData, checkRelayTronStepBounds, decodeTronRawData, executeRelayTronSwapRoute, firstExecutableRoute, getPrices, PRICES_TTL_MS, resetPricesCache, pollSwapTokenCredit, MILESTONE_FAST_TOTAL_SEC, TON_SWAP_CHAIN_ID, TON_SWAP_NATIVE_TOKEN, RELAY_TON_CHAIN_ID, RELAY_TON_DEPOSITORY, relayTonExecutableSteps, buildRelayTonDepositBody, parseRelayTonDepositBody, checkRelayTonStepBounds, tonAddressEquals, executeRelayTonSwapRoute } from "../src/wallet-core.js";
 import { lnReceivePlan, lnLsps2OpeningFeeMsat, lnScidToDecimal, parseLnPeerBook, serializeLnPeerBook, upsertLnPeer, removeLnPeer, lnPeerConnState, waitForLnPeerConnected, lnNodeStatus, lnLightningAddressState } from "../src/wallet-core.js";
 import { humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine, resolveBroadcastOutcome } from "../src/wallet-core.js";
@@ -7648,6 +7648,12 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
           return jsonResJ8({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { data: [lutBytes.toString("base64"), "base64"], executable: false, lamports: 1, owner: "AddressLookupTab1e1111111111111111111111111", rentEpoch: 0 } } });
         }
         if (body.method === "getLatestBlockhash") return jsonResJ8({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { blockhash: freshBhJ8, lastValidBlockHeight: 999 } } });
+        // thatguy01 repair (2026-11-30): the executor now
+        // verifies affordability before signing and confirms
+        // the broadcast afterwards — the stub serves a balance
+        // that covers the fixture swap and a landed verdict.
+        if (body.method === "getBalance") return jsonResJ8({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: 1000000000 } });
+        if (body.method === "getSignatureStatuses") return jsonResJ8({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: [{ slot: 1, confirmations: 10, err: null, confirmationStatus: "confirmed" }] } });
         if (body.method === "sendTransaction") { sentPayloadJ8 = body.params[0]; return jsonResJ8({ jsonrpc: "2.0", id: 1, result: "FixtureJupiterSignature" }); }
         throw new Error("unexpected rpc in jupiter exec stub: " + body.method);
       }
@@ -26570,6 +26576,292 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
       && NETWORKS_NB2.arbitrum.tokens.some(t => t.address === NODE_ADDR_NB2)
       && NETWORKS_NB2.bsc.tokens.some(t => t.address === NODE_ADDR_NB2));
   }
+}
+
+// ---------- thatguy01 repair: full-balance Solana swaps (2026-11-30) ----------
+// A new user's full-balance SOL swap (20,538,000 of 20,538,996
+// lamports — 996 lamports of headroom) failed four ways at
+// once: the direct 1Click deposit send was refused
+// pre-broadcast but its record kept painting "waiting for
+// 1Click to see your deposit"; the Jupiter composition leg
+// was built for the full amount and Jupiter refused it
+// on-chain with error 6024 InsufficientFunds; the executor
+// returned the broadcast signature unconfirmed; and the
+// composition tracker judged the leg only by its destination
+// balance, never reading the leg's receipt. The pins below
+// hold each repair: (a) affordability before broadcast —
+// reduce on a max swap, refuse with the true reason
+// otherwise, stated on the review where preparation applies;
+// (b) the executor confirms its broadcast; (c) the milestone
+// runner/advancer read the leg transaction's own verdict;
+// (d) a refused 1Click deposit send closes its record at once.
+{
+  const PHRASE_SF = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+  const USER_SF = solanaAddressFromPhrase(PHRASE_SF);
+  const WSOL_SF = JUPITER_WRAPPED_SOL_MINT;
+  const USDC_SF = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const TOKEN_SF = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  const ATA_SF = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+  const SYS_SF = "11111111111111111111111111111111";
+  const CB_SF = "ComputeBudget111111111111111111111111111111";
+  const userWsolAtaSF = solanaAtaAddress(USER_SF, WSOL_SF, TOKEN_SF);
+  const userUsdcAtaSF = solanaAtaAddress(USER_SF, USDC_SF, TOKEN_SF);
+  const feeUsdcAtaSF = solanaAtaAddress(JUPITER_FEE_WALLET, USDC_SF, TOKEN_SF);
+  const LUT_SF = new SolPublicKey(new Uint8Array(32).fill(9)).toBase58();
+  const jsonResSF = (body, okFlag = true, status = 200) => ({ ok: okFlag, status, json: async () => body });
+  const b64SF = (bytes) => Buffer.from(bytes).toString("base64");
+  const sysTransferDataSF = (amount) => { const b = new Uint8Array(12); new DataView(b.buffer).setUint32(0, 2, true); new DataView(b.buffer).setBigUint64(4, BigInt(amount), true); return b64SF(b); };
+  const cbLimitDataSF = () => { const b = new Uint8Array(5); b[0] = 2; new DataView(b.buffer).setUint32(1, 200000, true); return b64SF(b); };
+  const cbPriceDataSF = () => { const b = new Uint8Array(9); b[0] = 3; new DataView(b.buffer).setBigUint64(1, 10000n, true); return b64SF(b); };
+  const ataIxSF = (owner, mint) => ({ programId: ATA_SF, accounts: [
+    { pubkey: USER_SF, isSigner: true, isWritable: true },
+    { pubkey: solanaAtaAddress(owner, mint, TOKEN_SF), isSigner: false, isWritable: true },
+    { pubkey: owner, isSigner: false, isWritable: false },
+    { pubkey: mint, isSigner: false, isWritable: false },
+    { pubkey: SYS_SF, isSigner: false, isWritable: false },
+    { pubkey: TOKEN_SF, isSigner: false, isWritable: false },
+  ], data: b64SF(new Uint8Array([1])) });
+  // A fee-free Jupiter build for an arbitrary input amount,
+  // conserving exactly (the J8 fixture's shape, parameterized):
+  // the gross output keeps the fixture's 20,000,000 / 227,500,000
+  // rate, and the network fee reads 5,000 + 200,000 CU x 10,000
+  // microlamports = 7,000 lamports.
+  const buildRespSF = (amount) => {
+    const inAmt = BigInt(amount);
+    const gross = (inAmt * 20000000n) / 227500000n;
+    const inA = inAmt / 2n, inB = inAmt - inA, outA = gross / 2n, outB = gross - outA;
+    return {
+      inputMint: WSOL_SF, outputMint: USDC_SF, inAmount: String(inAmt), outAmount: gross.toString(),
+      otherAmountThreshold: String((gross * 995n) / 1000n), swapMode: "ExactIn", slippageBps: 50, priceImpactPct: "0.01",
+      routePlan: [
+        { percent: 50, swapInfo: { ammKey: "FixtureAmmA111111111111111111111111111111111", label: "FixtureA", inputMint: WSOL_SF, outputMint: USDC_SF, inAmount: inA.toString(), outAmount: outA.toString() } },
+        { percent: 50, swapInfo: { ammKey: "FixtureAmmB111111111111111111111111111111111", label: "FixtureB", inputMint: WSOL_SF, outputMint: USDC_SF, inAmount: inB.toString(), outAmount: outB.toString() } },
+      ],
+      computeBudgetInstructions: [
+        { programId: CB_SF, accounts: [], data: cbLimitDataSF() },
+        { programId: CB_SF, accounts: [], data: cbPriceDataSF() },
+      ],
+      setupInstructions: [
+        ataIxSF(USER_SF, WSOL_SF),
+        { programId: SYS_SF, accounts: [
+          { pubkey: USER_SF, isSigner: true, isWritable: true },
+          { pubkey: userWsolAtaSF, isSigner: false, isWritable: true },
+        ], data: sysTransferDataSF(inAmt) },
+        { programId: TOKEN_SF, accounts: [{ pubkey: userWsolAtaSF, isSigner: false, isWritable: true }], data: b64SF(new Uint8Array([17])) },
+        ataIxSF(USER_SF, USDC_SF),
+      ],
+      swapInstruction: { programId: JUPITER_AGGREGATOR_PROGRAM, accounts: [
+        { pubkey: USER_SF, isSigner: true, isWritable: false },
+        { pubkey: userWsolAtaSF, isSigner: false, isWritable: true },
+        { pubkey: userUsdcAtaSF, isSigner: false, isWritable: true },
+        { pubkey: WSOL_SF, isSigner: false, isWritable: false },
+        { pubkey: USDC_SF, isSigner: false, isWritable: false },
+        { pubkey: TOKEN_SF, isSigner: false, isWritable: false },
+      ], data: b64SF(new Uint8Array(40).fill(7)) },
+      cleanupInstruction: { programId: TOKEN_SF, accounts: [
+        { pubkey: userWsolAtaSF, isSigner: false, isWritable: true },
+        { pubkey: USER_SF, isSigner: false, isWritable: true },
+        { pubkey: USER_SF, isSigner: false, isWritable: false },
+      ], data: b64SF(new Uint8Array([9])) },
+      otherInstructions: [], tipInstruction: null,
+      addressesByLookupTableAddress: { [LUT_SF]: [USER_SF, WSOL_SF, USDC_SF] },
+      blockhashWithMetadata: { blockhash: Array.from({ length: 32 }, (_, i) => i + 1), lastValidBlockHeight: 445116750 },
+      transactionVersion: 0,
+    };
+  };
+  const ARGS_SF = { fromChainKey: "solana", toChainKey: "solana", fromTokenAddress: SOLANA_SWAP_NATIVE_TOKEN, toTokenAddress: USDC_SF, fromAmount: "227500000", fromAddress: USER_SF, toAddress: USER_SF };
+  const PRICES_SF = new Map([[WSOL_SF, { usdPrice: 88, decimals: 9 }], [USDC_SF, { usdPrice: 1, decimals: 6 }]]);
+  const routeSF = parseJupiterBuild(buildRespSF("227500000"), ARGS_SF, { prices: PRICES_SF });
+  const memStorageSF = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; };
+  // Scriptable Solana RPC over the shared fetch: the user's
+  // ATAs read as existing (rent 0), the fee ATA reads as
+  // MISSING (so a re-quote stays fee-free in one pass), the
+  // lookup table serves the fixture's declared list, and the
+  // signature verdict is scripted per pin.
+  const rpcSF = ({ balance = 1000000000, statuses = null, onSend = null } = {}) => async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    const acct = (owner) => ({ context: { slot: 1 }, value: { owner, data: ["", "base64"], lamports: 2039280, executable: false, rentEpoch: 0 } });
+    if (body.method === "getBalance") return jsonResSF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: balance } });
+    if (body.method === "getAccountInfo") {
+      const addr = body.params[0];
+      if (addr === LUT_SF) {
+        const lutBytes = Buffer.concat([Buffer.alloc(56), ...[USER_SF, WSOL_SF, USDC_SF].map(a => new SolPublicKey(a).toBuffer())]);
+        return jsonResSF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { data: [lutBytes.toString("base64"), "base64"], executable: false, lamports: 1, owner: "AddressLookupTab1e1111111111111111111111111", rentEpoch: 0 } } });
+      }
+      if (addr === feeUsdcAtaSF) return jsonResSF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: null } });
+      return jsonResSF({ jsonrpc: "2.0", id: 1, result: acct(TOKEN_SF) });
+    }
+    if (body.method === "getLatestBlockhash") return jsonResSF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { blockhash: new SolPublicKey(new Uint8Array(32).fill(3)).toBase58(), lastValidBlockHeight: 999 } } });
+    if (body.method === "getSignatureStatuses") return jsonResSF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: statuses } });
+    if (body.method === "sendTransaction") { if (onSend) onSend(body.params[0]); return jsonResSF({ jsonrpc: "2.0", id: 1, result: "111111111111111111111111111111111111111111111" }); }
+    throw new Error("unexpected rpc in solfix stub: " + body.method);
+  };
+  const withFetchSF = async (impl, fn) => { const real = globalThis.fetch; globalThis.fetch = impl; try { return await fn(); } finally { globalThis.fetch = real; } };
+
+  // (a) The spend plan, pure: execute / reduce / refuse.
+  ok("solfix: an affordable Jupiter swap executes as quoted",
+    planJupiterSwapSpend({ balanceLamports: 227507000n, nativeLamports: 227500000n, feeLamports: 7000n, rentLamports: 0n }).action === "execute");
+  ok("solfix: a max swap reduces to balance minus fee and rent instead of failing (the thatguy01 shape)",
+    (() => { const p = planJupiterSwapSpend({ balanceLamports: 20538996n, nativeLamports: 20538000n, feeLamports: 7000n, rentLamports: 4078560n }); return p.action === "reduce" && p.reducedNativeLamports === 16453436n; })());
+  ok("solfix: a token-input swap whose wallet is short of SOL for fee + rent refuses with the true reason — no reduction can mint SOL",
+    (() => { const p = planJupiterSwapSpend({ balanceLamports: 3000n, nativeLamports: 0n, feeLamports: 7000n, rentLamports: 2039280n }); return p.action === "refuse" && p.message.includes("needs about") && p.message.includes("nothing was sent"); })());
+  ok("solfix: a balance that cannot cover even the fee refuses a native swap too",
+    planJupiterSwapSpend({ balanceLamports: 4000n, nativeLamports: 20538000n, feeLamports: 7000n, rentLamports: 0n }).action === "refuse");
+  ok("solfix: the outlay reads the wrap transfer as the native spend and lists every ATA the build opens",
+    !!routeSF && jupiterSwapSolOutlay(routeSF).nativeLamports === 227500000n
+    && JSON.stringify(jupiterSwapSolOutlay(routeSF).ataAccounts) === JSON.stringify([userWsolAtaSF, userUsdcAtaSF]));
+
+  // (b) The signature verdict reader: failed / landed /
+  // unknown — unknown is never dressed as either verdict.
+  {
+    const failed = await withFetchSF(rpcSF({ statuses: [{ slot: 1, confirmations: 10, err: { InstructionError: [5, { Custom: 6024 }] }, confirmationStatus: "confirmed" }] }), () => readSolanaSignatureVerdict("AnySignature"));
+    const landed = await withFetchSF(rpcSF({ statuses: [{ slot: 1, confirmations: 10, err: null, confirmationStatus: "confirmed" }] }), () => readSolanaSignatureVerdict("AnySignature"));
+    const unseen = await withFetchSF(rpcSF({ statuses: [null] }), () => readSolanaSignatureVerdict("AnySignature"));
+    const unread = await withFetchSF(async () => { throw new Error("rpc down"); }, () => readSolanaSignatureVerdict("AnySignature"));
+    ok("solfix: a signature status carrying an error is a proven failure, the chain's error attached",
+      failed.verdict === "failed" && failed.err.InstructionError[1].Custom === 6024);
+    ok("solfix: landed is landed, and unseen or unreadable is unknown — never dressed as a verdict",
+      landed.verdict === "landed" && unseen.verdict === "unknown" && unread.verdict === "unknown");
+    ok("solfix: Jupiter error 6024 is named in words as insufficient funds for amount + fees + rent; any other error carries the chain's own text",
+      jupiterSwapFailureText({ InstructionError: [5, { Custom: 6024 }] }).includes("wasn't enough SOL")
+      && jupiterSwapFailureText({ InstructionError: [0, { Custom: 1 }] }).includes("Custom")
+      && solanaTxErrorText(null) === "unknown error");
+  }
+  // (a) Review-time preparation: an unaffordable swap is a
+  // deterministic failure stated on the review (Confirm
+  // disarms on it), and a max swap discloses its reduced
+  // amount before the tap.
+  {
+    const refuse = await withFetchSF(rpcSF({ balance: 4000 }), () => prepareJupiterSwapExecution(routeSF));
+    const reduce = await withFetchSF(rpcSF({ balance: 227502000 }), () => prepareJupiterSwapExecution(routeSF));
+    const fine = await withFetchSF(rpcSF({ balance: 1000000000 }), () => prepareJupiterSwapExecution(routeSF));
+    ok("solfix: review preparation refuses an unaffordable Jupiter swap deterministically, with the true reason",
+      !!refuse.failure && refuse.failure.deterministic === true && refuse.failure.message.includes("doesn't cover this swap"));
+    ok("solfix: review preparation discloses a max swap's reduced amount and the reserve it leaves behind",
+      reduce.failure === null && reduce.reducedNativeLamports === "227495000" && (reduce.note || "").includes("whole SOL balance"));
+    ok("solfix: review preparation passes an affordable swap clean",
+      fine.failure === null && fine.note === null && fine.reducedNativeLamports === null);
+  }
+
+  // (a) Executor: an unaffordable swap refuses BEFORE
+  // broadcast — no doomed transaction is ever sent.
+  {
+    let sends = 0;
+    const err = await withFetchSF(rpcSF({ balance: 4000, onSend: () => { sends++; } }), async () => {
+      try { await executeJupiterSwapRoute(PHRASE_SF, routeSF); return null; } catch (e) { return e; }
+    });
+    ok("solfix: the executor refuses an unaffordable swap before broadcast, tagged nothing-sent, with the true reason",
+      !!err && err.legNothingSent === true && err.message.includes("doesn't cover this swap") && sends === 0);
+  }
+
+  // (a) Executor: a max swap re-quotes at balance minus fee
+  // and broadcasts the REDUCED swap; the executed figures are
+  // stamped on the caller's route so trackers judge the
+  // credit against what actually ran.
+  {
+    resetJupiterCaches();
+    const buildUrls = [];
+    let sends = 0;
+    const impl = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("lite-api.jup.ag/price")) return jsonResSF({ [WSOL_SF]: { usdPrice: 88, decimals: 9 }, [USDC_SF]: { usdPrice: 1, decimals: 6 } });
+      if (u.includes("lite-api.jup.ag/swap/v2/build")) { buildUrls.push(u); return jsonResSF(buildRespSF(new URL(u).searchParams.get("amount"))); }
+      if (u.includes("publicnode") || u.includes("api.mainnet-beta.solana.com")) return rpcSF({ balance: 227502000, statuses: [{ slot: 1, confirmations: 10, err: null, confirmationStatus: "confirmed" }], onSend: () => { sends++; } })(url, opts);
+      throw new Error("unexpected fetch in solfix reduce stub: " + u);
+    };
+    const route = parseJupiterBuild(buildRespSF("227500000"), ARGS_SF, { prices: PRICES_SF });
+    const hashes = await withFetchSF(impl, () => executeJupiterSwapRoute(PHRASE_SF, route));
+    ok("solfix: a max swap re-quotes at balance minus fee (227,495,000 lamports) and broadcasts the reduced swap",
+      hashes.length === 1 && buildUrls.length === 1 && buildUrls[0].includes("amount=227495000") && sends >= 1
+      && route.executedFromAmount === "227495000" && route.executedToAmount === "19999560");
+  }
+
+  // (b) Executor: a broadcast the chain refused is a proven
+  // leg failure thrown upward — never reported as success.
+  {
+    const err = await withFetchSF(rpcSF({ balance: 1000000000, statuses: [{ slot: 1, confirmations: 10, err: { InstructionError: [5, { Custom: 6024 }] }, confirmationStatus: "confirmed" }] }), async () => {
+      try { await executeJupiterSwapRoute(PHRASE_SF, routeSF); return null; } catch (e) { return e; }
+    });
+    ok("solfix: a Jupiter transaction that failed on-chain (6024) throws as a proven leg failure naming the cause, hash attached",
+      !!err && err.legProvenFailed === true && !!err.legTxHash && err.message.includes("6024") && err.message.includes("wasn't enough SOL"));
+  }
+
+  // (d) 1Click: a deposit send refused before broadcast
+  // closes the record send-failed at once — the banner never
+  // paints "waiting for deposit" for an unsent deposit, and
+  // the status poller never resurrects it.
+  {
+    const ABANDON_SF = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    const fixtureSF = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+    const freshFxSF = (fx) => { const c = JSON.parse(JSON.stringify(fx)); c.quote.deadline = new Date(Date.now() + 3600e3).toISOString(); return c; };
+    const storage = memStorageSF();
+    const route = parseOneClickQuote(freshFxSF(fixtureSF("quote-near-out-fee50.json")), { fromEntry: oneClickAssetFor("near", "near"), toEntry: oneClickAssetFor("base", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"), amountRaw: "4800000000000000000000000", refundTo: nearAddressFromPhrase(ABANDON_SF), recipient: "0x9780504dEE2cDcD003484816a3731eb48bE8Ee34" }, {});
+    let err = null;
+    try {
+      await executeOneClickSwapRoute({}, route, () => {}, { storage, sendImpl: async () => { throw new Error("The send was refused: amount plus fee exceeds the balance."); }, submitImpl: async () => true });
+    } catch (e) { err = e; }
+    const rec = loadOneClickSwapRecords(storage)[0];
+    ok("solfix: a refused 1Click deposit send closes its record send-failed immediately, with the refusal's reason on it",
+      !!err && err.legNothingSent === true && !!rec && rec.status === "send-failed" && rec.failureReason.includes("refused")
+      && oneClickSwapPhase(rec.status).terminal === true && oneClickSwapHistoryLine(rec).includes("never sent"));
+    await pollOneClickSwapStatuses(storage, { fetchImpl: async () => jsonResSF({ status: "PENDING_DEPOSIT", updatedAt: new Date().toISOString() }) });
+    ok("solfix: the status poller leaves a send-failed record closed — it never repaints as waiting for a deposit",
+      loadOneClickSwapRecords(storage)[0].status === "send-failed");
+  }
+
+  // (c) The milestone runner: a leg whose executor proved
+  // nothing moved surfaces as leg-due with the reason — the
+  // composition stops waiting on it.
+  {
+    const storage = memStorageSF();
+    const legSF = { fromChainKey: "solana", toChainKey: "solana", fromTokenAddress: SOLANA_SWAP_NATIVE_TOKEN, toTokenAddress: USDC_SF, fromAmount: "227500000", expectedToAmount: "20000000", fromAddress: USER_SF, toAddress: USER_SF, fromSymbol: "SOL", toSymbol: "USDC" };
+    const mRouteSF = { provider: "milestone", fromToken: { symbol: "SOL", decimals: 9 }, toToken: { symbol: "USDC", decimals: 6 },
+      milestone: { label: "SOL → USDC on Solana", legs: [legSF] }, milestoneLegRoutes: [routeSF] };
+    let sends = 0;
+    const err = await withFetchSF(rpcSF({ balance: 4000, onSend: () => { sends++; } }), async () => {
+      try { await executeMilestoneRoute({ mnemonic: { phrase: PHRASE_SF } }, mRouteSF, () => {}, { storage }); return null; } catch (e) { return e; }
+    });
+    ok("solfix: a milestone leg refused pre-broadcast throws as leg-due with the reason and the retry, and nothing was broadcast",
+      !!err && err.milestoneLegDue === true && err.message.includes("doesn't cover this swap") && err.message.includes("Complete the swap") && sends === 0);
+  }
+
+  // (c) The advancer: a pending Solana leg whose transaction
+  // FAILED on-chain parks leg-due with the reason stamped on
+  // the leg (and the history line speaks it) — it does not
+  // wait on the balance forever; a landed leg is left to the
+  // balance confirmation exactly as before.
+  {
+    const mkRecSF = () => newMilestoneRecord({ id: "solfix-adv-1", label: "SOL → USDC on Solana", state: "awaiting-credit", currentLeg: 0, pendingLeg: 0,
+      pendingPreRaw: "0", pendingExpectedRaw: "20000000", fromSymbol: "SOL", toSymbol: "USDC", fromDecimals: 9, hashes: ["LegTxSolfix"],
+      legs: [{ fromChainKey: "solana", toChainKey: "solana", fromTokenAddress: SOLANA_SWAP_NATIVE_TOKEN, toTokenAddress: USDC_SF, fromAmount: "227500000", expectedToAmount: "20000000", fromAddress: USER_SF, toAddress: USER_SF, fromSymbol: "SOL", toSymbol: "USDC", legTxHash: "LegTxSolfix" }] });
+    const storage = memStorageSF();
+    saveMilestoneRecord(storage, mkRecSF());
+    const changed = await withFetchSF(rpcSF({ statuses: [{ slot: 1, confirmations: 10, err: { InstructionError: [5, { Custom: 6024 }] }, confirmationStatus: "confirmed" }] }), () => advanceMilestoneRecords(storage));
+    const rec = loadMilestoneRecords(storage)[0];
+    ok("solfix: the advancer parks a Solana leg whose transaction failed on-chain, reason stamped on the leg",
+      changed === 1 && rec.state === "leg-due" && rec.pendingLeg === null
+      && rec.legs[0].failureReason.includes("failed on Solana") && rec.legs[0].failureReason.includes("6024")
+      && milestoneHistoryLine(rec).includes("failed on Solana"));
+    const storage2 = memStorageSF();
+    saveMilestoneRecord(storage2, mkRecSF());
+    const changed2 = await withFetchSF(rpcSF({ statuses: [{ slot: 1, confirmations: 10, err: null, confirmationStatus: "confirmed" }] }), () => advanceMilestoneRecords(storage2));
+    const rec2 = loadMilestoneRecords(storage2)[0];
+    ok("solfix: a landed Solana leg is NOT parked by the receipt check — the balance confirmation still judges it",
+      changed2 === 0 && rec2.state === "awaiting-credit");
+  }
+
+  // Wiring (source pins): the review prepares Jupiter routes
+  // and disarms Confirm on a deterministic failure; core
+  // confirms every Jupiter broadcast and closes refused
+  // 1Click sends as send-failed.
+  const appSrcSF = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const coreSrcSF = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  ok("solfix: the swap review prepares Jupiter routes at review time and disarms Confirm on a proven unaffordable swap",
+    appSrcSF.includes("prepareJupiterSwapExecution(r)") && appSrcSF.includes("prepFor.preparedJupiter")
+    && appSrcSF.includes("This swap can't run as shown"));
+  ok("solfix: core confirms Jupiter broadcasts before reporting success and closes refused 1Click sends as send-failed",
+    coreSrcSF.includes("const verdict = await confirmSolanaSignature(sig);") && coreSrcSF.includes("err.legProvenFailed = true")
+    && coreSrcSF.includes('record.status = "send-failed";') && coreSrcSF.includes('case "send-failed"'));
 }
 
 console.log(`\n${passed} checks passed`);

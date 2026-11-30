@@ -4871,6 +4871,31 @@ async function solanaBroadcast(serializedBytes, what) {
     throw e;
   }
 }
+/** Read one Solana transaction's on-chain verdict from its
+ *  signature status (the Satora burn reads use the same
+ *  grammar): "landed" — the chain holds it with no error;
+ *  "failed" — the chain holds it WITH an error, so the
+ *  transaction moved nothing but its network fee; "unknown" —
+ *  not seen yet, or the read itself failed. Unknown is never
+ *  dressed as either verdict: a caller that must know keeps
+ *  waiting or asks again later. */
+export async function readSolanaSignatureVerdict(signature, { searchHistory = false } = {}) {
+  if (!signature || typeof signature !== "string") return { verdict: "unknown" };
+  let st = null;
+  try { st = await solanaRpc("getSignatureStatuses", [[signature], { searchTransactionHistory: !!searchHistory }]); }
+  catch { return { verdict: "unknown" }; }
+  const v = Array.isArray(st?.value) ? st.value[0] : null;
+  if (!v) return { verdict: "unknown" };
+  if (v.err) return { verdict: "failed", err: v.err };
+  return { verdict: "landed" };
+}
+/** A Solana transaction error as compact text (the chain's
+ *  own JSON shape), for plain-language failure sentences. */
+export function solanaTxErrorText(err) {
+  if (err == null) return "unknown error";
+  if (typeof err === "string") return err;
+  try { return JSON.stringify(err) || "unknown error"; } catch { return "unknown error"; }
+}
 /** Build, sign (locally) and broadcast a SOL transfer or an SPL token
  *  transfer. `token` is null for native SOL, otherwise a SOLANA_TOKENS
  *  {address, decimals}. Returns {hash, createsAta}. */
@@ -10949,6 +10974,15 @@ export function oneClickSwapPhase(status) {
     case "FAILED": return { phase: "failed", label: "This swap failed", terminal: false };
     case "INCOMPLETE_DEPOSIT": return { phase: "incomplete", label: "The deposit was incomplete", terminal: false };
     case "expired": return { phase: "expired", label: "Expired before a deposit arrived — nothing was sent", terminal: true };
+    // Local terminal (thatguy01 repair, 2026-11-30): the
+    // deposit send itself was refused or threw BEFORE any
+    // broadcast, so no deposit exists for 1Click to see —
+    // the record closes the moment the send fails instead
+    // of painting "waiting for deposit" until the quote
+    // deadline. Distinct from the protocol's FAILED (a
+    // deposit that WAS sent and then failed on 1Click's
+    // side, where a refund may follow).
+    case "send-failed": return { phase: "send-failed", label: "The deposit was never sent — nothing left your wallet for this swap", terminal: true };
     default: return { phase: "unknown", label: "Status: " + String(status || "unknown"), terminal: false };
   }
 }
@@ -10981,6 +11015,9 @@ export function oneClickSwapHistoryLine(record) {
       : ` 1Click refunds your deposit to your ${destChainName(record.originChainKey)} wallet${feeText}.`;
   } else if (!ph.terminal && record?.depositTxHash) {
     line += ` If it can't complete, 1Click refunds your deposit to your ${destChainName(record.originChainKey)} wallet${feeText}.`;
+  }
+  if (record?.status === "send-failed" && record?.failureReason) {
+    line += ` The send was refused before anything was broadcast: ${record.failureReason}`;
   }
   return line;
 }
@@ -11032,7 +11069,7 @@ export async function pollOneClickSwapStatuses(storage, { fetchImpl = null, jwt 
   if (!storage) return 0;
   let changed = 0;
   for (const r of loadOneClickSwapRecords(storage)) {
-    if (r.status === "SUCCESS" || r.status === "REFUNDED" || r.status === "expired") continue;
+    if (r.status === "SUCCESS" || r.status === "REFUNDED" || r.status === "expired" || r.status === "send-failed") continue;
     const st = await fetchOneClickStatus(r, { fetchImpl, jwt }).catch(() => null);
     if (st && mergeOneClickStatus(r, st)) { saveOneClickSwapRecord(storage, r); changed++; }
     if (r.status === "PENDING_DEPOSIT" && !r.depositTxHash) {
@@ -11222,7 +11259,28 @@ export async function executeOneClickSwapRoute(wallet, route, onProgress = () =>
   if (storage) saveOneClickSwapRecord(storage, record);
   onProgress(`Sending exactly ${human} ${entry.symbol} to 1Click's deposit address…`);
   const send = sendImpl || oneClickDepositSend;
-  const sent = await send(wallet, { entry, chainKey: route.fromChainKey, to: oc.depositAddress, amountRaw: String(route.fromAmount), amountHuman: human, token: oneClickDepositToken(entry), destinationTag, memo: depositMemo });
+  let sent;
+  try {
+    sent = await send(wallet, { entry, chainKey: route.fromChainKey, to: oc.depositAddress, amountRaw: String(route.fromAmount), amountHuman: human, token: oneClickDepositToken(entry), destinationTag, memo: depositMemo });
+  } catch (e) {
+    // The deposit send threw or was refused BEFORE any
+    // broadcast (thatguy01 repair, 2026-11-30): no deposit
+    // exists for 1Click to see, so the just-saved record is
+    // closed NOW as send-failed with the refusal's own
+    // reason — never left painting "Waiting for 1Click to
+    // see your deposit" until the quote deadline. The error
+    // is tagged legNothingSent so a milestone runner driving
+    // this leg parks it for a retry instead of waiting on a
+    // credit that can never come.
+    if (storage) {
+      record.status = "send-failed";
+      record.failureReason = (e && e.message) || String(e);
+      record.updatedAt = Date.now();
+      saveOneClickSwapRecord(storage, record);
+    }
+    if (e && typeof e === "object") e.legNothingSent = true;
+    throw e;
+  }
   const hash = typeof sent === "string" ? sent : (sent?.hash || sent?.txid || null);
   if (!hash) throw new Error(`The deposit send returned no transaction hash — check your ${destChainName(route.fromChainKey)} wallet before retrying; the swap record keeps watching the deposit address.`);
   record.depositTxHash = hash;
@@ -21238,6 +21296,149 @@ export function checkJupiterSwapBounds(route, owner) {
   } else if (j.feeAccount) return refuse("a fee account rode on a fee-free quote.");
   return { ok: true };
 }
+/** The native-SOL outlay a Jupiter build's instruction set
+ *  draws from the payer, read from the bounds-checked
+ *  instructions themselves: the System transfers into the
+ *  user's own wrapped-SOL account (the native input — the
+ *  bounds check pins every System instruction to exactly
+ *  that shape), and every associated token account the build
+ *  would open (each costs the payer the ATA rent when the
+ *  account is not already on-chain). Pure. */
+export function jupiterSwapSolOutlay(route) {
+  const out = { nativeLamports: 0n, ataAccounts: [] };
+  const j = route?.jupiter;
+  if (!j?.instructions) return out;
+  const groups = [
+    ...(j.instructions.computeBudgetInstructions || []),
+    ...(j.instructions.setupInstructions || []),
+    ...(j.instructions.otherInstructions || []),
+    ...(j.instructions.cleanupInstruction ? [j.instructions.cleanupInstruction] : []),
+  ];
+  const seenAta = new Set();
+  for (const ix of groups) {
+    if (!ix || !Array.isArray(ix.accounts)) continue;
+    if (ix.programId === SOL_SYSTEM_PROGRAM) {
+      let data;
+      try { data = base64.decode(ix.data || ""); } catch { continue; }
+      if (data.length >= 12 && (data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24)) === 2) {
+        let amount = 0n;
+        for (let i = 0; i < 8; i++) amount |= BigInt(data[4 + i]) << BigInt(8 * i);
+        out.nativeLamports += amount;
+      }
+    } else if (ix.programId === SOLANA_PROGRAMS.ata) {
+      const acct = ix.accounts[1]?.pubkey;
+      if (acct && !seenAta.has(acct)) { seenAta.add(acct); out.ataAccounts.push(acct); }
+    }
+  }
+  return out;
+}
+/** Decide whether a Jupiter swap's payer can afford it —
+ *  the swap-path twin of sendSolana's guard (thatguy01
+ *  repair, 2026-11-30: a full-balance swap left 996 lamports
+ *  of headroom against a 47,000-lamport fee plus ATA rent,
+ *  and Jupiter refused it on-chain with error 6024
+ *  InsufficientFunds — twice). Pure: the caller supplies the
+ *  balance and the rent the build's ATA creations would
+ *  actually charge.
+ *   - "execute": the balance covers input + fee + rent;
+ *   - "reduce": the native input IS (nearly) the whole
+ *     balance — the max case — so the swap proceeds at
+ *     balance − fee − rent instead of failing;
+ *   - "refuse": no reduction can make it fit (a token input
+ *     whose wallet is short of SOL for the fee and rent, or
+ *     a balance that does not cover even the fee and rent)
+ *     — the caller fails BEFORE broadcast with the stated
+ *     reason. No doomed transaction is broadcast. */
+export function planJupiterSwapSpend({ balanceLamports, nativeLamports, feeLamports, rentLamports }) {
+  const bal = BigInt(balanceLamports), nat = BigInt(nativeLamports), fee = BigInt(feeLamports), rent = BigInt(rentLamports);
+  const total = nat + fee + rent;
+  if (bal >= total) return { action: "execute", totalLamports: total };
+  const headroom = bal - fee - rent;
+  if (nat > 0n && headroom > 0n && nat > headroom)
+    return { action: "reduce", totalLamports: total, reducedNativeLamports: headroom };
+  const need = fee + rent;
+  return { action: "refuse", totalLamports: total,
+    message: nat > 0n
+      ? `Your SOL balance (${solLamportsToSol(bal)} SOL) doesn't cover this swap plus its network fee and the token accounts it opens (about ${solLamportsToSol(need)} SOL on top of the amount) — nothing was sent. Add a little SOL, or swap a smaller amount.`
+      : `This swap needs about ${solLamportsToSol(need)} SOL for its network fee and the token accounts it opens, but your wallet holds ${solLamportsToSol(bal)} SOL — nothing was sent.` };
+}
+/** Resolve a Jupiter route's affordability against the
+ *  chain: the payer's balance, and the rent for every ATA
+ *  the build would open that is not already on-chain (an
+ *  unreadable account is treated as NOT there — the reserve
+ *  errs on the side that never broadcasts a doomed
+ *  transaction). Throws when the balance itself cannot be
+ *  read: an unverifiable balance never waves a swap through. */
+async function jupiterSwapAffordability(route, owner) {
+  const outlay = jupiterSwapSolOutlay(route);
+  const feeLamports = jupiterNetworkLamports(route.jupiter.instructions.computeBudgetInstructions);
+  let rentLamports = 0n;
+  for (const acct of outlay.ataAccounts) {
+    let exists = false;
+    try { exists = await solanaAccountExists(acct); } catch { exists = false; }
+    if (!exists) rentLamports += BigInt(SOLANA_ATA_RENT_LAMPORTS);
+  }
+  const balRes = await solanaRpc("getBalance", [owner]);
+  const balanceLamports = BigInt(balRes?.value ?? 0);
+  const plan = planJupiterSwapSpend({ balanceLamports, nativeLamports: outlay.nativeLamports, feeLamports, rentLamports });
+  return { ...plan, balanceLamports, nativeLamports: outlay.nativeLamports, feeLamports, rentLamports };
+}
+/** Plain text for a Jupiter swap transaction the chain
+ *  refused. Error 6024 is Jupiter's own InsufficientFunds —
+ *  "Insufficient funds for either swap amount, transaction
+ *  fees or rent fees" in Jupiter's published error table —
+ *  named in words; anything else carries the chain's own
+ *  error text. A failed transaction is atomic: the swap
+ *  amount never moved, only the network fee was charged. */
+export function jupiterSwapFailureText(err) {
+  const ie = err && Array.isArray(err.InstructionError) ? err.InstructionError[1] : null;
+  if (ie && typeof ie === "object" && "Custom" in ie && Number(ie.Custom) === 6024)
+    return "Jupiter refused the swap on Solana: there wasn't enough SOL for the swap amount plus its transaction fees and account rent (error 6024). The swap didn't happen — your tokens are still in your wallet and only the network fee was charged.";
+  return `The swap transaction failed on Solana (${solanaTxErrorText(err)}) — the swap didn't happen, your tokens are still in your wallet, and only the network fee was charged.`;
+}
+/** Poll a fresh signature's verdict until the chain shows
+ *  it or the bounded window closes. A landed transaction —
+ *  failed or not — shows its verdict as soon as it lands,
+ *  so the happy path resolves in a poll or two; a signature
+ *  still unseen at the window's end is "unknown", and the
+ *  caller proceeds while the trackers judge it, exactly as
+ *  they judge every rail whose settlement outlasts a poll. */
+async function confirmSolanaSignature(signature, { timeoutMs = 25000, intervalMs = 1000 } = {}) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await readSolanaSignatureVerdict(signature);
+    if (v.verdict !== "unknown") return v;
+    if (Date.now() >= end) return { verdict: "unknown" };
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+}
+/** Review-time preparation for a Jupiter route (the Relay
+ *  preparation's twin, thatguy01 repair, 2026-11-30): the
+ *  bounds + affordability verdicts run while the review is
+ *  open, so a swap the wallet provably cannot pay for is
+ *  stated on the review and disarms Confirm instead of
+ *  being discovered at the tap — and a full-balance swap
+ *  that CAN run at a reduced amount says so on the review,
+ *  so the executed amount is never a surprise. NEVER
+ *  throws: a soft failure (an unreadable balance) leaves
+ *  failure null and the executor redoes the check at tap
+ *  time and reaches its own verdict. */
+export async function prepareJupiterSwapExecution(route) {
+  const out = { failure: null, note: null, reducedNativeLamports: null };
+  try {
+    const gate = swapRouteExecutable(route);
+    if (!gate.ok || !gate.jupiter) { out.failure = { message: gate.reason || "That route does not start on Solana.", deterministic: true }; return out; }
+    const bounds = checkJupiterSwapBounds(route, route.jupiter.taker);
+    if (!bounds.ok) { out.failure = { message: bounds.reason, deterministic: true }; return out; }
+    const aff = await jupiterSwapAffordability(route, route.jupiter.taker);
+    if (aff.action === "refuse") { out.failure = { message: aff.message, deterministic: true }; return out; }
+    if (aff.action === "reduce") {
+      out.reducedNativeLamports = aff.reducedNativeLamports.toString();
+      out.note = `This spends your whole SOL balance, so Fluid will swap ${solLamportsToSol(aff.reducedNativeLamports)} SOL and leave ${solLamportsToSol(aff.feeLamports + aff.rentLamports)} SOL behind for the network fee and the token accounts this swap opens.`;
+    }
+    return out;
+  } catch { return out; }
+}
 /** One /build call, parsed and bounds-checked. Throws on any
  *  failure (HTTP error — including the keyless bucket's 429 — an
  *  unusable response, or a refused instruction set) —
@@ -21343,11 +21544,16 @@ function jupiterInstructionToWeb3(ix) {
   });
 }
 /** Execute a Jupiter route: re-run the full bounds check on the
- *  exact instruction set, assemble the v0 transaction from the
+ *  exact instruction set, verify the wallet can AFFORD the
+ *  swap (amount + network fee + ATA rent against the SOL
+ *  balance — a max swap re-quotes at the amount that leaves
+ *  the headroom), assemble the v0 transaction from the
  *  decomposed instructions + lookup tables with Fluid's own code,
  *  sign with the wallet's Solana key and broadcast through
  *  Fluid's own RPC path — no Jupiter landing service, no
- *  sponsored or co-signed shapes. The blockhash is refreshed at
+ *  sponsored or co-signed shapes — then CONFIRM the broadcast
+ *  transaction and surface an on-chain error as a failure.
+ *  The blockhash is refreshed at
  *  signing time (the quote's may have aged while the user read
  *  the review); the instructions themselves are blockhash-free,
  *  so the bounds-checked set is exactly what gets signed. */
@@ -21359,8 +21565,54 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
   if (route.jupiter.taker !== myAddr) throw new Error("That Jupiter route was built for a different account — refusing to sign it.");
   const bounds = checkJupiterSwapBounds(route, myAddr);
   if (!bounds.ok) throw new Error(bounds.reason);
+  // Affordability (thatguy01 repair, 2026-11-30): the
+  // bounds check proves the transaction can't drain MORE
+  // than intended — it never proved the wallet can AFFORD
+  // it. A swap of (nearly) the whole SOL balance left less
+  // than the network fee, and Jupiter refused it on-chain.
+  // The verdict runs BEFORE anything is signed, mirroring
+  // sendSolana's guard: a max swap re-quotes at the amount
+  // that leaves the fee + rent headroom and proceeds (the
+  // executed figures are stamped onto the caller's route,
+  // so a milestone runner judges the credit against what
+  // actually ran — the Skip rail-facts precedent); anything
+  // else unaffordable refuses here with the true reason,
+  // and no doomed transaction is broadcast.
+  let execRoute = route;
+  let aff;
+  try { aff = await jupiterSwapAffordability(route, myAddr); }
+  catch { throw new Error("Couldn't check your SOL balance on Solana — check your connection, then try again. Nothing was sent."); }
+  if (aff.action === "refuse") {
+    const err = new Error(aff.message);
+    err.legNothingSent = true;
+    throw err;
+  }
+  if (aff.action === "reduce") {
+    onProgress(`That amount spends your whole SOL balance — swapping ${solLamportsToSol(aff.reducedNativeLamports)} SOL instead, so the network fee and account rent fit…`);
+    const requoted = await getJupiterSwapRoute({
+      fromChainKey: "solana", toChainKey: "solana",
+      fromTokenAddress: route.fromToken?.address, toTokenAddress: route.toToken?.address,
+      fromAmount: aff.reducedNativeLamports.toString(), fromAddress: myAddr, toAddress: myAddr,
+    }).catch(() => null);
+    if (!requoted) {
+      const err = new Error("Fluid couldn't re-quote that swap at the amount your balance can cover — nothing was sent. Search again.");
+      err.legNothingSent = true;
+      throw err;
+    }
+    const aff2 = await jupiterSwapAffordability(requoted, myAddr).catch(() => null);
+    if (!aff2 || aff2.action !== "execute") {
+      const err = new Error(aff2?.action === "refuse" ? aff2.message : "Your SOL balance still doesn't cover that swap plus its network fee and account rent — nothing was sent.");
+      err.legNothingSent = true;
+      throw err;
+    }
+    const bounds2 = checkJupiterSwapBounds(requoted, myAddr);
+    if (!bounds2.ok) throw new Error(bounds2.reason);
+    execRoute = requoted;
+    route.executedFromAmount = requoted.fromAmount;
+    route.executedToAmount = requoted.toAmount;
+  }
   onProgress("Signing the Jupiter swap…");
-  const j = route.jupiter;
+  const j = execRoute.jupiter;
   const rawIxs = [
     ...(j.instructions.computeBudgetInstructions || []),
     ...(j.instructions.setupInstructions || []),
@@ -21402,6 +21654,25 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
   const jtx = new SolVersionedTransaction(message);
   jtx.sign([kp]);
   const sig = await solanaBroadcast(jtx.serialize(), "That swap");
+  // Confirmation (thatguy01 repair, 2026-11-30): a
+  // broadcast signature is NOT a success — this executor
+  // used to return it unexamined, so a transaction the
+  // chain refused in its first compute units was reported
+  // upward as a completed swap and the trackers waited on
+  // a credit that could never come. The transaction's own
+  // verdict is read now: a proven on-chain error is a leg
+  // failure, thrown with its reason (tagged so the
+  // milestone runner parks the leg for a retry); a landed
+  // transaction returns as before; a still-unseen one
+  // returns too — the trackers' receipt + credit checks
+  // judge it from there.
+  const verdict = await confirmSolanaSignature(sig);
+  if (verdict.verdict === "failed") {
+    const err = new Error(jupiterSwapFailureText(verdict.err));
+    err.legProvenFailed = true;
+    err.legTxHash = sig;
+    throw err;
+  }
   onProgress("Solana swap sent ✓");
   return [sig];
 }
@@ -26883,6 +27154,13 @@ export function milestoneHistoryLine(record) {
     case "awaiting-credit": return `${label}: a step is on its way to your own wallet. Your money stays in your wallet between steps — closing Fluid loses nothing. When it lands, Fluid finishes the swap by itself while the app is open — reopening Fluid picks it up again.`;
     case "leg-due": {
       const leg = record.legs?.[record.currentLeg];
+      // A leg stamped with its own proven failure reason
+      // (thatguy01 repair, 2026-11-30) speaks it plainly:
+      // the step failed, the money never left the wallet,
+      // and the retry is one tap — never a bare "finish
+      // this swap" over a failure the user hasn't been told.
+      if (leg?.failureReason)
+        return `${label}: ${leg.failureReason} Fluid will retry this swap by itself while the app is open — or tap Complete the swap to try the step again now.`;
       const sym = leg?.fromSymbol || null;
       const dec = record.currentLeg > 0 ? milestoneLegTokenDecimals(record, record.currentLeg - 1, "to") : null;
       const amt = sym && dec != null && record.receivedRaw != null ? swapRawToAmount(record.receivedRaw, dec) : null;
@@ -27387,18 +27665,63 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
     // funding send, and an Arkade -> Bitcoin leg runs the
     // offboard executor through the injected operator exit —
     // both are legs a via-Arkade composition is built from.
-    const hashes = route.provider === "satora" && route.satora?.sourceKey === "lightning"
-      ? await executeSatoraLnSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, payInvoice, onProgress: progress })
-      : route.provider === "satora" && route.satora?.sourceKey === "bitcoin"
-        ? await executeSatoraBtcSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, onProgress: progress })
-      : route.provider === "satora" && route.satora?.sourceKey === "arkade"
-        ? await executeSatoraArkadeSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, fundVhtlc, onProgress: progress })
-      : route.provider === "arkade-offboard"
-        ? await executeArkadeOffboardRoute({ route, btcAddress: leg.toAddress, amountSats: leg.fromAmount, offboard: arkadeOffboard, onProgress: progress })
-      : route.provider === "satora"
-        ? await executeSatoraSwapRoute(wallet, route, progress, { storage, onApprove })
-        : await dispatchSwapExecution(wallet, route, progress, { onApprove, onApproveMayan, storage });
+    let hashes;
+    try {
+      hashes = route.provider === "satora" && route.satora?.sourceKey === "lightning"
+        ? await executeSatoraLnSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, payInvoice, onProgress: progress })
+        : route.provider === "satora" && route.satora?.sourceKey === "bitcoin"
+          ? await executeSatoraBtcSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, onProgress: progress })
+        : route.provider === "satora" && route.satora?.sourceKey === "arkade"
+          ? await executeSatoraArkadeSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, fundVhtlc, onProgress: progress })
+        : route.provider === "arkade-offboard"
+          ? await executeArkadeOffboardRoute({ route, btcAddress: leg.toAddress, amountSats: leg.fromAmount, offboard: arkadeOffboard, onProgress: progress })
+        : route.provider === "satora"
+          ? await executeSatoraSwapRoute(wallet, route, progress, { storage, onApprove })
+          : await dispatchSwapExecution(wallet, route, progress, { onApprove, onApproveMayan, storage });
+    } catch (e) {
+      // A leg whose executor PROVED nothing moved — a
+      // pre-broadcast refusal (legNothingSent: an
+      // affordability guard, a refused deposit send) or a
+      // transaction the chain itself refused
+      // (legProvenFailed, read from its receipt) — parks
+      // leg-due like every other nothing-sent verdict in
+      // this runner (thatguy01 repair, 2026-11-30): the
+      // money is in the user's wallet on this leg's chain,
+      // the reason is stamped on the leg, and "Complete
+      // the swap" retries the step on a fresh quote. Any
+      // other throw keeps the standing posture — the
+      // record stays awaiting-credit for the advancer,
+      // because an outcome the executor could not prove is
+      // never dressed as a clean failure.
+      if (e && (e.legNothingSent || e.legProvenFailed)) {
+        if (e.legTxHash) leg.legTxHash = e.legTxHash;
+        leg.failureReason = e.message;
+        record.state = "leg-due";
+        record.pendingLeg = null;
+        if (storage) saveMilestoneRecord(storage, record);
+        const err = new Error(`${e.message} Your ${leg.fromSymbol || "funds"} is in your wallet on ${destChainName(leg.fromChainKey)} — tap "Complete the swap" to try the step again.`);
+        err.milestoneLegDue = true;
+        err.recordId = record.id;
+        throw err;
+      }
+      throw e;
+    }
     record.hashes = [...(record.hashes || []), ...hashes];
+    // The leg's own transaction (thatguy01 repair): stamped
+    // on the leg so the advancer can read ITS verdict, not
+    // only watch for the credit (the Skip legs' sourceTxHash
+    // precedent). A fresh attempt clears any older failure
+    // stamped on the leg.
+    if (hashes.length) {
+      leg.legTxHash = hashes[hashes.length - 1];
+      if (leg.failureReason) delete leg.failureReason;
+    }
+    // An executor that ran a reduced amount (the Jupiter
+    // full-balance reserve) stamps what actually ran onto
+    // the route: the credit below is judged against the
+    // EXECUTED quote's output, never the reviewed one.
+    if (route.executedToAmount != null && String(route.executedToAmount) !== String(record.pendingExpectedRaw || ""))
+      record.pendingExpectedRaw = String(route.executedToAmount);
     if (!record.id) record.id = hashes[0];
     if (storage) saveMilestoneRecord(storage, record);
     notifyLeg();
@@ -27502,6 +27825,29 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
         throw err;
       }
       if (!out || out.verdict !== "done") return { hashes: record.hashes, record, pending: true };
+    }
+    // A generic Solana-source leg (thatguy01 repair,
+    // 2026-11-30): below, its settlement is judged by the
+    // destination balance — but a transaction that FAILED
+    // on-chain and a slow credit were indistinguishable
+    // there, so a dead leg waited forever. Read the leg
+    // transaction's own verdict first: a proven failure
+    // parks the record leg-due with the plain reason (the
+    // 1Click REFUNDED precedent); landed and unread
+    // verdicts fall through to the credit watch, which
+    // remains the judge of what actually arrived.
+    if (leg.fromChainKey === "solana" && leg.legTxHash) {
+      const verdict = await readSolanaSignatureVerdict(leg.legTxHash).catch(() => ({ verdict: "unknown" }));
+      if (verdict.verdict === "failed") {
+        leg.failureReason = `The ${leg.fromSymbol || "asset"} → ${leg.toSymbol || "asset"} step's transaction failed on Solana (${solanaTxErrorText(verdict.err)}) — the swap didn't happen, so your ${leg.fromSymbol || "funds"} is still in your wallet on Solana and only the network fee was charged.`;
+        record.state = "leg-due";
+        record.pendingLeg = null;
+        if (storage) saveMilestoneRecord(storage, record);
+        const err = new Error(leg.failureReason + " Tap \"Complete the swap\" to try the step again.");
+        err.milestoneLegDue = true;
+        err.recordId = record.id;
+        throw err;
+      }
     }
     // A leg INTO Arkade that is not the destination
     // (cheapest-entry, 2026-11-14): its credit is not a
@@ -27717,6 +28063,27 @@ export async function advanceMilestoneRecords(storage, { arkadeClaimPayout = nul
             continue;
           }
         }
+      }
+    }
+    // A pending generic Solana-source leg (thatguy01
+    // repair, 2026-11-30): read the leg transaction's own
+    // verdict before waiting on the balance again — a
+    // transaction the chain refused can never produce the
+    // credit, so the record parks leg-due with the reason
+    // stamped on the leg (the Skip STATE_COMPLETED_ERROR
+    // precedent in this same advancer: a proven leg
+    // failure is a retryable park, never an eternal wait).
+    // Landed and unread verdicts fall through to the
+    // balance-delta confirmation below.
+    if (leg.fromChainKey === "solana" && leg.legTxHash) {
+      const verdict = await readSolanaSignatureVerdict(leg.legTxHash, { searchHistory: true }).catch(() => ({ verdict: "unknown" }));
+      if (verdict.verdict === "failed") {
+        leg.failureReason = `The ${leg.fromSymbol || "asset"} → ${leg.toSymbol || "asset"} step's transaction failed on Solana (${solanaTxErrorText(verdict.err)}) — the swap didn't happen, so your ${leg.fromSymbol || "funds"} is still in your wallet on Solana and only the network fee was charged.`;
+        r.state = "leg-due";
+        r.pendingLeg = null;
+        saveMilestoneRecord(storage, r);
+        changed++;
+        continue;
       }
     }
     const toDec = milestoneLegTokenDecimals(r, r.pendingLeg, "to");
