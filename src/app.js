@@ -7,7 +7,7 @@ import {
   getBalances, estimateSend, executeSend, formatSendIntent,
   humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine,
   dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd,
-  mtpelerinBuyUrl, mtpelerinSellUrl, rampRoutesFor, RAMP_COUNTRIES, fetchPaycrestNgnBuyRate, fetchPaycrestRate, getPrices,
+  mtpelerinBuyUrl, mtpelerinSellUrl, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, RAMP_COUNTRIES, fetchPaycrestNgnBuyRate, fetchPaycrestRate, getPrices,
   bitcoinAddress, bitcoinTaprootAddress, getBitcoinBalance, planBitcoinSend, broadcastBitcoinTx, feeRateNote, payLightningInvoice,
   getInscriptions, getRuneBalances, planRuneTransfer, formatInscriptionRow, formatRuneRow,
   litecoinAddress, getLitecoinBalance, planLitecoinSend, broadcastLitecoinTx, isValidLitecoinAddress, formatLitecoinSendIntent,
@@ -10265,17 +10265,21 @@ async function wcOnRequest(event) {
 function rampSheet(mode) {
   const country = localStorage.getItem("fluid_country") || "NG";
   const ctry = RAMP_COUNTRIES.find(c => c.code === country) || RAMP_COUNTRIES[0];
-  // Ramps settle on the built-in networks (provider coverage is mapped
-  // there); discovered chains are for holding, sending and swapping.
-  const rampDefault = BUILTIN_NETWORK_KEYS.includes(networkKey) ? networkKey : "bsc";
+  // The network + coin pickers are PROVIDER-DRIVEN (owner's
+  // scope correction 2026-11-28; built 2026-11-30): paint()
+  // builds them from rampNetworksFor / rampAssetsFor in
+  // wallet-core — exactly the chains a ramp provider serves
+  // for the picked country + side, and the coins it serves on
+  // the picked chain. Chains no provider serves are not
+  // listed at all.
   openSheet(`<h3>${mode === "buy" ? "Deposit local currency → crypto" : "Withdraw crypto → local currency"}</h3>
     <p class="tag">Pick your country and coin. You complete the ${mode === "buy" ? "purchase" : "sale"} with the provider in your own currency (they handle KYC &amp; fiat) — Fluid never touches your bank money.</p>
     <label class="tag">Country / currency</label>
     <select id="rCountry">${RAMP_COUNTRIES.map(c => `<option value="${c.code}" ${c.code === country ? "selected" : ""}>${c.name}</option>`).join("")}</select>
     <label class="tag">Network</label>
-    <select id="rNet">${BUILTIN_NETWORK_KEYS.filter(k => k !== "sepolia").map(k => `<option value="${k}" ${k === rampDefault ? "selected" : ""}>${NETWORKS[k].name}</option>`).join("")}</select>
-    <label class="tag" id="rAssetLabel">Coin (on ${NETWORKS[rampDefault].name})</label>
-    <select id="rAsset"><option>USDC</option><option>USDT</option></select>
+    <select id="rNet"></select>
+    <label class="tag" id="rAssetLabel">Coin</label>
+    <select id="rAsset"></select>
     <p class="tag" id="rBench" style="display:none;margin-top:10px"></p>
     <div id="rList"></div>`);
   // Live market benchmark: Paycrest's keyless MARKET fields
@@ -10303,10 +10307,49 @@ function rampSheet(mode) {
       el.style.display = "";
     } else el.style.display = "none";
   };
+  const kickBench = (code) => {
+    paintBench();
+    const bMeta = BENCH[code];
+    if (bMeta && benchKey !== code + ":" + mode) {
+      benchKey = code + ":" + mode;
+      benchRate = null;
+      const benchEl = $("rBench"), key = benchKey;
+      fetchPaycrestRate(bMeta.fiat, mode).then(rate => {
+        // Only paint if this sheet's element is still on screen and
+        // the user hasn't switched corridor since the fetch started.
+        if (benchEl && benchEl.isConnected && benchKey === key) { benchRate = rate; paintBench(); }
+      });
+    }
+  };
   const paint = () => {
-    const code = $("rCountry").value, asset = $("rAsset").value, netKey = $("rNet").value;
+    const code = $("rCountry").value;
     localStorage.setItem("fluid_country", code);
-    $("rAssetLabel").textContent = `Coin (on ${NETWORKS[netKey].name})`;
+    // Rebuild the network + coin pickers from the provider
+    // support data for this country + side (see the note at
+    // rampSheet's head). The current selection survives while
+    // it is still served; otherwise the wallet's active chain
+    // wins when a provider serves it, else the first served
+    // chain.
+    const nets = rampNetworksFor(code, mode);
+    const netSel = $("rNet"), assetSel = $("rAsset");
+    const prevNet = netSel.value;
+    const wantNet = nets.includes(prevNet) ? prevNet : (nets.includes(networkKey) ? networkKey : nets[0]);
+    netSel.innerHTML = nets.map(k => `<option value="${k}" ${k === wantNet ? "selected" : ""}>${esc(rampChainName(k))}</option>`).join("");
+    const netKey = netSel.value || null;
+    const assets = netKey ? rampAssetsFor(code, mode, netKey) : [];
+    const prevAsset = assetSel.value;
+    const wantAsset = assets.includes(prevAsset) ? prevAsset : assets[0];
+    assetSel.innerHTML = assets.map(a => `<option ${a === wantAsset ? "selected" : ""}>${esc(a)}</option>`).join("");
+    const asset = assetSel.value;
+    $("rAssetLabel").textContent = netKey ? `Coin (on ${rampChainName(netKey)})` : "Coin";
+    if (!netKey) {
+      // No provider serves this country/side on any chain:
+      // no network list, no coin list — the honest empty state.
+      const cName = (RAMP_COUNTRIES.find(x => x.code === code) || {}).name || code;
+      $("rList").innerHTML = `<p class="tag" style="margin-top:10px">No ${mode === "buy" ? "buy" : "cash-out"} route for ${esc(cName)} yet — no ramp provider serves this country on any network today. We're working on it.</p>`;
+      kickBench(code);
+      return;
+    }
     // Per-country lineup ranked on MEASURED price vs the market rate
     // (rampRoutesFor in wallet-core). The CHEAPEST badge comes from the
     // plan's price evidence, not from list position alone.
@@ -10337,18 +10380,7 @@ function rampSheet(mode) {
       if (b.dataset.rampPeer === "sell") openPeerSellSheet(b.dataset.rampFiat);
       else openPeerBuySheet(b.dataset.rampFiat);
     });
-    paintBench();
-    const bMeta = BENCH[code];
-    if (bMeta && benchKey !== code + ":" + mode) {
-      benchKey = code + ":" + mode;
-      benchRate = null;
-      const benchEl = $("rBench"), key = benchKey;
-      fetchPaycrestRate(bMeta.fiat, mode).then(rate => {
-        // Only paint if this sheet's element is still on screen and
-        // the user hasn't switched corridor since the fetch started.
-        if (benchEl && benchEl.isConnected && benchKey === key) { benchRate = rate; paintBench(); }
-      });
-    }
+    kickBench(code);
   };
   $("rCountry").onchange = paint; $("rAsset").onchange = paint; $("rNet").onchange = paint; paint();
 }

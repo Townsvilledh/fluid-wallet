@@ -8467,6 +8467,10 @@ const RAMP_SWIFT_BUY_NOTE = "paying from a bank outside this currency's home are
  *  object carries its effective entry as `addressEntry`. */
 export const RAMP_ADDRESS_ENTRY = {
   "Mt Pelerin": "paste",
+  // Linq (2026-11-30): its rows are appended by rampRoutesFor
+  // like Peer's, not planned; the user pastes their Fluid
+  // address in Linq's app, so it passes the buy gate.
+  "Linq": "paste",
   // Every external provider entry that stood here left
   // with its rows in the 2026-11-27 full removal above.
 };
@@ -8959,8 +8963,165 @@ export const RAMP_COUNTRY_PLAN = {
   // Evidence: research_notes/fluid-lcs-size-correction-20261110/.
   AE: [],
 };
+// ---------- Provider chain support: the picker's single source ----------
+// PROVIDER-DRIVEN PICKER (owner's scope correction 2026-11-28
+// ~00:39 WAT; built 2026-11-30): a blockchain is listed in the
+// Buy/Sell sheet for a country + side ONLY when one of Fluid's
+// ramp tools actually supports that chain for that country and
+// side — chains with no ramp support are not listed at all.
+// This table is that truth, and both consumers read it:
+// rampRoutesFor filters its assembly by (network, asset)
+// against it, and the sheet's network + coin pickers are built
+// from rampNetworksFor / rampAssetsFor below. The picker can
+// never promise a chain no provider serves, and a served chain
+// can never be missing from the picker. A provider with no
+// entry here contributes NO picker networks (fail closed): to
+// be listed, its support must be recorded here first.
+// Sources, per provider:
+// - Mt Pelerin: the per-asset network lists published on the
+//   provider's own asset pages (the USDC bridge routes; the
+//   USDT delivery table), fetched 2026-11-30. Sonic and Tempo
+//   appear in those lists but are not Fluid chains, so they
+//   never surface. The fiat gate stays MTPELERIN_FIATS and the
+//   corridor gate stays the plan (a row names the provider
+//   for that country).
+// - Peer (ZKP2P): Base only, USDC only — its escrow lives on
+//   Base (PEER_BASE_USDC); its corridors are fiat-defined
+//   (PEER_SELL_CORRIDORS: USD / EUR / GBP).
+// - Linq: Nigeria only (the API is NGN-only; Fluid's business
+//   account + funded order proven 2026-11-27/28). BUY (the B2B
+//   onramp) is Stellar-only by the provider's own docs — XLM
+//   or USDC on Stellar; every other chain flag is refused
+//   "unsupported_chain", and their CTO confirmed the same to
+//   us live on 2026-11-27 ("onramps are only supported on xlm
+//   stellar"). SELL (the B2B offramp) takes deposits on the
+//   eight chains in its published coins-and-chains table
+//   (docs fetched 2026-11-30). CAPTURE: Linq carries no Fluid
+//   fee share yet — it stands here on the owner's direct
+//   order (the picker correction names Linq / Stellar
+//   expressly), the same exception shape as the 2026-11-27
+//   Settu/Sendra order; the Lubrica provider module is its
+//   capture path.
+export const RAMP_PROVIDER_SUPPORT = {
+  "Mt Pelerin": {
+    networks: {
+      USDC: ["arbitrum", "avalanche", "base", "bsc", "celo", "ethereum", "gnosis", "optimism", "polygon", "zksync"],
+      USDT: ["arbitrum", "bsc", "celo", "ethereum", "gnosis", "optimism", "polygon", "rootstock", "tezos"],
+    },
+  },
+  Peer: { networks: { USDC: ["base"] } },
+  Linq: {
+    countries: ["NG"],
+    networks: {
+      buy: { stellar: ["XLM", "USDC"] },
+      sell: {
+        sui: ["USDC", "USDSUI"],
+        stellar: ["USDC", "XLM"],
+        solana: ["USDC"],
+        base: ["USDC"],
+        bsc: ["USDC"],
+        aptos: ["USDC"],
+        avalanche: ["USDC", "USDT"],
+        tron: ["USDT"],
+      },
+    },
+  },
+};
+// Linq's consumer app (linked as "Visit app" from the
+// provider's own homepage, uselinq.xyz): the user completes
+// the trade there with their Fluid address, the Mt Pelerin
+// link-out shape. The in-app API flow is the Lubrica provider
+// module's work, not this sheet's.
+export const LINQ_APP_URL = "https://app.uselinq.xyz";
+export const LINQ_BUY_NOTE = "Buy with naira through Linq — pay from your Nigerian bank and the crypto lands in your Fluid Stellar account · a first XLM buy also opens (activates) that account · you complete the purchase in Linq's app";
+export const LINQ_SELL_NOTE = "Cash out to any Nigerian bank account through Linq — no minimum order, and Linq pays the naira when your deposit lands · you complete the sale in Linq's app, sending the coin from your Fluid wallet";
+/** The coins Linq serves for one mode + network, or null. */
+export function rampLinqCoins(mode, networkKey) {
+  const byNet = RAMP_PROVIDER_SUPPORT.Linq.networks[mode];
+  return (byNet && byNet[networkKey]) || null;
+}
+/** Does a planned provider serve this (network, asset)? The
+ *  Mt Pelerin fiat gate is part of it (its URL builder refuses
+ *  the same fiats). A provider with no per-chain data in
+ *  RAMP_PROVIDER_SUPPORT stays corridor-wide, as before. */
+function rampProviderServesChain(name, country, networkKey, asset) {
+  if (name === "Mt Pelerin" && !MTPELERIN_FIATS.includes(country.fiat)) return false;
+  const sup = RAMP_PROVIDER_SUPPORT[name];
+  if (!sup || !sup.networks) return true;
+  return (sup.networks[asset] || []).includes(networkKey);
+}
+/** The providers serving one country + mode, as
+ *  { name, networks: { asset: [chainKey] } } — plan rows first
+ *  (skipping unavailable-flagged rows: a corridor notice is
+ *  not a chain offer), then the appended corridor providers
+ *  (Peer by fiat, Linq by country). Mode-shaped providers
+ *  (Linq) expose only the requested mode's table. */
+function rampServingProviders(country, mode) {
+  const out = [];
+  for (const [name, opts] of (RAMP_COUNTRY_PLAN[country.code] || [])) {
+    if (opts.unavailable) continue;
+    if (Array.isArray(opts.modes) && !opts.modes.includes(mode)) continue;
+    if (name === "Mt Pelerin" && !MTPELERIN_FIATS.includes(country.fiat)) continue;
+    const sup = RAMP_PROVIDER_SUPPORT[name];
+    if (sup && sup.networks) out.push({ name, networks: sup.networks });
+  }
+  if (peerReferralConfigured() && peerSellCorridor(country.fiat)) {
+    out.push({ name: "Peer", networks: RAMP_PROVIDER_SUPPORT.Peer.networks });
+  }
+  if (RAMP_PROVIDER_SUPPORT.Linq.countries.includes(country.code)) {
+    // Linq's table is recorded chain-first ({ chain: [coins] },
+    // the provider's own shape); normalise to the uniform
+    // { asset: [chains] } the derivations consume.
+    const byAsset = {};
+    for (const [chain, coins] of Object.entries(RAMP_PROVIDER_SUPPORT.Linq.networks[mode] || {})) {
+      for (const coin of coins) (byAsset[coin] = byAsset[coin] || []).push(chain);
+    }
+    out.push({ name: "Linq", networks: byAsset });
+  }
+  return out;
+}
+/** The picker's network list for one country + side: the
+ *  union of the chains its serving providers support there,
+ *  in provider order. Empty when no provider serves the
+ *  country/side — the sheet then shows its honest empty state
+ *  and no chain rows at all. */
+export function rampNetworksFor(countryCode, mode = "buy") {
+  const c = RAMP_COUNTRIES.find(x => x.code === countryCode) || RAMP_COUNTRIES[0];
+  const out = [];
+  const push = k => { if (k && !out.includes(k)) out.push(k); };
+  for (const p of rampServingProviders(c, mode)) {
+    for (const list of Object.values(p.networks)) for (const k of list) push(k);
+  }
+  return out;
+}
+/** The picker's coin list for one country + side + network:
+ *  what the serving providers actually sell/pay on that
+ *  chain, in provider order. */
+export function rampAssetsFor(countryCode, mode = "buy", networkKey) {
+  const c = RAMP_COUNTRIES.find(x => x.code === countryCode) || RAMP_COUNTRIES[0];
+  const out = [];
+  const push = a => { if (a && !out.includes(a)) out.push(a); };
+  for (const p of rampServingProviders(c, mode)) {
+    for (const [asset, list] of Object.entries(p.networks)) {
+      if (Array.isArray(list) && list.includes(networkKey)) push(asset);
+    }
+  }
+  return out;
+}
+/** Display name for a picker chain key: the EVM registry's
+ *  name, else the family registry's (RECEIVE_NETWORKS). */
+export function rampChainName(networkKey) {
+  if (networkKey && NETWORKS[networkKey]) return NETWORKS[networkKey].name;
+  const fam = RECEIVE_NETWORKS.find(r => r.id === networkKey);
+  return (fam && fam.name) || String(networkKey || "");
+}
+
 /** Assemble the ramp sheet's routes for one country + mode + network +
- *  asset, in ranked order. Each route: { name, url, note, badge,
+ *  asset, in ranked order. Since the provider-driven picker
+ *  build (2026-11-30) the network + asset are load-bearing:
+ *  a route is assembled only if its provider serves that
+ *  (network, asset) per RAMP_PROVIDER_SUPPORT — the same data
+ *  the sheet's pickers are built from. Each route: { name, url, note, badge,
  *  external, addressEntry, pasteAddress, rank }. mtpUnavailable
  *  mirrors the Mt Pelerin fiat gate for the sheet's honest "not
  *  available for this currency" line. Buy assembly applies the
@@ -8994,6 +9155,14 @@ export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", ass
     // (opts.addressEntry).
     const addressEntry = opts.addressEntry || RAMP_ADDRESS_ENTRY[name];
     if (mode === "buy" && addressEntry === "walletconnect") {
+      continue;
+    }
+    // Provider-driven chain gate (2026-11-30): a row reaches
+    // the sheet only if its provider serves this (network,
+    // asset) per RAMP_PROVIDER_SUPPORT. Unavailable-flagged
+    // rows are corridor notices, not chain offers, and stay
+    // (QA F8).
+    if (!opts.unavailable && !rampProviderServesChain(name, c, networkKey, asset)) {
       continue;
     }
     if (name === "Mt Pelerin") {
@@ -9048,7 +9217,9 @@ export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", ass
   // size, which no other row on these sheets does. Buy carries no
   // badge: its sheet surfaces the live book and completes no trade
   // in-app yet (PEER_BUY_NOTE states why, on the row itself).
-  if (peerReferralConfigured() && peerSellCorridor(c.fiat)) {
+  // Peer serves Base + USDC only (RAMP_PROVIDER_SUPPORT.Peer):
+  // its row is assembled only for that (network, asset).
+  if (peerReferralConfigured() && peerSellCorridor(c.fiat) && networkKey === "base" && asset === "USDC") {
     const peerRow = mode === "sell"
       ? { name: "Peer", url: null, note: peerSellCorridor(c.fiat).note, badge: true, external: false, unavailable: false, addressEntry: "paste", pasteAddress: false, peer: "sell" }
       : { name: "Peer", url: null, note: PEER_BUY_NOTE, badge: false, external: false, unavailable: false, addressEntry: "paste", pasteAddress: false, peer: "buy" };
@@ -9061,6 +9232,32 @@ export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", ass
     if (mode === "buy" && routes.some(r => r.badge)) routes.push(peerRow);
     else routes.unshift(peerRow);
     routes.forEach((r, i) => { r.rank = i; });
+  }
+  // Linq rows (provider-driven picker build, 2026-11-30):
+  // Nigeria only, appended like Peer's — the plan stays
+  // Mt Pelerin-only and the static-links table stays empty.
+  // Support is RAMP_PROVIDER_SUPPORT.Linq (the provider's own
+  // published tables): BUY is Stellar-only (XLM or USDC on
+  // Stellar); SELL takes deposits on eight chains. The row
+  // links to Linq's own app (the Mt Pelerin shape — the user
+  // completes the trade with the provider, pasting their
+  // Fluid address); the in-app API flow is the Lubrica
+  // provider module's work.
+  if (RAMP_PROVIDER_SUPPORT.Linq.countries.includes(c.code)) {
+    const coins = rampLinqCoins(mode, networkKey);
+    if (coins && coins.includes(asset)) {
+      routes.push({
+        name: "Linq",
+        url: LINQ_APP_URL,
+        note: mode === "sell" ? LINQ_SELL_NOTE : LINQ_BUY_NOTE,
+        badge: false,
+        external: false,
+        unavailable: false,
+        addressEntry: "paste",
+        pasteAddress: false,
+        rank: routes.length,
+      });
+    }
   }
   return { country: c, routes, mtpUnavailable: !MTPELERIN_FIATS.includes(c.fiat) };
 }

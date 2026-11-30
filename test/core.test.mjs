@@ -2,7 +2,7 @@
 import assert from "node:assert";
 import { readFileSync, statSync, readdirSync } from "node:fs";
 import { FetchRequest, FetchResponse } from "ethers";
-import { createVault, importVault, unlockVault, mtpelerinBuyUrl, mtpelerinSellUrl, MTPELERIN_FIATS, MTPELERIN_REFERRAL_CODE, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, buildNameEntry, findNameForAddresses, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
+import { createVault, importVault, unlockVault, mtpelerinBuyUrl, mtpelerinSellUrl, MTPELERIN_FIATS, MTPELERIN_REFERRAL_CODE, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, buildNameEntry, findNameForAddresses, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
 import { parseAcrossQuote, acrossSupportsPair, buildAcrossQuoteParams, checkAcrossDepositBounds, acrossExecutableSteps, acrossQuoteArgs, ACROSS_HANDLERS, ACROSS_MESSAGE_ADAPTERS, ACROSS_APP_FEE_RECIPIENT, ACROSS_CHAIN_IDS, ACROSS_SPOKE_POOLS } from "../src/wallet-core.js";
 import { checkCetusPtbSafety, composeCetusSwapTx, getCetusSwapRoute, parseCetusRoute, cetusCoinTypeOf, cetusSupportsPair, CETUS_AGGREGATOR_PACKAGE, CETUS_FEE_RECEIVER } from "../src/wallet-core.js";
 import { AGGREGATOR_V3_CONFIG as CETUS_SDK_CONFIG } from "@cetusprotocol/aggregator-sdk";
@@ -378,14 +378,21 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // + Sendra — ten both-direction, eight sell-only — so the
   // lineup pins below now assert the full 12-buy / 20-sell
   // lineup. §16c3 pins the batch-2 matrix itself.
-  ok("NG carries Settu then Sendra, then the eighteen batch-2 rows (owner's orders, 2026-11-27)", JSON.stringify(names("NG")) === JSON.stringify([])
-    && JSON.stringify(names("NG", "sell")) === JSON.stringify([]));
+  // SUPERSEDED 2026-11-30 (provider-driven picker build,
+  // owner's scope correction of 2026-11-28): NG SELL gains the
+  // Linq row on the chains Linq's offramp serves — at the
+  // (bsc, USDC) assembly below that is exactly ["Linq"]; NG BUY
+  // stays empty at bsc (Linq's onramp is Stellar-only). The
+  // §provider-driven pins at the end of this section pin the
+  // full Linq matrix.
+  ok("NG carries Settu then Sendra, then the eighteen batch-2 rows (owner's orders, 2026-11-27) — all removed; sell now carries Linq alone at bsc/USDC", JSON.stringify(names("NG")) === JSON.stringify([])
+    && JSON.stringify(names("NG", "sell")) === JSON.stringify(["Linq"]));
   ok("NG buy resolves to the same external rows on supported and unsupported networks alike", ["bsc", "linea"].every(k =>
     JSON.stringify(rampRoutesFor("NG", "buy", k, "USDT").routes.map(r => r.name)) === JSON.stringify([])));
   ok("NG sell resolves to the same external rows on supported and unsupported networks alike", ["bsc", "base", "ethereum", "arbitrum", "polygon", "linea"].every(k =>
     JSON.stringify(rampRoutesFor("NG", "sell", k, "USDT").routes.map(r => r.name)) === JSON.stringify([])));
   ok("NG badges nothing on either side — no row carries measured price evidence", JSON.stringify(badged("NG")) === JSON.stringify([]) && JSON.stringify(badged("NG", "sell")) === JSON.stringify([]));
-  ok("NG has zero buy routes and zero sell routes after the 2026-11-27 external removal (honest empty state both sides)", names("NG").length === 0 && names("NG", "sell").length === 0);
+  ok("NG has zero buy routes at bsc after the 2026-11-27 external removal; sell carries Linq alone there since the 2026-11-30 provider-driven build", names("NG").length === 0 && JSON.stringify(names("NG", "sell")) === JSON.stringify(["Linq"]));
   // The empty state is an app-side render of routes.length === 0
   // (the pattern built 2026-11-07 for zero-route combos): pin both
   // the explainer's presence in the sheet and the absence of ANY
@@ -463,10 +470,10 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // (Batch-2 extension, same evening: the NG/KE parts of the
   // outcome below now carry the §5.1 rows behind the batch-1
   // rows — §16c3 pins the full batch-2 matrix.)
-  ok("batch-1 outcome after the 2026-11-16 full removal + the 2026-11-27 external rows (batch 2 included): CM honestly empty on both sides; NG Settu+Sendra then the batch-2 rows; KE buy Roqqu+Bitmama, sell Settu then them; UG buy empty, sell LocalCoinSwap then Settu", JSON.stringify(names("CM")) === JSON.stringify([])
+  ok("batch-1 outcome after the 2026-11-16 full removal + the 2026-11-27 external rows (batch 2 included): CM honestly empty on both sides; NG Settu+Sendra then the batch-2 rows; KE buy Roqqu+Bitmama, sell Settu then them; UG buy empty, sell LocalCoinSwap then Settu — NG sell superseded 2026-11-30: Linq alone at bsc/USDC", JSON.stringify(names("CM")) === JSON.stringify([])
     && JSON.stringify(names("CM", "sell")) === JSON.stringify([])
     && JSON.stringify(names("NG")) === JSON.stringify([])
-    && JSON.stringify(names("NG", "sell")) === JSON.stringify([])
+    && JSON.stringify(names("NG", "sell")) === JSON.stringify(["Linq"])
     && JSON.stringify(names("KE")) === JSON.stringify([])
     && JSON.stringify(names("KE", "sell")) === JSON.stringify([])
     && JSON.stringify(names("UG")) === JSON.stringify([])
@@ -573,16 +580,23 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // in-app row on both sides (Peer sells carry the badge; Mt
   // Pelerin keeps the buy badge). Own-fiat corridors are
   // untouched — none of their fiats is a Peer corridor.
-  ok("extensions: every new corridor is Mt Pelerin only, badge buy-only", MTP_EXT_ALL.every(code =>
-    MTP_EXT_EUR.includes(code)
-      ? JSON.stringify(names(code)) === JSON.stringify(["Mt Pelerin", "Peer"])
-        && JSON.stringify(names(code, "sell")) === JSON.stringify(["Peer", "Mt Pelerin"])
-        && JSON.stringify(badged(code)) === JSON.stringify(["Mt Pelerin"])
-        && JSON.stringify(badged(code, "sell")) === JSON.stringify(["Peer"])
-      : JSON.stringify(names(code)) === JSON.stringify(["Mt Pelerin"])
-        && JSON.stringify(names(code, "sell")) === JSON.stringify(["Mt Pelerin"])
-        && JSON.stringify(badged(code)) === JSON.stringify(["Mt Pelerin"])
-        && JSON.stringify(badged(code, "sell")) === JSON.stringify([])));
+  // (2026-11-30, provider-driven picker build: the network
+  // argument is load-bearing now — Peer serves Base only, so
+  // this lineup is evaluated at "base", where both providers
+  // serve USDC. At "bsc" the Peer row no longer assembles.)
+  ok("extensions: every new corridor is Mt Pelerin only, badge buy-only", MTP_EXT_ALL.every(code => {
+    const namesAt = (cd, m = "buy") => rampRoutesFor(cd, m, "base", "USDC").routes.map(r => r.name);
+    const badgedAt = (cd, m = "buy") => rampRoutesFor(cd, m, "base", "USDC").routes.filter(r => r.badge).map(r => r.name);
+    return MTP_EXT_EUR.includes(code)
+      ? JSON.stringify(namesAt(code)) === JSON.stringify(["Mt Pelerin", "Peer"])
+        && JSON.stringify(namesAt(code, "sell")) === JSON.stringify(["Peer", "Mt Pelerin"])
+        && JSON.stringify(badgedAt(code)) === JSON.stringify(["Mt Pelerin"])
+        && JSON.stringify(badgedAt(code, "sell")) === JSON.stringify(["Peer"])
+      : JSON.stringify(namesAt(code)) === JSON.stringify(["Mt Pelerin"])
+        && JSON.stringify(namesAt(code, "sell")) === JSON.stringify(["Mt Pelerin"])
+        && JSON.stringify(badgedAt(code)) === JSON.stringify(["Mt Pelerin"])
+        && JSON.stringify(badgedAt(code, "sell")) === JSON.stringify([]);
+  }));
   ok("extensions: every new-corridor link carries the referral + its preset fiat", MTP_EXT_ALL.every(code => {
     const fiat = MTP_EXT_OWN[code] || "EUR";
     const r = rampRoutesFor(code, "buy", "bsc", "USDC");
@@ -653,10 +667,12 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // both US sheets — unbadged on buy (book surface), CHEAPEST on
   // sell (the corridor's first live route). The flagged Mt
   // Pelerin row keeps its exact old shape behind it.
-  ok("US lineup is the flagged Mt Pelerin row only, no badge", JSON.stringify(names("US")) === JSON.stringify(["Peer", "Mt Pelerin"])
-    && JSON.stringify(badged("US")) === JSON.stringify([])
-    && JSON.stringify(names("US", "sell")) === JSON.stringify(["Peer", "Mt Pelerin"])
-    && JSON.stringify(badged("US", "sell")) === JSON.stringify(["Peer"]));
+  // (2026-11-30: evaluated at "base" — Peer serves Base only;
+  // at "bsc" the US lineup is the flagged Mt Pelerin row alone.)
+  ok("US lineup is the flagged Mt Pelerin row only, no badge", JSON.stringify(rampRoutesFor("US", "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
+    && JSON.stringify(rampRoutesFor("US", "buy", "base", "USDC").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify([])
+    && JSON.stringify(rampRoutesFor("US", "sell", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
+    && JSON.stringify(rampRoutesFor("US", "sell", "base", "USDC").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify(["Peer"]));
   ok("US Mt Pelerin flags non-US", (() => { const us = rampRoutesFor("US", "buy", "bsc", "USDC").routes;
     const mtp = us.find(r => r.name === "Mt Pelerin");
     return mtp.unavailable === true && mtp.url === null && mtp.note.includes("Not available to US residents"); })());
@@ -806,7 +822,9 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
     // §5.1 external rows as well — still NOT LocalCoinSwap
     // rows, so the LCS verdict stands untouched. §16c3.)
     && JSON.stringify(rampRoutesFor("NG", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
-    && JSON.stringify(rampRoutesFor("NG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
+    // (2026-11-30: NG sell at bsc/USDC carries the Linq row —
+    // not a LocalCoinSwap row, so the LCS verdict stands.)
+    && JSON.stringify(rampRoutesFor("NG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Linq"])
     && JSON.stringify(rampRoutesFor("KE", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("GH", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
   ok("size bar end-state after the 2026-11-27 external removal: LocalCoinSwap survives NOWHERE — the five kept sell rows (UG/PK/AR/CO/AE) are gone too, on the owner's embedded-only order", RAMP_COUNTRIES.every(c =>
@@ -818,6 +836,85 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   ok("size bar (Mt Pelerin buy): every navigating buy note states the CHF 1 smallest start (owner-accepted 2026-11-11)", RAMP_COUNTRIES.every(c =>
     rampRoutesFor(c.code, "buy", "bsc", "USDC").routes.every(r =>
       r.name !== "Mt Pelerin" || r.unavailable || r.note.includes("CHF 1"))));
+}
+
+// 16c4. PROVIDER-DRIVEN BUY/SELL PICKER (2026-11-30; owner's
+// scope correction 2026-11-28 ~00:39 WAT): a blockchain is
+// listed for a country/side only when a ramp provider serves
+// it there. The picker derivations (rampNetworksFor /
+// rampAssetsFor) and the route assembly (rampRoutesFor) read
+// the same support data (RAMP_PROVIDER_SUPPORT), so the list
+// and the routes can never disagree.
+{
+  const avail = (code, mode, net, asset) =>
+    rampRoutesFor(code, mode, net, asset).routes.filter(r => !r.unavailable);
+  // (a) Nigeria + Sell lists Stellar (Linq's offramp serves
+  // it) and does NOT list a chain no provider supports for
+  // Nigeria sell (Ethereum — nobody serves NG sell there).
+  ok("picker: NG sell lists Stellar (Linq) and not Ethereum (no provider serves NG sell there)",
+    rampNetworksFor("NG", "sell").includes("stellar")
+    && !rampNetworksFor("NG", "sell").includes("ethereum")
+    && JSON.stringify(avail("NG", "sell", "stellar", "USDC").map(r => r.name)) === JSON.stringify(["Linq"])
+    && JSON.stringify(avail("NG", "sell", "stellar", "XLM").map(r => r.name)) === JSON.stringify(["Linq"])
+    && avail("NG", "sell", "ethereum", "USDC").length === 0
+    && avail("NG", "sell", "stellar", "USDC")[0].url === LINQ_APP_URL
+    && rampChainName("stellar") === "Stellar" && rampChainName("bsc") === NETWORKS.bsc.name);
+  // (b) Nigeria + Buy reflects the buy side's real support:
+  // Linq's onramp is Stellar-only (XLM or USDC on Stellar) —
+  // the picker lists Stellar alone, XLM first (a first XLM
+  // buy is also the account activation).
+  ok("picker: NG buy lists Stellar alone (Linq onramp is Stellar-only), XLM first",
+    JSON.stringify(rampNetworksFor("NG", "buy")) === JSON.stringify(["stellar"])
+    && JSON.stringify(rampAssetsFor("NG", "buy", "stellar")) === JSON.stringify(["XLM", "USDC"])
+    && JSON.stringify(avail("NG", "buy", "stellar", "XLM").map(r => r.name)) === JSON.stringify(["Linq"])
+    && JSON.stringify(avail("NG", "buy", "stellar", "USDC").map(r => r.name)) === JSON.stringify(["Linq"])
+    && avail("NG", "buy", "bsc", "USDC").length === 0
+    && JSON.stringify(rampLinqCoins("sell", "tron")) === JSON.stringify(["USDT"])
+    && rampLinqCoins("buy", "bsc") === null);
+  // (c) A country/side with zero support derives no networks
+  // and no coins — the sheet renders its honest empty state
+  // (app source pin below) and no chain rows.
+  ok("picker: zero-support country/sides derive no networks and no coins (KE both sides, IN buy)",
+    JSON.stringify(rampNetworksFor("KE", "buy")) === JSON.stringify([])
+    && JSON.stringify(rampNetworksFor("KE", "sell")) === JSON.stringify([])
+    && JSON.stringify(rampNetworksFor("IN", "buy")) === JSON.stringify([])
+    && JSON.stringify(rampAssetsFor("KE", "buy", "base")) === JSON.stringify([]));
+  const appSrcP = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const sheetP = appSrcP.slice(appSrcP.indexOf("function rampSheet"), appSrcP.indexOf('$("actBuy")'));
+  ok("picker: the sheet builds its network + coin pickers from the derivations and renders the honest empty state when no chain is served",
+    sheetP.includes("rampNetworksFor(code, mode)") && sheetP.includes("rampAssetsFor(code, mode, netKey)")
+    && sheetP.includes("no ramp provider serves this country on any network today")
+    && !sheetP.includes("BUILTIN_NETWORK_KEYS"));
+  // (d) Property: for EVERY country × side, the picker list
+  // equals the union of the serving providers' supported
+  // chains, recomputed here from the support data — and the
+  // assembly agrees both ways: an available route exists for
+  // a (network, coin) exactly when the picker offers that
+  // network and that coin on it. No snapshot lists.
+  const ASSETS_P = ["USDC", "USDT", "XLM", "USDSUI"];
+  const NETS_P = [...new Set([...Object.keys(NETWORKS), "stellar", "solana", "sui", "aptos", "tron", "tezos", "bitcoin", "lightning", "linea", "tac"])];
+  ok("picker: the network list equals the union of serving providers' chains for every country × side (property, from the support data)",
+    RAMP_COUNTRIES.every(c => ["buy", "sell"].every(mode => {
+      const union = new Set();
+      for (const [name, opts] of (RAMP_COUNTRY_PLAN[c.code] || [])) {
+        if (opts.unavailable) continue;
+        if (Array.isArray(opts.modes) && !opts.modes.includes(mode)) continue;
+        if (name === "Mt Pelerin" && !MTPELERIN_FIATS.includes(c.fiat)) continue;
+        const sup = RAMP_PROVIDER_SUPPORT[name];
+        if (sup) for (const list of Object.values(sup.networks)) for (const k of list) union.add(k);
+      }
+      if (peerReferralConfigured() && peerSellCorridor(c.fiat)) union.add("base");
+      if (RAMP_PROVIDER_SUPPORT.Linq.countries.includes(c.code)) {
+        for (const k of Object.keys(RAMP_PROVIDER_SUPPORT.Linq.networks[mode])) union.add(k);
+      }
+      const listed = rampNetworksFor(c.code, mode);
+      return listed.length === union.size && listed.every(k => union.has(k));
+    })));
+  ok("picker: an available route exists exactly where the picker offers the (network, coin) — every country × side × network × coin",
+    RAMP_COUNTRIES.every(c => ["buy", "sell"].every(mode =>
+      NETS_P.every(net => ASSETS_P.every(asset =>
+        (avail(c.code, mode, net, asset).length > 0)
+          === (rampNetworksFor(c.code, mode).includes(net) && rampAssetsFor(c.code, mode, net).includes(asset)))))));
 }
 
 // 16c2. REMOVAL of the Settu + Sendra rows and the Jumper
@@ -8951,7 +9048,9 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     && ["CM", "SN", "CI"].every(code =>
       ["buy", "sell"].every(m => rampRoutesFor(code, m, "bsc", "USDC").routes.length === 0))
     && JSON.stringify(rampRoutesFor("NG", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
-    && JSON.stringify(rampRoutesFor("NG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
+    // (2026-11-30: NG sell carries the Linq row at bsc/USDC —
+    // still no Fonbnk anywhere, which is what this pins.)
+    && JSON.stringify(rampRoutesFor("NG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Linq"])
     && ["TZ", "ZM"].every(code =>
       rampRoutesFor(code, "buy", "bsc", "USDC").routes.length === 0
       && JSON.stringify(rampRoutesFor(code, "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]))
@@ -9446,7 +9545,11 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
 // removal's corridor consequences instead.)
 {
   const note = (code, mode, name) => (rampRoutesFor(code, mode, "bsc", "USDC").routes.find(r => r.name === name) || {}).note || "";
-  const badges = (code, mode) => rampRoutesFor(code, mode, "bsc", "USDC").routes.filter(r => r.badge).map(r => r.name);
+  // (2026-11-30: evaluated at "base" — the badge-bearing
+  // providers both serve USDC there: Mt Pelerin per its
+  // published list, Peer by design. At "bsc" Peer no longer
+  // assembles, which is the provider-driven picker's point.)
+  const badges = (code, mode) => rampRoutesFor(code, mode, "base", "USDC").routes.filter(r => r.badge).map(r => r.name);
 
   // F1 / P0-3 — Mt Pelerin minimums, both sides, everywhere.
   ok("F1: DE sell note states the CHF 50 sell minimum", note("DE", "sell", "Mt Pelerin").includes("CHF 50"));
@@ -9479,10 +9582,12 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   // leads with Peer, buy keeps the badged Mt Pelerin lead with
   // Peer behind it (MX's fiat isn't a Peer corridor — it keeps
   // Mt Pelerin only).
+  // (2026-11-30: GB/DE lineups evaluated at "base" — Peer
+  // serves Base only; MX is unchanged at bsc.)
   ok("gate removal: GB/DE/MX keep Mt Pelerin only",
     ["GB", "DE"].every(code =>
-      JSON.stringify(rampRoutesFor(code, "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
-      && JSON.stringify(rampRoutesFor(code, "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin", "Peer"]))
+      JSON.stringify(rampRoutesFor(code, "sell", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
+      && JSON.stringify(rampRoutesFor(code, "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin", "Peer"]))
     && ["buy", "sell"].every(m =>
       JSON.stringify(rampRoutesFor("MX", m, "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"])));
   ok("gate removal: the removed providers appear in no assembled route, note or URL",
@@ -22196,7 +22301,10 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
   const pkg140 = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
   // --- Route rows (brief Phase C pin 1 + 10, floor-policy form) ---
-  const usSell140 = rampRoutesFor("US", "sell", "bsc", "USDC").routes;
+  // (2026-11-30, provider-driven picker build: Peer's rows are
+  // evaluated at "base", the only chain Peer serves — at "bsc"
+  // they no longer assemble, which is the build's point.)
+  const usSell140 = rampRoutesFor("US", "sell", "base", "USDC").routes;
   ok("peer: US sell leads with the Peer route — exact note, CHEAPEST badge, in-app marker, no URL",
     usSell140[0].name === "Peer" && usSell140[0].peer === "sell" && usSell140[0].url === null && usSell140[0].badge === true
     && usSell140[0].note === peerSellCorridor("USD").note
@@ -22204,28 +22312,28 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
     && usSell140[0].note.includes("withdraw it back at any time")
     && usSell140[0].note.includes("sells under $1 can wait longer for a taker until Fluid's own desk is live to take them"));
   ok("peer: EUR and GBP sell sheets lead with Peer carrying their corridor notes",
-    rampRoutesFor("DE", "sell", "bsc", "USDC").routes[0].note === peerSellCorridor("EUR").note
-    && rampRoutesFor("DE", "sell", "bsc", "USDC").routes[0].note.includes("Revolut or Wise")
-    && rampRoutesFor("GB", "sell", "bsc", "USDC").routes[0].note === peerSellCorridor("GBP").note
-    && rampRoutesFor("GB", "sell", "bsc", "USDC").routes[0].note.includes("Revolut, Wise or Monzo"));
+    rampRoutesFor("DE", "sell", "base", "USDC").routes[0].note === peerSellCorridor("EUR").note
+    && rampRoutesFor("DE", "sell", "base", "USDC").routes[0].note.includes("Revolut or Wise")
+    && rampRoutesFor("GB", "sell", "base", "USDC").routes[0].note === peerSellCorridor("GBP").note
+    && rampRoutesFor("GB", "sell", "base", "USDC").routes[0].note.includes("Revolut, Wise or Monzo"));
   ok("peer: buy sheets carry the Peer book row — unbadged, with the honest extension note",
     ["US", "DE", "GB"].every(code => {
-      const r = rampRoutesFor(code, "buy", "bsc", "USDC").routes.find(x => x.name === "Peer");
+      const r = rampRoutesFor(code, "buy", "base", "USDC").routes.find(x => x.name === "Peer");
       return r && r.peer === "buy" && r.badge === false && r.url === null && r.note === PEER_BUY_NOTE
         && r.note.includes("takes no money and places no order");
     })
     // Position rule: the badged completable route keeps the buy
     // lead where one exists (DE/GB); on the US sheet, whose only
     // other row is unavailable-flagged, the Peer row leads.
-    && rampRoutesFor("US", "buy", "bsc", "USDC").routes[0].name === "Peer"
-    && rampRoutesFor("DE", "buy", "bsc", "USDC").routes[0].name === "Mt Pelerin"
-    && rampRoutesFor("DE", "buy", "bsc", "USDC").routes[1].name === "Peer");
+    && rampRoutesFor("US", "buy", "base", "USDC").routes[0].name === "Peer"
+    && rampRoutesFor("DE", "buy", "base", "USDC").routes[0].name === "Mt Pelerin"
+    && rampRoutesFor("DE", "buy", "base", "USDC").routes[1].name === "Peer");
   ok("peer: no Peer row outside the USD/EUR/GBP fiats — Nigeria in particular stays exactly as it was",
     RAMP_COUNTRIES.every(c => ["USD", "EUR", "GBP"].includes(c.fiat)
-      || ["buy", "sell"].every(m => rampRoutesFor(c.code, m, "bsc", "USDC").routes.every(r => r.name !== "Peer")))
-    && ["buy", "sell"].every(m => rampRoutesFor("NG", m, "bsc", "USDC").routes.every(r => r.name !== "Peer"))
+      || ["buy", "sell"].every(m => rampRoutesFor(c.code, m, "base", "USDC").routes.every(r => r.name !== "Peer")))
+    && ["buy", "sell"].every(m => rampRoutesFor("NG", m, "base", "USDC").routes.every(r => r.name !== "Peer"))
     && RAMP_COUNTRIES.filter(c => ["USD", "EUR", "GBP"].includes(c.fiat)).every(c =>
-      ["buy", "sell"].every(m => rampRoutesFor(c.code, m, "bsc", "USDC").routes.filter(r => r.name === "Peer").length === 1)));
+      ["buy", "sell"].every(m => rampRoutesFor(c.code, m, "base", "USDC").routes.filter(r => r.name === "Peer").length === 1)));
 
   // --- Config + fail-closed (pin 2) ---
   ok("peer: the referral constant is Ethuram's code and the shape gate is strict",
@@ -22573,7 +22681,9 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
     ["CI", "SN", "CM", "BR", "PH"].every(code =>
       ["buy", "sell"].every(m => rampRoutesFor(code, m, "bsc", "USDC").routes.length === 0))
     && JSON.stringify(rampRoutesFor("NG", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
-    && JSON.stringify(rampRoutesFor("NG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
+    // (2026-11-30: NG sell carries the Linq row at bsc/USDC —
+    // the Fonbnk absence this section pins is untouched.)
+    && JSON.stringify(rampRoutesFor("NG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Linq"])
     && ["TZ", "ZM"].every(code =>
       rampRoutesFor(code, "buy", "bsc", "USDC").routes.length === 0
       && JSON.stringify(rampRoutesFor(code, "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]))
@@ -22591,9 +22701,11 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
     appSrc143.includes("That gap covers every naira sell size today")
     && appSrc143.includes("small sells under ₦5,000 included")
     && appSrc143.includes("Fluid's own desk is the planned fix"));
+  // (2026-11-30: evaluated at "base" — Peer's badges exist only
+  // where Peer assembles, and Peer serves Base only.)
   ok("§143: no Fonbnk badge survives anywhere — sell badges are Peer's alone, on Peer's corridors only",
     RAMP_COUNTRIES.every(c => {
-      const s = rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.filter(r => r.badge).map(r => r.name);
+      const s = rampRoutesFor(c.code, "sell", "base", "USDC").routes.filter(r => r.badge).map(r => r.name);
       return ["USD", "EUR", "GBP"].includes(c.fiat) ? (s.length === 1 && s[0] === "Peer") : s.length === 0;
     }));
 }
