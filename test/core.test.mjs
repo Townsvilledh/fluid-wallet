@@ -5581,8 +5581,8 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     && !appSrcHome.includes("main.sort((x, y) => y.v - x.v);"));
   ok("home order: each Cosmos chain is its own pager scope (rev5 — no shared Cosmos card)",
     appSrcHome.includes("if (isCosmosKey(g.key)) { const r = cosmosRows.find(x => x.key === g.key); censusPush(g.key, g.key, r ? r.name : g.key); continue; }"));
-  ok("home order: a null amount is never classified as a zero balance (rev5: null = failed read, stays visible)",
-    appSrcHome.includes("const visible = rowsArr.filter(b => b && (b.amount == null || Number(b.amount) > 0));"));
+  ok("home order: a null amount is never classified as a zero balance (rev5: null = failed read, stays visible; §159: the active chain's pinned native zero joins the visible set, null still never reads as zero)",
+    appSrcHome.includes("const visible = rowsArr.filter(b => b && (b.amount == null || Number(b.amount) > 0 || isPinnedZero(b)));"));
   ok("home order: the card-era ordering helpers no longer render the home list (rev5 pager model; splitHomeRows still splits within a family)",
     (appSrcHome.match(/sortHomeFamilies\(/g) || []).length === 0
     && (appSrcHome.match(/sortHomeRows\(/g) || []).length === 0
@@ -23183,6 +23183,61 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
   ok("§147: cache discipline — per-network rows hydrate as cached state and persist only from that chain's proven live read (§154: the live-only RIF smart-wallet row is filtered out of the persisted rows; 2026-11-23 stale-price: a stale cache's rows lose their priceUsd at hydrate)",
     app147.includes('evmChainState.set(k, { status: "cached", rows: stripIfStale(rows) });')
     && app147.includes('if (evmChainOk.has(k) && st && st.status === "ok") evmChainsSnap[k] = st.rows.filter(b => !b.rifSmartWallet);'));
+}
+
+// §159 — THE ACTIVE NETWORK'S NATIVE ROW IS NEVER SILENTLY
+// ABSENT (build-6 flag + build-7 confirmation, 2026-11-30).
+// Two consecutive first-user walks found NO "ETH · Ethereum"
+// row anywhere — not in All, not in the Ethereum view — while
+// BNB · BNB Chain, ETH · Base and ETH · Arbitrum rendered
+// honest "couldn't load" rows under identical conditions, and
+// mainnet reads demonstrably fired when the view opened. Root
+// cause: the §157/D8 evidence gate (held/custom TOKEN records)
+// was applied to the ACTIVE network too. Native-coin holdings
+// never mint token records, so a chain like Ethereum mainnet —
+// held, if at all, as plain ETH — commonly carries ZERO
+// evidence: as a non-active chain it is never read (§147), and
+// when the user opens it, a failed read earns its page nothing
+// (heldScopes drops failed-without-evidence) and its rows
+// nothing (flattenHeldRows drops evidence-free null rows); a
+// true-zero read drops the page too (not held, not failed).
+// The §158 jump cannot rescue an EVM chain — its jump IS the
+// network switch, which mints no jumped scope. The rule now:
+// the network the user is ON is always reportable — its page
+// always exists, its failed rows always carry evidence, and
+// its native row renders even at a proven true zero (pinZero),
+// so the current chain's gas coin is visible in All and on its
+// own page as a value, a true zero, or a couldn't-load.
+{
+  const { heldScopes, flattenHeldRows } = await import("../src/wallet-core.js");
+  const app159 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const sl159 = (a, b) => { const i = app159.indexOf(a); if (i < 0) return ""; const j = b ? app159.indexOf(b, i + a.length) : -1; return app159.slice(i, j < 0 ? i + 6000 : j); };
+
+  // --- the census: the active scope always earns its page ---
+  ok("§159: heldScopes keeps the ACTIVE scope when its read failed with zero held evidence (the Ethereum-view defect: header said 'Ethereum only' over no page at all)",
+    heldScopes([{ key: "evm", name: "Ethereum", held: false, failed: true, evidence: false, active: true, inFlight: false, totalUsd: null }]).some(s => s.key === "evm"));
+  ok("§159: heldScopes keeps the ACTIVE scope at a proven true zero (not held, not failed — the page the user opened must exist)",
+    heldScopes([{ key: "evm", name: "Ethereum", held: false, failed: false, evidence: false, active: true, inFlight: false, totalUsd: 0 }]).some(s => s.key === "evm"));
+  ok("§159: the §157 rule is untouched for every NON-active scope — a bare failed read with no evidence and no active flag still earns no page",
+    !heldScopes([{ key: "evm:optimism", name: "OP Mainnet", held: false, failed: true, evidence: false, inFlight: false, totalUsd: null }]).some(s => s.key === "evm:optimism"));
+
+  // --- the All flatten: the pinned true-zero native row ---
+  ok("§159: flattenHeldRows keeps the app-pinned true-zero native row (pinZero) — the active chain's gas coin at a proven zero is a row, not an absence",
+    flattenHeldRows([{ symbol: "ETH", amount: "0", valueUsd: 0, pinZero: true }]).length === 1);
+  ok("§159: an UNPINNED zero row is still dropped exactly as §157 requires (the pin is the single named exception)",
+    flattenHeldRows([{ symbol: "ETH", amount: "0", valueUsd: 0 }]).length === 0
+    && flattenHeldRows([{ symbol: "ETH", amount: "0", valueUsd: 0, pinZero: false }]).length === 0);
+
+  // --- production wiring (source pins) ---
+  ok("§159: the census stamps the active network's scope active (its page is not the evidence gate's to take away)",
+    app159.includes('active: groupKey === "evm",'));
+  ok("§159: the active chain's rows always carry held evidence for the All flatten (its read failure is always reportable)",
+    sl159("function familyHeldEvidence(").includes("if (k === networkKey) return true;"));
+  ok("§159: the active EVM group keeps its native row at a true zero and stamps the pin on the item",
+    app159.includes('familyRowItems("evm", evmRows, (b) => evmRowPriceUsd(b, prices[net.priceSym]), render, { keepNativeZero: true })')
+    && sl159("function familyRowItemsNow(").includes("pinZero: true"));
+  ok("§159: Explore dedupes chains at the merge — RECEIVE_NETWORKS already carries every Cosmos chain, so the COSMOS_CHAINS pass must not emit a second row per chain (build-6/7: Celestia…Sei each rendered ×2)",
+    sl159("function exploreChains()").includes("seenChainKeys.has(c.key)"));
 }
 
 // §148 — BALANCE SPEED: bounded scan, evidence-gated header,

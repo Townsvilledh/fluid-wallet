@@ -38207,7 +38207,15 @@ export function withJumpedScopes(earned, censusEntries, jumpedKeys) {
 }
 
 export function heldScopes(entries) {
-  const keep = (Array.isArray(entries) ? entries : []).filter(e => e && e.key && (e.held || e.inFlight || (e.failed && e.evidence)));
+  // §159 (2026-11-30): an entry flagged active — the network
+  // the user is currently ON — always earns its page, held,
+  // failed or true-zero alike. The §157 evidence gate governs
+  // chains the user merely might hold; the current network is
+  // being read on this very paint, and the build-6/7 walks
+  // proved the gate could take the active chain's page (and
+  // with it its native row) away entirely — the header said
+  // "Ethereum only" over no Ethereum page at all.
+  const keep = (Array.isArray(entries) ? entries : []).filter(e => e && e.key && (e.held || e.inFlight || e.active || (e.failed && e.evidence)));
   const valued = (e) => typeof e.totalUsd === "number" && Number.isFinite(e.totalUsd) && e.totalUsd > 0;
   const tier = (e) => valued(e) ? 0 : (e.failed ? 1 : 2);
   const byName = (a, b) => String(a.name || a.key).localeCompare(String(b.name || b.key));
@@ -38234,7 +38242,10 @@ export function heldScopes(entries) {
  * holds nothing on — ranked above his one real holding; the
  * §145 failed-FIRST pin is superseded). Zero-balance
  * rows NEVER appear — not held is not listed, here or anywhere on
- * Home/Assets. Order is the value order (§156/D7 applied to the
+ * Home/Assets — with ONE named exception (§159): an item the
+ * caller stamps pinZero (the ACTIVE network's native row at a
+ * proven true zero) stays, because the current chain's gas coin
+ * is a fact the user needs even when it is empty. Order is the value order (§156/D7 applied to the
  * combined list itself): priced holdings by USD value
  * descending, then holdings with no current figure by amount
  * descending, then evidence-bearing couldn't-load rows; symbol
@@ -38243,7 +38254,12 @@ export function heldScopes(entries) {
  * evidence, ... }); they are returned unmodified, filtered and
  * sorted. */
 export function flattenHeldRows(items) {
-  const keep = (Array.isArray(items) ? items : []).filter(x => x && (Number(x.amount) > 0 || (x.amount == null && x.evidence === true)));
+  // §159: x.pinZero === true is the single named exception to
+  // the zero rule below — the app pins the ACTIVE network's
+  // native row at a proven true zero, so the current chain's
+  // gas coin renders as a fact ("0 ETH") instead of vanishing
+  // like every unheld token. Unpinned zero rows never appear.
+  const keep = (Array.isArray(items) ? items : []).filter(x => x && (Number(x.amount) > 0 || (x.amount == null && x.evidence === true) || x.pinZero === true));
   const tier = (x) => x.amount == null ? 2 : (x.valueUsd != null ? 0 : 1);
   return keep.map((x, i) => [x, i]).sort((p, q) => {
     const ta = tier(p[0]), tb = tier(q[0]);

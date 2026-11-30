@@ -2544,9 +2544,9 @@ function familyRowsHtml(famKey, rowsArr, priceOf, renderItem) {
  * pre-rendered row html plus the fields core's flattenHeldRows
  * orders by (amount, valueUsd, symbol). Chain page and All page
  * render the same items — no grouping anywhere (§155). */
-function familyRowItems(famKey, rowsArr, priceOf, renderItem) {
+function familyRowItems(famKey, rowsArr, priceOf, renderItem, opts) {
   if (!famLoaded.has(famKey)) return { items: [], html: skeletonRowsHtml() };
-  return familyRowItemsNow(famKey, rowsArr, priceOf, renderItem);
+  return familyRowItemsNow(famKey, rowsArr, priceOf, renderItem, opts);
 }
 /** Held evidence for a family's couldn't-load rows in the All
  *  view (§157/D8): true when this device has reason to believe
@@ -2563,8 +2563,13 @@ function familyHeldEvidence(famKey, rowsArr) {
   if (Array.isArray(rowsArr) && rowsArr.some(b => b && Number(b.amount) > 0)) return true;
   if (famKey === "evm") {
     const k = evmRowCtxKey || networkKey;
+    // §159: the ACTIVE network is always reportable — its read
+    // is running on this very paint, so its rows carry evidence
+    // by definition; held/custom TOKEN records are not the gate
+    // (a native-only chain like Ethereum mainnet has none, and
+    // its failed read rendered nowhere — build-6/7 walks).
+    if (k === networkKey) return true;
     return evmChainEvidence(k)
-      || (k === networkKey && evidenceFams.has("evm"))
       || (k === "rootstock" && hasRifClaimEvidence());
   }
   return evidenceFams.has(famKey);
@@ -2573,15 +2578,22 @@ function familyHeldEvidence(famKey, rowsArr) {
  *  whose loaded state is their own fact, not the family's — the
  *  per-network EVM reads (§147), whose per-chain state IS the
  *  settle record. */
-function familyRowItemsNow(famKey, rowsArr, priceOf, renderItem) {
-  const visible = rowsArr.filter(b => b && (b.amount == null || Number(b.amount) > 0));
+function familyRowItemsNow(famKey, rowsArr, priceOf, renderItem, opts) {
+  // §159: the pinned native zero — a caller (the ACTIVE EVM
+  // group only) may keep the chain's native row at a proven
+  // true zero; the item is stamped pinZero so core's All
+  // flatten keeps it. The current network's gas coin renders
+  // as a value, a true zero, or a couldn't-load — never as
+  // an absence (build-6/7: ETH · Ethereum rendered nowhere).
+  const isPinnedZero = (b) => !!(opts && opts.keepNativeZero) && !b.rifSmartWallet && isNativeRow(famKey, b) && b.amount != null && Number(b.amount) === 0;
+  const visible = rowsArr.filter(b => b && (b.amount == null || Number(b.amount) > 0 || isPinnedZero(b)));
   const sp = splitRows(visible, priceOf, (b) => isNativeRow(famKey, b),
     (b) => { const tid = rowTrustId(famKey, b); return tid ? trustScamActive(tid.chainKey, tid.tokenId) : false; });
   // Items carry a RENDER closure, not finished html: the chain
   // badge belongs on All-page rows only, so each surface renders
   // its items under its own badge context (badgeAllCtx).
   const famEvidence = familyHeldEvidence(famKey, rowsArr);
-  const mk = ({ b, v }) => ({ b, famKey, amount: b.amount, valueUsd: v, symbol: b.symbol, evidence: famEvidence || Number(b.amount) > 0, render: () => renderItem({ b, v }) });
+  const mk = ({ b, v }) => ({ b, famKey, amount: b.amount, valueUsd: v, symbol: b.symbol, evidence: famEvidence || Number(b.amount) > 0, ...(isPinnedZero(b) ? { pinZero: true } : {}), render: () => renderItem({ b, v }) });
   const items = sp.main.map(mk);
   const html = items.map(x => x.render()).join("");
   return { items, html };
@@ -2786,7 +2798,7 @@ function paintAssets() {
     // behind the other read's failure.
     if (evmLoadFailed && networkKey === "rootstock" && rifSwLive && rifSwLive.status === "ok" && Number(rifSwLive.row.amount) > 0)
       evmRows = evmRows.map(r => r.rifSmartWallet ? rifSwLive.row : r);
-    const fi = familyRowItems("evm", evmRows, (b) => evmRowPriceUsd(b, prices[net.priceSym]), render);
+    const fi = familyRowItems("evm", evmRows, (b) => evmRowPriceUsd(b, prices[net.priceSym]), render, { keepNativeZero: true });
     rows.push(fi.html);
     if (evmScanState.key === networkKey && evmScanState.status === "scanning") rows.push(skeletonRowsHtml(2));
     rows.push(`<button class="btn ghost" id="addTokBtn" style="margin:8px 0">＋ Add a token by contract address</button>`);
@@ -3095,6 +3107,11 @@ function paintAssets() {
       // only with it (core's heldScopes applies the rule).
       evidence: groupKey === "evm" ? (evidenceFams.has("evm") || evmChainEvidence(networkKey))
         : evidenceFams.has(groupKey),
+      // §159: the ACTIVE network's scope is flagged active —
+      // its page always exists (held, failed or true zero);
+      // the evidence gate never applies to the network the
+      // user is on (build-6/7: the Ethereum page vanished).
+      active: groupKey === "evm",
       inFlight: inFlight.has(scopeKey),
       totalUsd: scopeKey === "evm" ? totals.evm : (groupKey ? totals[groupKey] : null) });
   };
@@ -3958,7 +3975,17 @@ function exploreChains() {
     if (m.id === "evm" || m.id === "lightning") continue;
     out.push({ key: m.id, name: m.name, held: heldKeys.has(m.id), scopeKey: m.id, netKey: null, familyId: m.id });
   }
-  for (const c of COSMOS_CHAINS) out.push({ key: c.key, name: c.name, held: heldKeys.has(c.key), scopeKey: c.key, netKey: null, familyId: c.key });
+  // RECEIVE_NETWORKS already carries every Cosmos chain (it
+  // spreads COSMOS_CHAINS into its own list above), so this
+  // pass is a SECOND source for the same keys — dedupe at the
+  // merge, or every Cosmos chain renders twice in Explore
+  // (build-6/7 walks: Celestia…Sei, adjacent duplicate rows).
+  const seenChainKeys = new Set(out.map(c => c.key));
+  for (const c of COSMOS_CHAINS) {
+    if (seenChainKeys.has(c.key)) continue;
+    seenChainKeys.add(c.key);
+    out.push({ key: c.key, name: c.name, held: heldKeys.has(c.key), scopeKey: c.key, netKey: null, familyId: c.key });
+  }
   return out;
 }
 function renderExplore() {
