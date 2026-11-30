@@ -21,6 +21,7 @@ import { JUPITER_AGGREGATOR_PROGRAM, JUPITER_FEE_WALLET, JUPITER_WRAPPED_SOL_MIN
 import { fetchChainTokenList, fetchChainToken, COINGECKO_TOKEN_LIST_SLUGS, relayTronExecutableSteps, buildTronTriggerRawData, checkRelayTronStepBounds, decodeTronRawData, executeRelayTronSwapRoute, firstExecutableRoute, getPrices, PRICES_TTL_MS, resetPricesCache, pollSwapTokenCredit, MILESTONE_FAST_TOTAL_SEC, TON_SWAP_CHAIN_ID, TON_SWAP_NATIVE_TOKEN, RELAY_TON_CHAIN_ID, RELAY_TON_DEPOSITORY, relayTonExecutableSteps, buildRelayTonDepositBody, parseRelayTonDepositBody, checkRelayTonStepBounds, tonAddressEquals, executeRelayTonSwapRoute } from "../src/wallet-core.js";
 import { lnReceivePlan, lnLsps2OpeningFeeMsat, lnScidToDecimal, parseLnPeerBook, serializeLnPeerBook, upsertLnPeer, removeLnPeer, lnPeerConnState, waitForLnPeerConnected, lnNodeStatus, lnLightningAddressState } from "../src/wallet-core.js";
 import { humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine, resolveBroadcastOutcome } from "../src/wallet-core.js";
+import { solanaNativeSendGate, tagNetworkDown, boundedChainRefusal, reasonError, dotPrepError, planDashSend, planZcashSend, planStacksSend, sendTron, sendSui, sendAlgorand, sendTezos, sendHedera, sendXrpl, estimateCosmosFee, aptosSendPlan, sendSolana, planBitcoinSend, planLitecoinSend, planDogecoinSend, planBitcoinCashSend, sendStellar, sendNear, sendTon } from "../src/wallet-core.js";
 import { pinnedEvmFeeFields, evmTokenTransferData, assertEvmTokenDecimals, evmRowPriceUsd } from "../src/wallet-core.js";
 import { GAME_HONOUR_LADDER, gameHonoursForCounts, gameTitleForCounts, fluidStorageKeysToWipe } from "../src/wallet-core.js";
 import { TOKEN_TRUST_SCAM_LIST, TOKEN_TRUST_ALLOW_LIST, tokenTrustTtlMs, tokenTrustFresh, tokenTrustKey, tokenTrustIsNative, tokenTrustPinned, tokenTrustOverrideVerdict, tokenTrustScamApplies, goplusMaliciousFlagPresent, parseGoPlusEvmTokenSecurity, parseHoneypotIsResult, parseGoPlusSolanaTokenSecurity, parseGoPlusSuiTokenSecurity, parseJupiterTokenVerdict, parseRugCheckRisks, parseTonApiJetton, parseStellarExpertDirectory, tokenTrustRefusalMessage, resolveTokenTrustSync, fetchTokenTrust, fetchTokenTrustBatch, tokenTrustSwapCheck, assertSwapTokensNotScam, resetTokenTrustCache, getSwapRoutesDirect } from "../src/wallet-core.js";
@@ -28212,6 +28213,147 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
       reqCen?.user === TRON_CEN && reqCen?.recipient === OWNER_CEN && reqCen?.originChainId === RELAY_TRON_CHAIN_ID && reqCen?.destinationChainId === 8453);
     ok("census fix 6: a Relay request with no fromAddress fails closed instead of emitting a user-less body Relay rejects",
       buildRelayQuoteRequest({ fromChainKey: "ethereum", toChainKey: "base", fromTokenAddress: null, toTokenAddress: null, fromAmount: "1", fromAddress: undefined, toAddress: undefined }, { includeFee: false }) === null);
+  }
+
+  // ==========================================================
+  // PREPARATION REPAIR (2026-11-30) — thatguy01's fourth
+  // failure (build 56b9402aca, 17:27/17:36 WAT) and the
+  // fleet-wide generalisation the owner ordered the same
+  // evening. ROOT CAUSE of the incident: sendSolana's rent
+  // gate correctly refused both shapes (send 0.0201 and the
+  // 0.02 1Click deposit, against 20,234,996 lamports — the
+  // remainders 129,996 / 229,996 sit inside Solana's
+  // rent-exempt band, chain-proven by live simulation), but
+  // its 174-char sentence exceeded humanizeTxError's 170-char
+  // passthrough cap, so the banner showed the generic line.
+  // FENCE: on the pre-fix source the two incident pins banner
+  // "Something went wrong preparing this…" instead of the
+  // rent sentence, and the per-family pins surface raw
+  // library text or a misreported cause.
+  // ==========================================================
+  {
+    const PHRASE_PF = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    const RENT_SEND_PF = "That would leave 0.000129996 SOL behind — below Solana's rent-exempt minimum of 0.00089088 SOL, so the network would reject it. Send a little less, or everything but the fee.";
+    const RENT_SWAP_PF = "That would leave 0.000229996 SOL behind — below Solana's rent-exempt minimum of 0.00089088 SOL, so the network would reject it. Send a little less, or everything but the fee.";
+    const NET_LINE_PF = "Couldn't reach the network to prepare this — nothing was sent. Check your connection and try again.";
+    const NET_CLASS_PF = "Couldn't reach the network to prepare this — check your connection and try again.";
+    const withFetchPF = async (impl, fn) => { const real = globalThis.fetch; globalThis.fetch = impl; try { return await fn(); } finally { globalThis.fetch = real; } };
+    const attemptPF = async (fn) => { try { await fn(); return null; } catch (e) { return e; } };
+    const jsonResPF = (body) => ({ ok: true, status: 200, json: async () => body });
+    const rpcPF = ({ balance = 20234996, onSend = null } = {}) => async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === "getBalance") return jsonResPF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: balance } });
+      if (body.method === "getLatestBlockhash") return jsonResPF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { blockhash: new SolPublicKey(new Uint8Array(32).fill(3)).toBase58(), lastValidBlockHeight: 999 } } });
+      if (body.method === "getSignatureStatuses") return jsonResPF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: [{ slot: 1, confirmations: 10, err: null, confirmationStatus: "confirmed" }] } });
+      if (body.method === "getAccountInfo") return jsonResPF({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: null } });
+      if (body.method === "sendTransaction") { if (onSend) onSend(body.params[0]); return jsonResPF({ jsonrpc: "2.0", id: 1, result: "111111111111111111111111111111111111111111111" }); }
+      throw new Error("unexpected rpc in prepfix stub: " + body.method);
+    };
+
+    // The incident shapes, end to end through sendSolana —
+    // his address's exact balance, his exact amounts, his
+    // screenshot's destination.
+    const DEST_PF = "DwB2zP8rKqKzYRSvvyEPj8Qk8FqyK2UAesKLJWyBuKpN";
+    let sendsPF = 0;
+    const errSendPF = await withFetchPF(rpcPF({ onSend: () => { sendsPF++; } }), () => attemptPF(() => sendSolana(PHRASE_PF, { to: DEST_PF, amount: "0.0201" })));
+    ok("prepfix: thatguy01's send shape (0.0201 of 0.020234996 SOL) refuses with the rent sentence verbatim — never the generic line, nothing broadcast",
+      !!errSendPF && humanizeTxError(errSendPF) === RENT_SEND_PF && sendsPF === 0);
+    const errSwapPF = await withFetchPF(rpcPF({}), () => attemptPF(() => sendSolana(PHRASE_PF, { to: DEST_PF, amount: "0.02" })));
+    ok("prepfix: the 1Click deposit shape (0.02 SOL, the swap's preparation) refuses with its own rent sentence verbatim",
+      !!errSwapPF && humanizeTxError(errSwapPF) === RENT_SWAP_PF);
+    let sendsOkPF = 0;
+    const okSendPF = await withFetchPF(rpcPF({ onSend: () => { sendsOkPF++; } }), () => attemptPF(() => sendSolana(PHRASE_PF, { to: DEST_PF, amount: "0.019" })));
+    ok("prepfix: a send leaving more than the rent floor still prepares and broadcasts",
+      okSendPF === null && sendsOkPF === 1);
+
+    // The gate itself, pure: the band refuses, the floor and
+    // exactly-zero pass, overdraw is insufficient.
+    ok("prepfix: the native gate refuses exactly the rent band and allows the floor and zero",
+      solanaNativeSendGate(20234996n, 20105000n).kind === "rent"
+      && solanaNativeSendGate(20234996n, 19344116n).ok === true
+      && solanaNativeSendGate(20234996n, 20234996n).ok === true
+      && solanaNativeSendGate(20234996n, 20235000n).kind === "insufficient");
+
+    // Dead network at the Solana seam: tagged, and the
+    // banner says the network couldn't be reached.
+    const errNetPF = await withFetchPF(async () => { throw new TypeError("Failed to fetch"); }, () => attemptPF(() => sendSolana(PHRASE_PF, { to: DEST_PF, amount: "0.01" })));
+    ok("prepfix: a dead network at Solana preparation is tagged networkDown and banners as a network failure",
+      !!errNetPF && errNetPF.networkDown === true && humanizeTxError(errNetPF) === NET_LINE_PF);
+
+    // The humaniser's new classes, unit-level.
+    const longUserPF = new Error("App sentence. " + "x".repeat(300)); longUserPF.userMessage = true;
+    ok("prepfix: a userMessage error passes the humaniser verbatim at any length",
+      humanizeTxError(longUserPF) === longUserPF.message);
+    const boundedPF = boundedChainRefusal("Chain refused: ", "0x" + "ab".repeat(40) + " " + "y".repeat(300));
+    ok("prepfix: boundedChainRefusal elides hex, caps the text, tags userMessage, and survives the humaniser",
+      boundedPF.userMessage === true && boundedPF.message.length <= 150 && !/0x[0-9a-f]{16,}/.test(boundedPF.message) && humanizeTxError(boundedPF) === boundedPF.message);
+    const reasonPF = reasonError("Fluid refused this route: " + "z".repeat(300));
+    ok("prepfix: reasonError carries a long app verdict through the humaniser verbatim",
+      reasonPF.userMessage === true && humanizeTxError(reasonPF) === reasonPF.message);
+    ok("prepfix: an ethers NETWORK_ERROR with a long library message banners as a network failure by its code",
+      humanizeTxError(Object.assign(new Error("failed to fetch (argument=\"request\", code=NETWORK_ERROR, version=6.0.0) " + "q".repeat(200)), { code: "NETWORK_ERROR" })) === NET_CLASS_PF);
+    ok("prepfix: dotPrepError tags transport noise, composes library noise, and passes the send's own gates through",
+      dotPrepError(new TypeError("fetch failed")).networkDown === true
+      && dotPrepError(new Error("createType(Call):: failed")).message.startsWith("Polkadot couldn't prepare this")
+      && dotPrepError(new Error("Your Asset Hub account doesn't exist yet — it needs to receive DOT before it can send.")).message.includes("doesn't exist yet"));
+
+    // Source pins: the review surfaces judge the same gate
+    // before arming Confirm, and the EVM fee estimate rides
+    // the read fleet.
+    const coreSrcPF = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+    const appSrcPF = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+    ok("prepfix: estimateSend rides the EVM read fleet (withEvmProvider), not a lone primary provider",
+      coreSrcPF.slice(coreSrcPF.indexOf("export async function estimateSend"), coreSrcPF.indexOf("export async function executeSend")).includes("withEvmProvider(networkKey, async (provider)"));
+    ok("prepfix: the Solana send sheet and the swap gate both judge the native rent gate in app.js",
+      (appSrcPF.match(/solanaNativeSendGate/g) || []).length >= 3);
+
+    // Per-family: preparation on a dead network — every
+    // fetch rejects at once, the throttle profile's worst
+    // minute — must banner as a network failure on EVERY
+    // chain, never the generic line and never a misreported
+    // cause (an empty wallet, a missing account).
+    const deadPF = async () => { throw new TypeError("Failed to fetch"); };
+    const KNOWN_PF = KNOWN_PHRASE;
+    const famsPF = [
+      ["Bitcoin", () => planBitcoinSend(KNOWN_PF, { to: bitcoinAddress(KNOWN_PF), amountBtc: 0.0005, feeRate: 5 })],
+      ["Litecoin", () => planLitecoinSend(KNOWN_PF, { to: litecoinAddress(KNOWN_PF), amountLtc: 0.01, feeRate: 1 })],
+      ["Dogecoin", () => planDogecoinSend(KNOWN_PF, { to: dogecoinAddress(KNOWN_PF), amountDoge: 10, feeRateKoinuByte: 1000 })],
+      ["Bitcoin Cash", () => planBitcoinCashSend(KNOWN_PF, { to: bitcoinCashAddress(KNOWN_PF), amountBch: 0.001 })],
+      ["Dash", () => planDashSend(KNOWN_PF, { to: dashAddress(KNOWN_PF), amountDash: 0.01 })],
+      ["Zcash", () => planZcashSend(KNOWN_PF, { to: zcashAddress(KNOWN_PF), amountZec: 0.01 })],
+      ["Tron", () => sendTron(ethers.Wallet.fromPhrase(KNOWN_PF), { to: tronAddressFromPhrase(KNOWN_PF), amount: "1" })],
+      ["Sui", () => sendSui(KNOWN_PF, { to: suiAddressFromPhrase(KNOWN_PF), amount: "0.1" })],
+      ["Stellar", () => sendStellar(KNOWN_PF, { to: stellarAddressFromPhrase(KNOWN_PF), amount: "1" })],
+      ["Cosmos Hub", () => estimateCosmosFee(KNOWN_PF, "cosmoshub", { to: cosmosAddress(KNOWN_PF, "cosmoshub"), amount: "0.1" })],
+      ["Injective", () => estimateCosmosFee(KNOWN_PF, "injective", { to: cosmosAddress(KNOWN_PF, "injective"), amount: "0.1" })],
+      ["TON", () => sendTon(KNOWN_PF, { to: tonAddressFromPhrase(KNOWN_PF), amount: "0.1" })],
+      ["NEAR", () => sendNear(KNOWN_PF, { to: nearAddressFromPhrase(KNOWN_PF), amount: "0.1" })],
+      ["Algorand", () => sendAlgorand(KNOWN_PF, { to: algoAddressFromPhrase(KNOWN_PF), amount: "0.1" })],
+      ["Tezos", () => sendTezos(KNOWN_PF, { to: tezosAddressFromPhrase(KNOWN_PF), amount: "0.1" })],
+      ["Hedera", () => sendHedera(KNOWN_PF, { to: hederaAddressFromPhrase(KNOWN_PF), amount: "0.1" })],
+      ["XRPL", () => sendXrpl(KNOWN_PF, { to: xrplAddressFromPhrase(KNOWN_PF), amount: "1" })],
+      ["Aptos", () => aptosSendPlan(aptosAddressFromPhrase(KNOWN_PF), { to: aptosAddressFromPhrase(KNOWN_PF), amountRaw: 1000n, publicKey: "0x" + "00".repeat(32) })],
+      ["Stacks", () => planStacksSend(KNOWN_PF, { to: stacksAddressFromPhrase(KNOWN_PF), amountText: "0.1" })],
+    ];
+    for (const [name, drive] of famsPF) {
+      const err = await withFetchPF(deadPF, () => attemptPF(drive));
+      ok(`prepfix: ${name} preparation on a dead network banners as a network failure, never the generic line`,
+        !!err && humanizeTxError(err).startsWith("Couldn't reach"));
+    }
+    // Cardano rides its own fetchImpl seam.
+    const errAdaPF = await attemptPF(() => planCardanoSend(KNOWN_PF, { to: cardanoAddress(KNOWN_PF), amountLovelace: 5000000n, fetchImpl: deadPF }));
+    ok("prepfix: Cardano preparation on a dead network banners as a network failure, never the generic line",
+      !!errAdaPF && humanizeTxError(errAdaPF).startsWith("Couldn't reach"));
+    // The swallowed-message audit's tail: long deterministic
+    // refusals that still fell through the passthrough cap
+    // (Cardano change-minimum, Hedera uncreated account, RIF
+    // fee-eats-payout, Satora timelock/config, Chainflip
+    // channel, 1Click memo, bridge-move claim, Stellar
+    // trustline) now ride reasonError — the Hedera literal
+    // (213 chars, driven via a 404 mirror) pins the class.
+    const errHbarPF = await withFetchPF(async () => ({ ok: false, status: 404, json: async () => ({}) }), () => attemptPF(() => sendHedera(KNOWN_PF, { to: hederaAddressFromPhrase(KNOWN_PF), amount: "0.1" })));
+    ok("prepfix: Hedera's uncreated-account refusal reaches the user verbatim, not the generic line",
+      !!errHbarPF && errHbarPF.userMessage === true && humanizeTxError(errHbarPF).startsWith("Your Hedera account isn't created yet"));
   }
 }
 

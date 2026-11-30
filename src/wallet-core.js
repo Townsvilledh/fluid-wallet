@@ -1307,6 +1307,21 @@ export function humanizeTxError(e) {
   // already-user-facing wording — including the load-bearing fact
   // that nothing was sent — and pass through verbatim.
   if (e && e.stepTimeout) return msg;
+  // Errors the app composed as the FINAL user-facing word
+  // (userMessage, 2026-11-30 repair) pass through verbatim at any
+  // length: the generic passthrough cap below exists to keep
+  // library internals off the banner, but it also swallowed
+  // sendSolana's 174-char rent-exempt refusal — a deterministic,
+  // actionable sentence — behind the generic line on a user's
+  // phone. The tag is set only where an executor throws its own
+  // composed sentence, never on library or transport errors.
+  if (e && e.userMessage) return msg;
+  // Transport failures on preparation READS (networkDown, tagged
+  // at the family RPC seam — Solana's solanaRpc today) say
+  // exactly what happened: the network couldn't be reached to
+  // prepare this, and nothing was sent. The tag is never set on
+  // a broadcast, whose lost response can mean the opposite.
+  if (e && e.networkDown) return "Couldn't reach the network to prepare this — nothing was sent. Check your connection and try again.";
   const code = String((e && e.code) || "");
   let data = "";
   try { data = String((e && (e.data || (e.error && e.error.data) || (e.info && e.info.error && e.info.error.data))) || ""); } catch { /* shape varies */ }
@@ -1346,8 +1361,19 @@ export function humanizeTxError(e) {
   if (/rate limit|too many requests|\b429\b/.test(hay)) {
     return "Requests are being rate-limited right now — wait a few minutes and try again.";
   }
-  if (/timeout|timed out|abort|failed to fetch|fetch failed|network error/.test(hay)) {
-    return "The network request didn't finish — check your connection and try again.";
+  // Network class (widened 2026-11-30): ethers' transport codes
+  // and the abort/timeout error NAMES classify even when the
+  // message text is a library string in another language or
+  // shape, and the fetch-failure spellings cover the WebViews
+  // ("Load failed" — Safari/Android WebView; "NetworkError when
+  // attempting to fetch resource" — Firefox). The sentence names
+  // the cause class plainly; it does not claim nothing was sent,
+  // because an untagged error of this shape can also surface
+  // after a broadcast whose response was lost.
+  if (code === "NETWORK_ERROR" || code === "TIMEOUT_ERROR" || code === "SERVER_ERROR"
+      || (e && (e.name === "TimeoutError" || e.name === "AbortError"))
+      || /timeout|timed out|abort|failed to fetch|fetch failed|network error|load failed|networkerror/.test(hay)) {
+    return "Couldn't reach the network to prepare this — check your connection and try again.";
   }
   // Passthrough for the app's own plain sentences only: short, no
   // hex blobs, no library internals.
@@ -1356,6 +1382,48 @@ export function humanizeTxError(e) {
     return msg;
   }
   return "Something went wrong preparing this — nothing was sent. Please try again.";
+}
+
+/** Mark an error as "the network could not be reached for this
+ *  read", so humanizeTxError answers with the network sentence
+ *  whatever the underlying library text says (2026-11-30 fleet
+ *  repair — the tag was born at the Solana seam; every family's
+ *  transport seam now tags the same way). A 429 is never tagged
+ *  by callers that know the status: rate limiting carries its
+ *  own honest sentence. */
+export function tagNetworkDown(e) {
+  if (e && (typeof e === "object" || typeof e === "function")) {
+    try { e.networkDown = true; } catch { /* a frozen error keeps its text classification */ }
+  }
+  return e;
+}
+
+/** Bound a chain/SDK refusal text into the app's own sentence
+ *  and mark it userMessage, so humanizeTxError shows it verbatim
+ *  instead of discarding it for length (2026-11-30 fleet repair:
+ *  several families threw the node's own unbounded text, which
+ *  the passthrough cap then swallowed into the generic line).
+ *  Hex blobs are elided — a refusal's meaning never lives in a
+ *  hash — and the text is capped, so the user reads the
+ *  refusal's first plain words behind the family's prefix. */
+export function boundedChainRefusal(prefix, rawText, max = 130) {
+  let t = String(rawText ?? "").replace(/0x[0-9a-fA-F]{8,}/g, "…").replace(/\s+/g, " ").trim();
+  if (t.length > max) t = t.slice(0, max - 1).trimEnd() + "…";
+  const e = new Error(prefix + (t || "no reason given"));
+  e.userMessage = true;
+  return e;
+}
+
+/** An app-composed verdict reason (a bounds / check / gate
+ *  refusal) as a throwable userMessage error (2026-11-30 fleet
+ *  repair): these reasons are the app's own plain sentences,
+ *  but several run past the humaniser's passthrough cap, so the
+ *  generic line masked exactly the refusals that explain
+ *  themselves. Every `throw … .reason` site rides this. */
+export function reasonError(reason) {
+  const e = new Error(String(reason ?? ""));
+  e.userMessage = true;
+  return e;
 }
 
 /** Exact amount-vs-balance comparison in the token's smallest unit
@@ -1954,25 +2022,31 @@ export function evmTokenTransferData(to, amount, token) {
 }
 
 export async function estimateSend(wallet, networkKey, { to, amount, token }) {
-  const net = NETWORKS[networkKey];
-  const provider = providerFor(networkKey);
-  const signer = wallet.connect(provider);
-  let gas;
-  if (!token) {
-    gas = await provider.estimateGas({ from: wallet.address, to, value: ethers.parseEther(String(amount)) });
-  } else {
-    const c = new ethers.Contract(token.address, ERC20, signer);
-    gas = await c.transfer.estimateGas(to, ethers.parseUnits(String(amount), assertEvmTokenDecimals(token)));
-  }
-  const feeData = await provider.getFeeData();
-  // The displayed fee is what the send will actually be charged
-  // against: on a no-tip chain that is the pinned maxFee (the
-  // current gasPrice + 10%), NOT ethers' 2x-baseFee phantom —
-  // the review sheet must not quote a fee larger than the
-  // wallet's whole native balance for a send that can proceed.
-  const pin = pinnedEvmFeeFields(feeData);
-  const gasPrice = pin ? pin.maxFeePerGas : (feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n);
-  return ethers.formatEther(gas * gasPrice);
+  // The fee estimate rides the network's read fleet (2026-11-30
+  // fleet repair): this used to build ONE provider on the
+  // primary node, so a slow or dead primary killed preparation
+  // after ethers' unbounded default wait while the send itself
+  // already broadcast through the rotated fleet. The estimate is
+  // a pure read — exactly what withEvmProvider races.
+  return withEvmProvider(networkKey, async (provider) => {
+    const signer = wallet.connect(provider);
+    let gas;
+    if (!token) {
+      gas = await provider.estimateGas({ from: wallet.address, to, value: ethers.parseEther(String(amount)) });
+    } else {
+      const c = new ethers.Contract(token.address, ERC20, signer);
+      gas = await c.transfer.estimateGas(to, ethers.parseUnits(String(amount), assertEvmTokenDecimals(token)));
+    }
+    const feeData = await provider.getFeeData();
+    // The displayed fee is what the send will actually be charged
+    // against: on a no-tip chain that is the pinned maxFee (the
+    // current gasPrice + 10%), NOT ethers' 2x-baseFee phantom —
+    // the review sheet must not quote a fee larger than the
+    // wallet's whole native balance for a send that can proceed.
+    const pin = pinnedEvmFeeFields(feeData);
+    const gasPrice = pin ? pin.maxFeePerGas : (feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n);
+    return ethers.formatEther(gas * gasPrice);
+  });
 }
 
 export async function executeSend(wallet, networkKey, { to, amount, token }) {
@@ -2333,8 +2407,8 @@ const _feeGrab = async (fn) => { try { const v = await fn(); return Number.isFin
  *  target ≈ the same half hour), resolved + ceiling-clamped. */
 export async function getBtcFeeRateInfo() {
   const [primary, secondary] = await Promise.all([
-    _feeGrab(async () => { const r = await fetch(`${MEMPOOL}/v1/fees/recommended`); if (!r.ok) return null; const d = await r.json(); return Number(d?.halfHourFee); }),
-    _feeGrab(async () => { const r = await fetch("https://blockstream.info/api/fee-estimates"); if (!r.ok) return null; const d = await r.json(); return Number(d?.["3"]); }),
+    _feeGrab(async () => { const r = await fetch(`${MEMPOOL}/v1/fees/recommended`, { signal: AbortSignal.timeout(20000) }); if (!r.ok) return null; const d = await r.json(); return Number(d?.halfHourFee); }),
+    _feeGrab(async () => { const r = await fetch("https://blockstream.info/api/fee-estimates", { signal: AbortSignal.timeout(20000) }); if (!r.ok) return null; const d = await r.json(); return Number(d?.["3"]); }),
   ]);
   return resolveFeeRate({ primary, secondary, ceiling: BTC_FEE_CEILING_SATVB, fallback: 5 });
 }
@@ -2344,9 +2418,9 @@ export async function getBtcFeeRateInfo() {
  *  source failed, fall back to the next one. (QA 2026-11-07: the BTC
  *  send review died with the raw parse error `Unexpected token 'e',
  *  "endpoint d"… is not valid JSON` when a source answered text.) */
-async function fetchJsonOrNull(url) {
+async function fetchJsonOrNull(url, { timeoutMs = 0 } = {}) {
   try {
-    const r = await fetch(url);
+    const r = await fetch(url, timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : undefined);
     if (!r || !r.ok) return null;
     return await r.json().catch(() => null);
   } catch { return null; }
@@ -2376,7 +2450,7 @@ function validUtxoSet(d) {
  *  message. */
 export async function fetchBtcUtxos(address) {
   for (const base of [MEMPOOL, BLOCKSTREAM]) {
-    const list = validUtxoSet(await fetchJsonOrNull(`${base}/address/${address}/utxo`));
+    const list = validUtxoSet(await fetchJsonOrNull(`${base}/address/${address}/utxo`, { timeoutMs: 20000 }));
     if (list) return list;
   }
   throw new Error("Couldn't reach the fee sources — check your connection and try again");
@@ -2888,8 +2962,19 @@ export async function planLitecoinSend(phrase, { to, amountLtc, feeRate }) {
   // NB: the Esplora UTXO route is the singular /utxo on BOTH
   // litecoinspace and mempool.space — the plural /utxos is a 404
   // plain-text body (re-verified live 2026-11-07; see fetchBtcUtxos).
-  const res = await fetch(`${LTC_API}/address/${address}/utxo`);
-  const utxos = (await res.json()).filter(u => u.status && u.status.confirmed === true)
+  // The read is time-bounded and its failures are classified
+  // (2026-11-30 fleet repair): it used to ride an unbounded
+  // fetch and leak raw JSON-parse errors to the banner.
+  let res;
+  try { res = await fetch(`${LTC_API}/address/${address}/utxo`, { signal: AbortSignal.timeout(20000) }); }
+  catch (e) { throw tagNetworkDown(e); }
+  if (!res.ok) {
+    if (res.status === 429) throw new Error(`Litecoin network error (HTTP ${res.status}).`);
+    throw tagNetworkDown(new Error(`Litecoin network error (HTTP ${res.status}).`));
+  }
+  const utxoBody = await res.json().catch(() => null);
+  if (!Array.isArray(utxoBody)) throw tagNetworkDown(new Error("Litecoin returned an unreadable reply."));
+  const utxos = utxoBody.filter(u => u.status && u.status.confirmed === true)
     .sort((a, b) => b.value - a.value);
   const target = Math.round(amountLtc * 1e8);
   const picked = []; let sum = 0;
@@ -3065,9 +3150,19 @@ export async function planDogecoinSend(phrase, { to, amountDoge, feeRateKoinuByt
     throw new Error(`Dogecoin's minimum spendable output is ${DOGE_MIN_OUTPUT} DOGE — send at least that much.`);
   }
   const { rate, clamped } = resolveDogeFeeRate(feeRateKoinuByte ?? (await getDogeFeeInfo()).medianSatByte);
-  const res = await fetch(`${DOGECHAIN_API}/v1/address/unspent/${address}`, { signal: AbortSignal.timeout(20000) });
+  let res;
+  try { res = await fetch(`${DOGECHAIN_API}/v1/address/unspent/${address}`, { signal: AbortSignal.timeout(20000) }); }
+  catch (e) { throw tagNetworkDown(e); }
+  if (!res.ok) {
+    if (res.status === 429) throw new Error(`Dogecoin network error (HTTP ${res.status}).`);
+    throw tagNetworkDown(new Error(`Dogecoin network error (HTTP ${res.status}).`));
+  }
   const data = await res.json().catch(() => null);
-  const raw = Array.isArray(data?.unspent_outputs) ? data.unspent_outputs : [];
+  // A dead or erroring endpoint must not be read as an empty
+  // wallet (2026-11-30 fleet repair): only a well-formed reply
+  // with an empty list earns the no-coins sentence.
+  if (!data || !Array.isArray(data.unspent_outputs)) throw tagNetworkDown(new Error("Dogecoin returned an unreadable reply."));
+  const raw = data.unspent_outputs;
   const utxos = raw
     .filter(u => (u.confirmations ?? 0) >= 1 && u.tx_hex && u.tx_hash)
     .map(u => ({ txid: u.tx_hash, index: u.tx_output_n, valueKoinu: Number(u.value), txHex: u.tx_hex }))
@@ -3124,7 +3219,10 @@ async function fetchBlockchairDashboard(chain, address) {
   const res = await fetch(`https://api.blockchair.com/${chain}/dashboards/address/${encodeURIComponent(address)}`,
     { headers: { accept: "application/json" }, signal: AbortSignal.timeout(UTXO_READ_FETCH_MS) });
   const d = await res.json().catch(() => null);
-  if (!res.ok || !d || d.data == null) throw new Error(`Blockchair ${chain} read failed (HTTP ${res.status}).`);
+  if (!res.ok || !d || d.data == null) {
+    if (res.status === 429) throw new Error(`Blockchair ${chain} read failed (HTTP ${res.status}).`);
+    throw tagNetworkDown(new Error(`Blockchair ${chain} read failed (HTTP ${res.status}).`));
+  }
   return parseBlockchairDashboard(d);
 }
 async function fetchBlockchairRawTxHex(chain, txid) {
@@ -3132,7 +3230,10 @@ async function fetchBlockchairRawTxHex(chain, txid) {
     { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20000) });
   const d = await res.json().catch(() => null);
   const hexTx = d?.data?.[txid]?.raw_transaction;
-  if (!res.ok || typeof hexTx !== "string" || !hexTx) throw new Error(`Blockchair raw transaction read failed (HTTP ${res.status}).`);
+  if (!res.ok || typeof hexTx !== "string" || !hexTx) {
+    if (res.status === 429) throw new Error(`Blockchair raw transaction read failed (HTTP ${res.status}).`);
+    throw tagNetworkDown(new Error(`Blockchair raw transaction read failed (HTTP ${res.status}).`));
+  }
   return hexTx;
 }
 /** Blockchair raw-push broadcast (form-encoded `data` field).
@@ -3417,7 +3518,10 @@ async function fetchZcashTipHeight() {
     { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20000) });
   const d = await res.json().catch(() => null);
   const tip = Number(d?.data?.best_block_height ?? d?.data?.blocks);
-  if (!res.ok || !Number.isFinite(tip) || tip <= 0) throw new Error(`Blockchair Zcash stats read failed (HTTP ${res.status}).`);
+  if (!res.ok || !Number.isFinite(tip) || tip <= 0) {
+    if (res.status === 429) throw new Error(`Blockchair Zcash stats read failed (HTTP ${res.status}).`);
+    throw tagNetworkDown(new Error(`Blockchair Zcash stats read failed (HTTP ${res.status}).`));
+  }
   return tip;
 }
 /* ZIP-317 fee: 5,000 zats per logical action, where logical
@@ -3820,8 +3924,16 @@ export async function planBitcoinCashSend(phrase, { to, amountBch }) {
   const destScript = bchAddressToScript(to); // throws on a bad address
   const target = Math.round(amountBch * 1e8);
   if (target < BCH_DUST) throw new Error(`Amount is below the Bitcoin Cash dust limit (${BCH_DUST} satoshis).`);
-  const res = await fetch(`${HASKOIN_BCH}/address/${address}/unspent`);
-  const utxos = (await res.json()).filter(u => u.value > 0)
+  let res;
+  try { res = await fetch(`${HASKOIN_BCH}/address/${address}/unspent`, { signal: AbortSignal.timeout(20000) }); }
+  catch (e) { throw tagNetworkDown(e); }
+  if (!res.ok) {
+    if (res.status === 429) throw new Error(`Bitcoin Cash network error (HTTP ${res.status}).`);
+    throw tagNetworkDown(new Error(`Bitcoin Cash network error (HTTP ${res.status}).`));
+  }
+  const utxoBody = await res.json().catch(() => null);
+  if (!Array.isArray(utxoBody)) throw tagNetworkDown(new Error("Bitcoin Cash returned an unreadable reply."));
+  const utxos = utxoBody.filter(u => u.value > 0)
     .map(u => ({ txid: u.txid, index: u.index, value: u.value }))
     .sort((a, b) => b.value - a.value);
   const picked = []; let sum = 0;
@@ -4165,10 +4277,15 @@ async function koiosGet(path, { fetchImpl = null } = {}) {
   for (const base of CARDANO_KOIOS_READ_BASES) {
     try {
       const res = await doFetch(`${base}${path}`, { signal: AbortSignal.timeout(20000) });
-      if (!res.ok) throw new Error(`Koios lookup failed (HTTP ${res.status}).`);
+      if (!res.ok) {
+        const err = new Error(`Koios lookup failed (HTTP ${res.status}).`);
+        if (res.status !== 429) tagNetworkDown(err);
+        throw err;
+      }
       return await res.json();
     } catch (e) { lastErr = e; }
   }
+  if (lastErr instanceof TypeError) tagNetworkDown(lastErr);
   throw lastErr || new Error("Koios lookup failed.");
 }
 export async function getCardanoTip(opts = {}) { return parseKoiosTip(await koiosGet("/tip", opts)); }
@@ -4355,7 +4472,7 @@ export function buildCardanoPaymentTx({ paymentNode, paymentPub, utxos, to, amou
   }
   if (!result && foldRemainder != null) {
     const minAda = swapRawToAmount(String(cardanoMinUtxoLovelace(adaOutputBytes(changeBytes, 1000000n, null).length, params)), 6);
-    throw new Error(`That amount leaves ${swapRawToAmount(foldRemainder.toString(), 6)} ADA of change — below Cardano's ~${minAda} ADA minimum for a change output — and folding it into the fee would overpay the network. Send a little less so the change clears the minimum, or send the full balance.`);
+    throw reasonError(`That amount leaves ${swapRawToAmount(foldRemainder.toString(), 6)} ADA of change — below Cardano's ~${minAda} ADA minimum for a change output — and folding it into the fee would overpay the network. Send a little less so the change clears the minimum, or send the full balance.`);
   }
   if (!result) throw new Error("Not enough confirmed ADA to cover the amount plus the network fee (allowing for the network's minimum-change rule).");
   return {
@@ -4586,7 +4703,7 @@ export async function sendTron(wallet, { to, amount, token = null }) {
     const data = await tronPost("/wallet/createtransaction", {
       owner_address: ownerHex, to_address: tronAddressToHex(to), amount: Number(sun),
     });
-    if (!data || data.Error) throw new Error("Tron rejected the transfer: " + tronErrorText(data && data.Error));
+    if (!data || data.Error) throw boundedChainRefusal("Tron rejected the transfer: ", tronErrorText(data && data.Error));
     tx = data;
   } else {
     if (!isValidTronAddress(token.address)) throw new Error("Unknown Tron token contract.");
@@ -4599,7 +4716,7 @@ export async function sendTron(wallet, { to, amount, token = null }) {
       fee_limit: 100_000_000, call_value: 0,
     });
     if (!data || !data.result || data.result.result !== true) {
-      throw new Error("Tron rejected the token transfer: " + tronErrorText(data && data.result && data.result.message));
+      throw boundedChainRefusal("Tron rejected the token transfer: ", tronErrorText(data && data.result && data.result.message));
     }
     tx = data.transaction;
   }
@@ -4609,7 +4726,7 @@ export async function sendTron(wallet, { to, amount, token = null }) {
     signature: [signTronTxId(wallet, tx.txID)],
   });
   if (!cast || cast.result !== true) {
-    throw new Error("Tron network rejected the transaction: " + tronErrorText(cast && (cast.message || cast.code)));
+    throw boundedChainRefusal("Tron network rejected the transaction: ", tronErrorText(cast && (cast.message || cast.code)));
   }
   return { hash: tx.txID, txid: tx.txID };
 }
@@ -4710,15 +4827,35 @@ let _solRpcGood = 0;
  *  a submission must happen exactly once, in order. */
 const SOLANA_RACY_METHODS = new Set(["getBalance", "getAccountInfo", "getTokenAccountsByOwner", "getSignatureStatuses", "getLatestBlockhash", "getRecentPrioritizationFees"]);
 async function solanaRpc(method, params) {
+  // Transport failures on READS are tagged networkDown so the
+  // failure surface can say the network couldn't be reached to
+  // prepare — the message texts alone don't classify reliably
+  // across WebViews (thatguy01 repair, 2026-11-30). A broadcast
+  // (sendTransaction) is NEVER tagged: a lost response can mean
+  // the transaction landed, so its failures must never claim
+  // "nothing was sent". HTTP 429 stays untagged — the
+  // rate-limit sentence is the more useful truth there. A
+  // JSON-RPC error object is a definitive chain answer, not a
+  // transport failure, and is never tagged either.
+  const tagNet = (e) => {
+    if (method !== "sendTransaction" && e && typeof e === "object") e.networkDown = true;
+    return e;
+  };
   const attempt = (idx, timeoutMs) => async () => {
-    const res = await fetch(SOLANA_RPCS[idx], {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) throw new Error("Solana network error (HTTP " + res.status + ").");
+    let res;
+    try {
+      res = await fetch(SOLANA_RPCS[idx], {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) { throw tagNet(e); }
+    if (!res.ok) {
+      const e = new Error("Solana network error (HTTP " + res.status + ").");
+      throw res.status === 429 ? e : tagNet(e);
+    }
     const data = await res.json().catch(() => null);
-    if (!data) throw new Error("Solana returned an unreadable reply.");
+    if (!data) throw tagNet(new Error("Solana returned an unreadable reply."));
     if (data.error) throw new Error("Solana rejected the request: " + (data.error.message || "unknown error"));
     _solRpcGood = idx;
     return data.result;
@@ -4948,6 +5085,37 @@ export function solanaTxErrorText(err) {
   if (typeof err === "string") return err;
   try { return JSON.stringify(err) || "unknown error"; } catch { return "unknown error"; }
 }
+/** The native-SOL leftover gate (thatguy01 repair, 2026-11-30):
+ *  judged on the TOTAL spend leaving the account (amount + every
+ *  fee), because Solana itself refuses — InsufficientFundsForRent,
+ *  verified by live simulation of the exact failing shapes — any
+ *  transfer that would leave a nonzero remainder below the
+ *  rent-exempt minimum. Leaving exactly 0 (the account closes) or
+ *  at least the minimum is fine. Pure: the send sheet and the swap
+ *  execution gate judge the same shapes at review time with it, so
+ *  a doomed send is refused where the user can still act on the
+ *  reason — never discovered after a "broadcasting" spinner. The
+ *  refusal messages are the executors' own final words. */
+export function solanaNativeSendGate(balanceLamports, spendLamports, { insufficientMessage = "Not enough SOL to cover the amount plus the network fee." } = {}) {
+  const remaining = BigInt(balanceLamports) - BigInt(spendLamports);
+  if (remaining < 0n) return { ok: false, kind: "insufficient", remaining, message: insufficientMessage };
+  if (remaining > 0n && remaining < BigInt(SOLANA_RENT_EXEMPT_LAMPORTS)) {
+    return { ok: false, kind: "rent", remaining, message: `That would leave ${solLamportsToSol(remaining)} SOL behind — below Solana's rent-exempt minimum of ${solLamportsToSol(SOLANA_RENT_EXEMPT_LAMPORTS)} SOL, so the network would reject it. Send a little less, or everything but the fee.` };
+  }
+  return { ok: true, remaining };
+}
+/** Throw a gate verdict as the executor's final word. The error is
+ *  tagged userMessage so humanizeTxError passes it verbatim: the
+ *  rent sentence is 174 chars, over the 170-char generic
+ *  passthrough cap — that cap is exactly what hid this refusal
+ *  behind "Something went wrong preparing this" on the incident
+ *  phone while the executor had already composed the true,
+ *  actionable reason. */
+export function solanaGateError(gate) {
+  const e = new Error(gate.message);
+  e.userMessage = true;
+  return e;
+}
 /** Build, sign (locally) and broadcast a SOL transfer or an SPL token
  *  transfer. `token` is null for native SOL, otherwise a SOLANA_TOKENS
  *  {address, decimals}. Returns {hash, createsAta}. */
@@ -4963,11 +5131,8 @@ export async function sendSolana(phrase, { to, amount, token = null }) {
   if (!token) {
     const lamports = solSolToLamports(amount);
     if (lamports <= 0n) throw new Error("Enter an amount.");
-    const remaining = balance - lamports - SOLANA_BASE_FEE_LAMPORTS;
-    if (remaining < 0n) throw new Error("Not enough SOL to cover the amount plus the network fee.");
-    if (remaining > 0n && remaining < BigInt(SOLANA_RENT_EXEMPT_LAMPORTS)) {
-      throw new Error(`That would leave ${solLamportsToSol(remaining)} SOL behind — below Solana's rent-exempt minimum of ${solLamportsToSol(SOLANA_RENT_EXEMPT_LAMPORTS)} SOL, so the network would reject it. Send a little less, or everything but the fee.`);
-    }
+    const gate = solanaNativeSendGate(balance, lamports + SOLANA_BASE_FEE_LAMPORTS);
+    if (!gate.ok) throw solanaGateError(gate);
     tx.add(SolSystemProgram.transfer({ fromPubkey: from, toPubkey: new SolPublicKey(to), lamports }));
   } else {
     const raw = ethers.parseUnits(String(amount), token.decimals ?? 6);
@@ -5081,11 +5246,9 @@ export async function sendSolanaRampSplit(phrase, { to, amount, feeAmount, token
     feeRaw = solSolToLamports(feeAmount);
     if (providerRaw <= 0n) throw new Error("Enter an amount.");
     if (feeRaw <= 0n) throw new Error("That split carries no fee — use the plain send.");
-    const remaining = balance - providerRaw - feeRaw - SOLANA_BASE_FEE_LAMPORTS;
-    if (remaining < 0n) throw new Error("Not enough SOL to cover the amount plus Fluid's fee and the network fee.");
-    if (remaining > 0n && remaining < BigInt(SOLANA_RENT_EXEMPT_LAMPORTS)) {
-      throw new Error(`That would leave ${solLamportsToSol(remaining)} SOL behind — below Solana's rent-exempt minimum of ${solLamportsToSol(SOLANA_RENT_EXEMPT_LAMPORTS)} SOL, so the network would reject it. Send a little less, or everything but the fee.`);
-    }
+    const gate = solanaNativeSendGate(balance, providerRaw + feeRaw + SOLANA_BASE_FEE_LAMPORTS,
+      { insufficientMessage: "Not enough SOL to cover the amount plus Fluid's fee and the network fee." });
+    if (!gate.ok) throw solanaGateError(gate);
   } else {
     providerRaw = ethers.parseUnits(String(amount), token.decimals ?? 6);
     feeRaw = ethers.parseUnits(String(feeAmount), token.decimals ?? 6);
@@ -5224,6 +5387,18 @@ function suiClient() {
   if (!_suiClient) _suiClient = new SuiGraphQLClient({ url: SUI_GRAPHQL, network: "mainnet" });
   return _suiClient;
 }
+/** A Sui PREPARATION read (balance / coin list) over the single
+ *  GraphQL endpoint (2026-11-30 fleet repair): the SDK throws its
+ *  raw transport/GraphQL text, which the humaniser's length cap
+ *  then swallowed into the generic line. A failed preparation
+ *  read means the endpoint gave no usable answer — tag it
+ *  networkDown so the user hears the network sentence. Execution
+ *  (signAndExecuteTransaction) is deliberately NOT wrapped: a
+ *  lost response there can mean the transaction landed. */
+async function suiPrepRead(fn) {
+  try { return await fn(); }
+  catch (e) { throw tagNetworkDown(e instanceof Error ? e : new Error(String(e))); }
+}
 /** Every coin object of one type the address holds, via the GraphQL
  *  client's core API (paginated, capped at 10 pages) — the coin
  *  selection source for token sends, replacing the retired JSON-RPC
@@ -5257,7 +5432,7 @@ export async function sendSui(phrase, { to, amount, token = null }) {
   if (!token) {
     const mist = suiSuiToMist(amount);
     if (mist <= 0n) throw new Error("Enter an amount.");
-    const { balance } = await client.core.getBalance({ owner: from, coinType: SUI_COIN_TYPE });
+    const { balance } = await suiPrepRead(() => client.core.getBalance({ owner: from, coinType: SUI_COIN_TYPE }));
     if (mist + SUI_GAS_RESERVE_MIST > BigInt(balance.balance)) {
       throw new Error("Not enough SUI to cover the amount plus the network fee.");
     }
@@ -5268,7 +5443,7 @@ export async function sendSui(phrase, { to, amount, token = null }) {
   } else {
     const raw = ethers.parseUnits(String(amount), token.decimals ?? 6);
     if (raw <= 0n) throw new Error("Enter an amount.");
-    const coins = await suiListAllCoins(client, from, token.address);
+    const coins = await suiPrepRead(() => suiListAllCoins(client, from, token.address));
     const sorted = [...coins].sort((a, b) => (BigInt(b.balance) > BigInt(a.balance) ? 1 : BigInt(b.balance) < BigInt(a.balance) ? -1 : 0));
     const picked = []; let sum = 0n;
     for (const c of sorted) { picked.push(c); sum += BigInt(c.balance); if (sum >= raw) break; }
@@ -5284,7 +5459,7 @@ export async function sendSui(phrase, { to, amount, token = null }) {
   if (!txn) throw new Error("Sui returned an unreadable execution reply.");
   if (res.$kind === "FailedTransaction" || (txn.status && txn.status.success === false)) {
     const errMsg = (txn.status && txn.status.error && txn.status.error.message) || "execution failed";
-    throw new Error("Sui rejected the transaction: " + errMsg);
+    throw boundedChainRefusal("Sui rejected the transaction: ", errMsg);
   }
   return { hash: txn.digest };
 }
@@ -5571,7 +5746,7 @@ export async function sendStellar(phrase, { to, amount, token = null, memo = nul
     }
     const tl = (dest.balances || []).find(b => b.asset_code === token.code && b.asset_issuer === token.issuer);
     if (!tl) {
-      throw new Error(`The recipient can't receive ${token.code} yet — on Stellar, an account can only hold an asset it has opted into with a trustline, and this account has no trustline for ${token.code}.`);
+      throw reasonError(`The recipient can't receive ${token.code} yet — on Stellar, an account can only hold an asset it has opted into with a trustline, and this account has no trustline for ${token.code}.`);
     }
     const held = (sender.balances || []).find(b => b.asset_code === token.code && b.asset_issuer === token.issuer);
     if (!held || raw > xlmToStroops(held.balance)) {
@@ -5959,6 +6134,33 @@ async function cosmosSignerClient(phrase, chain, { registry = null } = {}) {
   const signer = await DirectSecp256k1Wallet.fromKey(child.privateKey, chain.prefix);
   return SigningStargateClient.connectWithSigner(chain.rpc, signer, { gasPrice: GasPrice.fromString(chain.gasPrice), ...(registry ? { registry } : {}) });
 }
+/** Classify a CosmJS failure (2026-11-30 fleet repair): the
+ *  SDK's raw error text is unbounded library material, which the
+ *  humaniser's caps swallowed into the generic line. A transport
+ *  failure at PREPARATION is tagged networkDown (its "nothing
+ *  was sent" is true there); at BROADCAST the same failure rides
+ *  untagged — a lost response can mean the transaction landed,
+ *  so it classifies by its text, which makes no such claim. A
+ *  chain refusal is bounded into the app's own sentence so the
+ *  user hears the actual reason. "insufficient funds" keeps its
+ *  dedicated class. */
+function cosmosSendError(e, { broadcast = false } = {}) {
+  const msg = String((e && e.message) || e || "");
+  if (/insufficient funds/i.test(msg)) return e;
+  const transport = (e instanceof TypeError)
+    || /failed to fetch|networkerror|load failed|timed? ?out|timeout|websocket|socket|econn|connection|unreachable|fetch failed|aborted/i.test(msg);
+  if (transport) return broadcast ? e : tagNetworkDown(e instanceof Error ? e : new Error(msg));
+  return boundedChainRefusal(broadcast ? "The chain couldn't complete this send: " : "The chain couldn't prepare this send: ", msg);
+}
+/** A Cosmos client-connect failure (2026-11-30 fleet repair):
+ *  a network failure, tagged as such — except the module-load
+ *  failures, which are build facts, not network facts, and
+ *  keep their own sentences. */
+function cosmosConnectError(e) {
+  const err = e instanceof Error ? e : new Error(String(e));
+  if (/isn't included in this build|hasn't loaded yet|doesn't match this build/.test(err.message)) return err;
+  return tagNetworkDown(err);
+}
 
 // ---------- Injective signer (EthAccount — see the family note) ----------
 // Hand-rolled because stock CosmJS emits the Cosmos pubkey type and
@@ -6021,9 +6223,14 @@ export function assembleInjectiveSignedTx({ privateKey, publicKey, msgAnys, feeA
  *  strings, or null when the account does not exist on-chain yet —
  *  a Cosmos account must exist before it can sign a transaction. */
 async function injectiveAccount(chain, address) {
-  const res = await fetch(`${chain.rest}/cosmos/auth/v1beta1/accounts/${address}`, { signal: AbortSignal.timeout(20000) });
+  let res;
+  try { res = await fetch(`${chain.rest}/cosmos/auth/v1beta1/accounts/${address}`, { signal: AbortSignal.timeout(20000) }); }
+  catch (e) { throw tagNetworkDown(e); }
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Injective account lookup failed (HTTP ${res.status}).`);
+  if (!res.ok) {
+    if (res.status === 429) throw new Error(`Injective account lookup failed (HTTP ${res.status}).`);
+    throw tagNetworkDown(new Error(`Injective account lookup failed (HTTP ${res.status}).`));
+  }
   const data = await res.json().catch(() => null);
   const acct = data?.account || {};
   const base = acct.base_account || acct;
@@ -6033,13 +6240,21 @@ async function injectiveAccount(chain, address) {
 /** POST a signed transaction to the chain's simulate endpoint;
  *  resolves with gas_info, throws the chain's own message otherwise. */
 async function injectiveSimulate(chain, txBytes) {
-  const res = await fetch(`${chain.rest}/cosmos/tx/v1beta1/simulate`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tx_bytes: base64.encode(txBytes) }), signal: AbortSignal.timeout(30000),
-  });
+  let res;
+  try {
+    res = await fetch(`${chain.rest}/cosmos/tx/v1beta1/simulate`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tx_bytes: base64.encode(txBytes) }), signal: AbortSignal.timeout(30000),
+    });
+  } catch (e) { throw tagNetworkDown(e); }
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.gas_info) {
-    throw new Error((data?.message || `Injective simulation failed (HTTP ${res.status}).`).trim());
+    // The node's own message is unbounded chain text — bound it
+    // into the app's sentence (2026-11-30 fleet repair) instead
+    // of letting the humaniser's cap swallow it whole.
+    if (data?.message) throw boundedChainRefusal("Injective simulation failed: ", data.message);
+    if (res.status === 429) throw new Error(`Injective simulation failed (HTTP ${res.status}).`);
+    throw tagNetworkDown(new Error(`Injective simulation failed (HTTP ${res.status}).`));
   }
   return data.gas_info;
 }
@@ -6104,8 +6319,11 @@ async function sendInjective(phrase, chain, { to, amount, fee = null, denom = nu
   });
   const data = await res.json().catch(() => null);
   const txr = data?.tx_response;
-  if (!res.ok || !txr) throw new Error((data?.message || `Injective broadcast failed (HTTP ${res.status}).`).trim());
-  if (Number(txr.code) !== 0) throw new Error(`Injective rejected the transaction: ${(txr.raw_log || "code " + txr.code).trim().slice(0, 240)}`);
+  if (!res.ok || !txr) {
+    if (data?.message) throw boundedChainRefusal("Injective broadcast failed: ", data.message);
+    throw new Error(`Injective broadcast failed (HTTP ${res.status}).`);
+  }
+  if (Number(txr.code) !== 0) throw boundedChainRefusal("Injective rejected the transaction: ", txr.raw_log || "code " + txr.code);
   return { hash: txr.txhash };
 }
 /** PURE builder: an Injective transaction over ARBITRARY
@@ -6130,8 +6348,11 @@ async function broadcastInjectiveTx(chain, txBytes) {
   });
   const data = await res.json().catch(() => null);
   const txr = data?.tx_response;
-  if (!res.ok || !txr) throw new Error((data?.message || `Injective broadcast failed (HTTP ${res.status}).`).trim());
-  if (Number(txr.code) !== 0) throw new Error(`Injective rejected the transaction: ${(txr.raw_log || "code " + txr.code).trim().slice(0, 240)}`);
+  if (!res.ok || !txr) {
+    if (data?.message) throw boundedChainRefusal("Injective broadcast failed: ", data.message);
+    throw new Error(`Injective broadcast failed (HTTP ${res.status}).`);
+  }
+  if (Number(txr.code) !== 0) throw boundedChainRefusal("Injective rejected the transaction: ", txr.raw_log || "code " + txr.code);
   return { hash: txr.txhash };
 }
 /** Injective send of arbitrary EncodeObjects (Skip rail): the
@@ -6167,14 +6388,17 @@ export async function estimateCosmosFee(phrase, chainKey, { to, amount, denom = 
   if (chain.key === "injective") return estimateInjectiveFee(phrase, chain, { to, amount, denom, decimals });
   const from = cosmosAddress(phrase, chainKey);
   const raw = ethers.parseUnits(String(amount), decimals ?? chain.decimals).toString();
-  const client = await cosmosSignerClient(phrase, chain);
+  let client;
+  try { client = await cosmosSignerClient(phrase, chain); }
+  catch (e) { throw cosmosConnectError(e); }
   try {
     const gasUsed = await client.simulate(from, [cosmosMsgSend(chain, from, to, raw, denom || chain.denom)], "");
     const { calculateFee, GasPrice } = cosmosSdkSync();
     const fee = calculateFee(Math.round(gasUsed * 1.4), GasPrice.fromString(chain.gasPrice));
     const coin = fee.amount[0] || { denom: chain.denom, amount: "0" };
     return { fee, feeText: ethers.formatUnits(BigInt(coin.amount), chain.decimals), feeSymbol: chain.symbol };
-  } finally { client.disconnect(); }
+  } catch (e) { throw cosmosSendError(e); }
+  finally { client.disconnect(); }
 }
 /** Build, sign (locally — CosmJS signing with Fluid's derived key) and
  *  broadcast a bank MsgSend of the chain's native asset. Pass the fee
@@ -6191,11 +6415,17 @@ export async function sendCosmos(phrase, chainKey, { to, amount, fee = null, den
   // above); the other six chains ride the CosmJS client below.
   if (chain.key === "injective") return sendInjective(phrase, chain, { to, amount, fee, denom, decimals });
   const from = cosmosAddress(phrase, chainKey);
-  const client = await cosmosSignerClient(phrase, chain);
+  let client;
+  try { client = await cosmosSignerClient(phrase, chain); }
+  catch (e) { throw cosmosConnectError(e); }
   try {
     const result = await client.signAndBroadcast(from, [cosmosMsgSend(chain, from, to, raw.toString(), denom || chain.denom)], fee || "auto", "");
-    cosmosSdkSync().assertIsDeliverTxSuccess(result);
+    try { cosmosSdkSync().assertIsDeliverTxSuccess(result); }
+    catch (e) { throw boundedChainRefusal("The chain rejected this send: ", (e && e.message) || e); }
     return { hash: result.transactionHash };
+  } catch (e) {
+    if (e && e.userMessage) throw e;
+    throw cosmosSendError(e, { broadcast: true });
   } finally { client.disconnect(); }
 }
 
@@ -11580,13 +11810,13 @@ export async function executeOneClickSwapRoute(wallet, route, onProgress = () =>
   let destinationTag = null, depositMemo = null;
   if (route.fromChainKey === "stellar") {
     if (!(typeof oc.depositMemo === "string" && oc.depositMemo))
-      throw new Error("1Click quoted this Stellar swap without a deposit memo — a Stellar deposit without its memo can't be matched to your swap, so Fluid refused before anything was sent. Nothing was sent; search again.");
+      throw reasonError("1Click quoted this Stellar swap without a deposit memo — a Stellar deposit without its memo can't be matched to your swap, so Fluid refused before anything was sent. Nothing was sent; search again.");
     depositMemo = String(oc.depositMemo);
   } else if (oc.depositMemo) {
     if (route.fromChainKey === "xrpl" && /^\d+$/.test(String(oc.depositMemo)) && Number(oc.depositMemo) <= 4294967295) {
       destinationTag = Number(oc.depositMemo);
     } else {
-      throw new Error(`1Click quoted this swap with a deposit memo, and a plain ${destChainName(route.fromChainKey)} transfer can't carry one — Fluid refused before anything was sent. Nothing was sent; search again.`);
+      throw reasonError(`1Click quoted this swap with a deposit memo, and a plain ${destChainName(route.fromChainKey)} transfer can't carry one — Fluid refused before anything was sent. Nothing was sent; search again.`);
     }
   }
   if (!oneClickDepositAddressOk(route.fromChainKey, oc.depositAddress))
@@ -12714,14 +12944,14 @@ export async function executeRelayTronSwapRoute(wallet, route, onProgress = () =
         timestampMs: ts, expirationMs: ts + 600_000,
       });
       const bounds = checkRelayTronStepBounds(route, step, item, rawDataHex, owner);
-      if (!bounds.ok) throw new Error(bounds.reason);
+      if (!bounds.ok) throw reasonError(bounds.reason);
       const txID = ethers.sha256("0x" + rawDataHex).slice(2);
       onProgress(`Signing Tron step ${i + 1} of ${steps.length}…`);
       const cast = await tronPost("/wallet/broadcasttransaction", {
         txID, raw_data_hex: rawDataHex, signature: [signTronTxId(wallet, txID)],
       });
       if (!cast || cast.result !== true) {
-        throw new Error("Tron network rejected the transaction: " + tronErrorText(cast && (cast.message || cast.code)));
+        throw boundedChainRefusal("Tron network rejected the transaction: ", tronErrorText(cast && (cast.message || cast.code)));
       }
       hashes.push(txID);
       if (bounds.approve) {
@@ -12872,7 +13102,7 @@ export async function executeRelayTonSwapRoute(wallet, route, onProgress = () =>
   if (!phrase) throw new Error("The wallet is locked — unlock it to swap from TON.");
   const fromAddress = tonAddressFromPhrase(phrase);
   const bounds = checkRelayTonStepBounds(route, fromAddress);
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   const acct = await getTonAccount(fromAddress);
   const native = acct && Array.isArray(acct.balances) ? acct.balances[0] : null;
   let have = null;
@@ -13294,9 +13524,9 @@ export async function executeOpenOceanSwapRoute(wallet, route, onProgress = () =
   const fromKey = OPENOCEAN_CHAINS[Number(route?.fromChainId)];
   if (!fromKey) throw new Error("OpenOcean swap source chain is not a Fluid network.");
   const { ok, reason } = swapRouteExecutable(route);
-  if (!ok) throw new Error(reason);
+  if (!ok) throw reasonError(reason);
   const bounds = checkOpenOceanSwapBounds(route, wallet.address);
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   const provider = providerFor(fromKey);
   const signer = wallet.connect(provider);
   const oo = route.openocean;
@@ -13793,7 +14023,7 @@ async function soroswapSubmitTrustline(phrase, xdr, fetchImpl) {
  *  the trustline step ran). */
 export async function executeSoroswapSwapRoute(wallet, route, onProgress = () => {}, opts = {}) {
   const { ok, reason } = swapRouteExecutable(route);
-  if (!ok) throw new Error(reason);
+  if (!ok) throw reasonError(reason);
   const cfg = soroswapConfig(opts.soroswap || {});
   if (!cfg.apiKey) throw new Error("Stellar swaps aren't available right now.");
   const phrase = wallet?.phrase || wallet?.mnemonic?.phrase;
@@ -13805,14 +14035,14 @@ export async function executeSoroswapSwapRoute(wallet, route, onProgress = () =>
   if (build.trustline) {
     onProgress(`First, a separate step: your account needs a trustline to hold ${build.trustline.assetCode} — signing it locks 0.5 XLM as reserve, then your swap is built.`);
     const tb = checkSoroswapTrustlineBounds(build.trustline.xdr, owner, build.trustline);
-    if (!tb.ok) throw new Error(tb.reason);
+    if (!tb.ok) throw reasonError(tb.reason);
     hashes.push(await soroswapSubmitTrustline(phrase, build.trustline.xdr, fetchImpl));
     onProgress("Trustline added — building your swap…");
     build = await soroswapBuild(route, owner, cfg, fetchImpl);
     if (build.trustline) throw new Error("Stellar still needs another trustline before this swap — search for routes again.");
   }
   const bounds = checkSoroswapSwapBounds(route, build.xdr, owner);
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   const tx = soroswapDecodeTx(build.xdr);
   const acct = await stellarFetchAccount(owner);
   if (!acct) throw new Error("Your Stellar account isn't activated yet — it needs to receive at least 1 XLM before it can swap.");
@@ -14378,14 +14608,14 @@ async function tronSendNativeSun(wallet, toAddress, sun) {
   const data = await tronPost("/wallet/createtransaction", {
     owner_address: ownerHex, to_address: tronAddressToHex(toAddress), amount: Number(sun),
   });
-  if (!data || data.Error) throw new Error("Tron rejected the transfer: " + tronErrorText(data && data.Error));
+  if (!data || data.Error) throw boundedChainRefusal("Tron rejected the transfer: ", tronErrorText(data && data.Error));
   if (!data.txID || !data.raw_data) throw new Error("Tron did not return a transaction to sign.");
   const cast = await tronPost("/wallet/broadcasttransaction", {
     txID: data.txID, raw_data: data.raw_data, raw_data_hex: data.raw_data_hex,
     signature: [signTronTxId(wallet, data.txID)],
   });
   if (!cast || cast.result !== true) {
-    throw new Error("Tron network rejected the transaction: " + tronErrorText(cast && (cast.message || cast.code)));
+    throw boundedChainRefusal("Tron network rejected the transaction: ", tronErrorText(cast && (cast.message || cast.code)));
   }
   return data.txID;
 }
@@ -14457,14 +14687,14 @@ export async function executeSunswapSwapRoute(wallet, route, onProgress = () => 
     timestampMs: ts, expirationMs: ts + 600_000,
   });
   const bounds = checkSunswapSwapBounds(route, rawDataHex, owner);
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   const txID = ethers.sha256("0x" + rawDataHex).slice(2);
   onProgress("Signing the SunSwap swap…");
   const cast = await tronPost("/wallet/broadcasttransaction", {
     txID, raw_data_hex: rawDataHex, signature: [signTronTxId(wallet, txID)],
   });
   if (!cast || cast.result !== true) {
-    throw new Error("Tron network rejected the transaction: " + tronErrorText(cast && (cast.message || cast.code)));
+    throw boundedChainRefusal("Tron network rejected the transaction: ", tronErrorText(cast && (cast.message || cast.code)));
   }
   const hashes = [txID];
   const info = await tronSwapReceipt(txID);
@@ -15205,9 +15435,9 @@ export async function executeAcrossSwapRoute(wallet, route, onProgress = () => {
   const fromKey = Object.keys(NETWORKS).find(k => NETWORKS[k].chainId === Number(route?.fromChainId));
   if (!fromKey) throw new Error("Across swap source chain is not a Fluid network.");
   const { ok, reason } = swapRouteExecutable(route);
-  if (!ok) throw new Error(reason);
+  if (!ok) throw reasonError(reason);
   const bounds = checkAcrossDepositBounds(route, wallet.address);
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   const provider = providerFor(fromKey);
   const signer = wallet.connect(provider);
   const ac = route.across;
@@ -16172,7 +16402,7 @@ export async function getArkadeOffboardRoute(args) {
  *  on-chain output lands with the operator's batch. */
 export async function executeArkadeOffboardRoute({ route, btcAddress, amountSats, offboard, onProgress = () => {} } = {}) {
   const gate = swapRouteExecutable(route);
-  if (!gate.ok) throw new Error(gate.reason);
+  if (!gate.ok) throw reasonError(gate.reason);
   if (typeof offboard !== "function")
     throw new Error("This step needs the Arkade module to exit to Bitcoin — open Fluid from fluidwallet.dpdns.org to run it.");
   const addr = String(btcAddress || "").trim();
@@ -16881,7 +17111,7 @@ export async function createSatoraSwap(route, { phrase, index = 0, userAddress }
   }
   const data = await satoraFetchJson(s.destKey === "bitcoin" ? "/swap/evm/bitcoin" : s.destKey === "arkade" ? "/swap/evm/arkade" : "/swap/evm/lightning", { method: "POST", destKey: s.destKey, body, nativeHtlc: s.htlcKind === "native" });
   const check = checkSatoraCreateResponse(route, data, { identity, claimPk: s.destKey === "arkade" ? identity.claimPk : claim?.claimPk });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   return {
     id: data.id, provider: "satora", index: Math.max(0, Math.floor(Number(index) || 0)),
     destKey: s.destKey, fromChainKey: Object.keys(SATORA_CHAIN_ID_BY_KEY).find(k => SATORA_CHAIN_ID_BY_KEY[k] === Number(route.fromChainId)) || null,
@@ -17138,7 +17368,7 @@ export async function createSatoraArkadeSourceSwap(route, { phrase, index = 0 } 
     data = await satoraFetchJson("/swap/arkade/lightning", { method: "POST", destKey: "arkade", body, extraHeaders: { "x-satora-lightning-version": String(SATORA_LIGHTNING_VERSION) } });
     check = checkSatoraArkadeToLnCreateResponse(route, data, { identity });
   }
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   const vhtlcAddress = s.destKey === "evm" ? data.btc_vhtlc_address : data.arkade_vhtlc_address;
   return {
     id: data.id, provider: "satora", index: Math.max(0, Math.floor(Number(index) || 0)),
@@ -17247,7 +17477,7 @@ export function checkSatoraRedeemCalldata(record, data) {
 export async function fetchSatoraRedeemCalldata(record, destKey = "arkade") {
   const data = await satoraFetchJson(`/swap/${encodeURIComponent(record.id)}/redeem-and-swap-calldata?destination=${encodeURIComponent(String(record.destInput || ""))}`, { destKey });
   const check = checkSatoraRedeemCalldata(record, data);
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   return check;
 }
 /** The POST /swap/bitcoin/evm create body (SDK 2.8.1 shape,
@@ -17455,7 +17685,7 @@ export async function createSatoraBtcSourceSwap(route, { phrase, index = 0 } = {
     data = await satoraFetchJson("/swap/bitcoin/lightning", { method: "POST", destKey: "lightning", body });
   }
   const check = checkSatoraBtcSourceCreateResponse(route, data, { identity, claimingAddress });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   const isEvm = s.destKey === "evm";
   return {
     id: data.id, provider: "satora", index: Math.max(0, Math.floor(Number(index) || 0)),
@@ -17506,7 +17736,7 @@ export async function createSatoraBtcSourceSwap(route, { phrase, index = 0 } = {
  *  funded swap is recovered by the record's refund action. */
 export async function executeSatoraBtcSourceRoute({ phrase, route, storage, onProgress = () => {}, fundSwap = null } = {}) {
   const gate = swapRouteExecutable(route);
-  if (!gate.ok) throw new Error(gate.reason);
+  if (!gate.ok) throw reasonError(gate.reason);
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
     throw new Error("Satora swaps need storage to persist the swap id before funding — refusing to create an unrecoverable swap.");
   if (!phrase) throw new Error("The unlocked wallet is not available for this swap.");
@@ -17717,7 +17947,7 @@ async function fetchSatoraRifRelayConfig() {
     satoraRifConfigPromise = (async () => {
       const data = await satoraFetchJson("/chain-config");
       const cfg = checkSatoraRifRelayConfig(data);
-      if (!cfg) throw new Error("Satora's published RIF Relay configuration for Rootstock does not match the deployment Fluid was built against — refusing the claim rather than following a drifted config.");
+      if (!cfg) throw reasonError("Satora's published RIF Relay configuration for Rootstock does not match the deployment Fluid was built against — refusing the claim rather than following a drifted config.");
       return cfg;
     })();
     satoraRifConfigPromise.catch(() => { satoraRifConfigPromise = null; });
@@ -17819,7 +18049,7 @@ export async function claimSatoraRifRelaySwap(record, { phrase } = {}) {
   const gasPrice = estGasPrice > chainInfo.minGasPrice ? estGasPrice : chainInfo.minGasPrice;
   const fee = satoraRifClaimFeeWei(estimation, gasPrice, chainInfo.minGasPrice);
   if (fee >= amount)
-    throw new Error(`The RIF Relay fee (${fee.toString()} wei) would eat the whole payout (${amount.toString()} wei) — refusing to claim. The payout stays locked for your smart wallet; try again when Rootstock gas is cheaper.`);
+    throw reasonError(`The RIF Relay fee (${fee.toString()} wei) would eat the whole payout (${amount.toString()} wei) — refusing to claim. The payout stays locked for your smart wallet; try again when Rootstock gas is cheaper.`);
   const req = buildReq(fee, gasPrice);
   const signature = await ownerWallet.signTypedData(req.domain, req.types, req.message);
   const relayed = await rifRelayJson(cfg.serverUrl + "/relay", { method: "POST", body: envelope(req, signature) });
@@ -18004,7 +18234,7 @@ async function prepareRifRelayCall({ phrase, to, valueWei = 0n, data = "0x", cal
   const gasPrice = estGasPrice > chainInfo.minGasPrice ? estGasPrice : chainInfo.minGasPrice;
   const fee = satoraRifClaimFeeWei(estimation, gasPrice, chainInfo.minGasPrice);
   if (value > 0n && fee >= value)
-    throw new Error(`The RIF Relay fee (${fee.toString()} wei) would eat the whole amount (${value.toString()} wei) — refusing to send. The RBTC stays in your smart wallet; try again when Rootstock gas is cheaper.`);
+    throw reasonError(`The RIF Relay fee (${fee.toString()} wei) would eat the whole amount (${value.toString()} wei) — refusing to send. The RBTC stays in your smart wallet; try again when Rootstock gas is cheaper.`);
   if (balance < value + fee)
     throw new Error(`Your smart wallet holds ${swapRawToAmount(balance.toString(), 18)} RBTC — this send needs the amount plus the relay fee (${swapRawToAmount((value + fee).toString(), 18)} RBTC together). Lower the amount and review again.`);
   return { ownerWallet, owner, smartWallet, cfg, chainInfo, provider, deployed, nonce, balanceWei: balance.toString(), fee, gasPrice, estimation, buildReq, kind: deployed ? "relay" : "deploy" };
@@ -18161,7 +18391,7 @@ export const claimSatoraBtcEvmSwap = claimSatoraArkadeEvmSwap;
  *  (claimSatoraArkadeEvmSwap). */
 export async function executeSatoraArkadeSourceRoute({ phrase, route, storage, fundVhtlc, onProgress = () => {} } = {}) {
   const gate = swapRouteExecutable(route);
-  if (!gate.ok) throw new Error(gate.reason);
+  if (!gate.ok) throw reasonError(gate.reason);
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
     throw new Error("Satora swaps need storage to persist the swap id before funding — refusing to create an unrecoverable swap.");
   if (typeof fundVhtlc !== "function")
@@ -18381,7 +18611,7 @@ export async function createSatoraLnSourceSwap(route, { phrase, index = 0 } = {}
     data = await satoraFetchJson("/swap/lightning/bitcoin", { method: "POST", destKey: "bitcoin", body });
   }
   const check = checkSatoraLnCreateResponse(route, data, { identity, claimingAddress });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   const isEvm = s.destKey === "evm";
   return {
     id: data.id, provider: "satora", index: Math.max(0, Math.floor(Number(index) || 0)),
@@ -18605,7 +18835,7 @@ export function checkSatoraEvmBtcClaim(record, data, { claimPk } = {}) {
  *  the user's own Bitcoin address or it is not returned. */
 export function buildSatoraEvmBtcClaim({ record, swap, utxos, identity, taproot, destinationAddress, feeRateSatPerVb } = {}) {
   const check = checkSatoraEvmBtcClaim(record, swap, { claimPk: taproot?.claimPk });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   if (!identity || String(record.hashLock || "").toLowerCase() !== String(identity.hashLock || "").toLowerCase())
     throw new Error("This wallet does not hold this swap's secret.");
   if (record.destInput && String(destinationAddress || "") !== String(record.destInput))
@@ -18740,7 +18970,7 @@ function bytesToHexPub(secretKey) {
  *  record id is the tracking handle). */
 export async function executeSatoraLnSourceRoute({ phrase, route, storage, payInvoice, onProgress = () => {} } = {}) {
   const gate = swapRouteExecutable(route);
-  if (!gate.ok) throw new Error(gate.reason);
+  if (!gate.ok) throw reasonError(gate.reason);
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
     throw new Error("Satora swaps need storage to persist the swap id before paying — refusing to create an unrecoverable swap.");
   if (typeof payInvoice !== "function")
@@ -18846,7 +19076,7 @@ export function checkSatoraFundingComponents(comp, record) {
 export async function fetchSatoraFundingComponents(record) {
   const data = await satoraFetchJson(`/swap/${encodeURIComponent(record.id)}/swap-and-lock-calldata-permit2`, { destKey: record.destKey });
   const check = checkSatoraFundingComponents(data, record);
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   return data;
 }
 // ---------- Permit2 witness funding (spec received 2026-11-09) ----------
@@ -19504,7 +19734,7 @@ export async function executeSatoraCollabRefundEvmSwap(wallet, record, storage, 
   if (record.refundedAt && phase.phase !== "refund-available")
     throw new Error("This swap was already refunded.");
   if (phase.refundPath === "unilateral")
-    throw new Error(`This swap's refund runs on the timelock path, which opens at ${new Date(Number(record.refundLocktime) * 1000).toLocaleString()} — the collaborative refund does not cover it; once that time has passed, the timelock refund action in this list executes it from your own wallet.`);
+    throw reasonError(`This swap's refund runs on the timelock path, which opens at ${new Date(Number(record.refundLocktime) * 1000).toLocaleString()} — the collaborative refund does not cover it; once that time has passed, the timelock refund action in this list executes it from your own wallet.`);
   if (phase.refundPath !== "collaborative")
     throw new Error(`This swap is not in a refundable state (status: ${status}).`);
   // Native locks (§153) have no collaborative path in this
@@ -19528,7 +19758,7 @@ export async function executeSatoraCollabRefundEvmSwap(wallet, record, storage, 
   onProgress("Fetching Satora's refund terms…");
   const rawParams = await fetchSatoraCollabRefundParams(record);
   const checked = checkSatoraCollabRefundParams(live, rawParams, { depositor, chainId: chain.chainId, lockedAmountRaw });
-  if (!checked.ok) throw new Error(checked.reason);
+  if (!checked.ok) throw reasonError(checked.reason);
   if (checked.path === "unavailable")
     throw new Error(`Satora offers no collaborative refund for this swap — the locked tokens stay refundable on the timelock path, which opens at ${new Date(Number(record.refundLocktime) * 1000).toLocaleString()}.`);
   if (checked.path === "coordinator") {
@@ -19552,9 +19782,9 @@ export async function executeSatoraCollabRefundEvmSwap(wallet, record, storage, 
   onProgress("Fetching Satora's refund signature…");
   const rawSig = await fetchSatoraCollabRefundSignature(record, depositor);
   const sigChecked = checkSatoraCollabRefundSignature(live, rawSig, { depositor, chainId: chain.chainId, lockedAmountRaw });
-  if (!sigChecked.ok) throw new Error(sigChecked.reason);
+  if (!sigChecked.ok) throw reasonError(sigChecked.reason);
   const call = buildSatoraRefundBySigCall({ record: live, sig: sigChecked.sig });
-  if (!call.ok) throw new Error(call.reason);
+  if (!call.ok) throw reasonError(call.reason);
   const submit = typeof opts?.submitRefundCall === "function" ? opts.submitRefundCall : defaultSatoraRefundSubmit(wallet);
   onProgress("Verifying the refund call against the lock, then broadcasting it from your wallet…");
   const txHash = await submit({ to: call.to, data: call.data, chainKey: chain.chainKey, from: depositor });
@@ -19776,7 +20006,7 @@ export async function executeSatoraUnilateralRefundEvmSwap(wallet, record, stora
   }
   const live = { ...record, status };
   const call = buildSatoraUnilateralRefundCall(live, { lockedAmountRaw, nowSec: chainNowSec });
-  if (!call.ok) throw new Error(call.reason);
+  if (!call.ok) throw reasonError(call.reason);
   const submit = typeof opts?.submitRefundCall === "function" ? opts.submitRefundCall : defaultSatoraRefundSubmit(wallet);
   onProgress("Verifying the refund call against the lock, then broadcasting it from your wallet — you pay the funding chain's gas…");
   const txHash = await submit({ to: call.to, data: call.data, chainKey: chain.chainKey, from: depositor });
@@ -20035,9 +20265,9 @@ export async function executeRampFeeSendEvm(wallet, networkKey, { token, legs, d
   const nowSec = Math.floor(Date.now() / 1000);
   const built = buildRampPermitBatch({ chainId: net.chainId, owner, token: token.address, legs,
     nonce: rampPermitNonce(), deadline: nowSec + deadlineSecs, nowSec });
-  if (!built.ok) throw new Error(built.reason);
+  if (!built.ok) throw reasonError(built.reason);
   const checked = checkRampPermitBatch(built, { chainId: net.chainId, owner, token: token.address, legs });
-  if (!checked.ok) throw new Error(checked.reason);
+  if (!checked.ok) throw reasonError(checked.reason);
   const signature = await signer.signTypedData(built.domain, built.types, built.message);
   const permit2 = new ethers.Contract(PERMIT2_ADDRESS, RAMP_PERMIT2_ABI, signer);
   const permit = { permitted: built.message.permitted, nonce: built.message.nonce, deadline: built.message.deadline };
@@ -20237,7 +20467,7 @@ export async function createLnArkadeSwap({ identity, sourceSats, targetArkadeAdd
     body,
   });
   const check = checkLnArkadeCreateResponse(data, { identity, sourceSats, targetArkadeAddress });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   return parseLnArkadeCreation(data);
 }
 export async function fetchLnArkadeSwapStatus(id) {
@@ -20899,7 +21129,7 @@ function defaultSatoraNativeLockSubmit(wallet) {
  *  (buildSatoraNativeLockCall) before anything is signed. */
 async function fundSatoraNativeSwapRecord(wallet, record, storage, onProgress = () => {}, opts = {}) {
   const built = buildSatoraNativeLockCall(record);
-  if (!built.ok) throw new Error(built.reason);
+  if (!built.ok) throw reasonError(built.reason);
   onProgress("Locking your RBTC into the swap's Rootstock HTLC from your own account…");
   const submit = typeof opts?.submitNativeLock === "function" ? opts.submitNativeLock : defaultSatoraNativeLockSubmit(wallet);
   const txHash = await submit({ to: built.to, data: built.data, value: built.value, chainKey: record.fromChainKey || "rootstock" });
@@ -20934,7 +21164,7 @@ async function fundSatoraSwapRecord(wallet, record, storage, onProgress = () => 
   const deadline = nowSec + SATORA_FUNDING_DEADLINE_SECS;
   const nonce = satoraRandomPermitNonce();
   const built = buildSatoraPermitTypedData({ comp, record, depositor: wallet.address, nonce, deadline, nowSec });
-  if (!built.ok) throw new Error(built.reason);
+  if (!built.ok) throw reasonError(built.reason);
   onProgress("Signing the funding authorisation…");
   const signature = await wallet.signTypedData(built.domain, built.types, built.message);
   if (!/^0x[0-9a-fA-F]{130}$/.test(String(signature || "")))
@@ -20942,7 +21172,7 @@ async function fundSatoraSwapRecord(wallet, record, storage, onProgress = () => 
   let eip2612Permit = null;
   const permit = buildSatoraEip2612Permit({ comp, record, depositor: wallet.address, deadline });
   if (permit) {
-    if (!permit.ok) throw new Error(permit.reason);
+    if (!permit.ok) throw reasonError(permit.reason);
     const ps = wallet.signingKey.sign(permit.digest);
     eip2612Permit = { v: ps.v, r: String(ps.r).slice(2), s: String(ps.s).slice(2), value: permit.value, deadline, nonce: permit.nonce };
   }
@@ -21016,7 +21246,7 @@ async function satoraBridgeBurnEvm(wallet, rec, storage, onProgress, opts) {
   rec.bridge.destinationCaller = caller;
   const call = buildSatoraCctpEvmBurn({ amountRaw: rec.fromAmount, mintRecipient: wallet.address, burnToken: tok.address, destinationCaller: caller, maxFeeRaw: rec.bridge.maxFeeRaw });
   const check = checkSatoraCctpEvmBurn(call, { userAddress: wallet.address, amountRaw: rec.fromAmount, burnToken: tok.address, destinationCaller: caller, maxFeeRaw: rec.bridge.maxFeeRaw });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   onProgress("Burning your USDC on Base for the crossing…");
   const unsigned = { to: call.to, data: call.data, value: 0n, chainId: net.chainId };
   const populated = await signer.populateTransaction(unsigned);
@@ -21064,7 +21294,7 @@ async function satoraBridgeBurnSolana(wallet, rec, storage, onProgress) {
     blockhash, priorityFeeMicroLamports: priorityFee,
   });
   const check = checkSatoraSolanaCctpBurn(built, { owner, mintRecipient: wallet.address, destinationCaller: caller, amountRaw: rec.fromAmount, maxFeeRaw: rec.bridge.maxFeeRaw });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   // Simulate the exact artifact (message-account signature in
   // place) before the owner signs anything.
   const sim = await solanaRpcHedged("simulateTransaction", [base64.encode(built.transaction), { sigVerify: false, commitment: "processed" }], { rounds: 2 });
@@ -21151,7 +21381,7 @@ async function driveSatoraBridge(wallet, record, storage, onProgress = () => {},
     const caller = String(rec.bridge.destinationCaller || "").toLowerCase();
     if (att && caller === user.toLowerCase()) {
       const msgCheck = checkSatoraCctpMessage(att.message, { userAddress: user, sourceDomain: rec.bridge.domain, destinationCaller: rec.bridge.destinationCaller });
-      if (!msgCheck.ok) throw new Error(msgCheck.reason);
+      if (!msgCheck.ok) throw reasonError(msgCheck.reason);
       try {
         const signer = wallet.connect(providerFor("arbitrum"));
         const mt = new ethers.Contract(SATORA_CCTP_MESSAGE_TRANSMITTER_V2, ["function receiveMessage(bytes,bytes) returns (bool)"], signer);
@@ -21177,7 +21407,7 @@ async function driveSatoraBridge(wallet, record, storage, onProgress = () => {},
 }
 export async function executeSatoraSwapRoute(wallet, route, onProgress = () => {}, opts = {}) {
   const gate = swapRouteExecutable(route);
-  if (!gate.ok) throw new Error(gate.reason);
+  if (!gate.ok) throw reasonError(gate.reason);
   const storage = opts?.storage;
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
     throw new Error("Satora swaps need storage to persist the swap id before funding — refusing to create an unrecoverable swap.");
@@ -21897,7 +22127,7 @@ async function fetchJupiterRoute(args, prices, opts = {}) {
   const q = buildJupiterBuildParams(args, opts);
   const res = await fetch(`${JUPITER_API}/swap/v2/build?${q.toString()}`, { signal: AbortSignal.timeout(20000) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error("Jupiter route search failed: " + (data.error || data.message || ("HTTP " + res.status)));
+  if (!res.ok) throw boundedChainRefusal("Jupiter route search failed: ", data.error || data.message || ("HTTP " + res.status));
   const route = parseJupiterBuild(data, args, { prices, feeBps: opts.feeBps || 0, feeAccount: opts.feeAccount || null, feeTokenProgram: opts.feeTokenProgram || null, feeSkipped: opts.feeSkipped || null });
   if (!route) throw new Error("Jupiter returned no usable route for that pair.");
   return route;
@@ -22014,7 +22244,7 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
   const myAddr = kp.publicKey.toBase58();
   if (route.jupiter.taker !== myAddr) throw new Error("That Jupiter route was built for a different account — refusing to sign it.");
   const bounds = checkJupiterSwapBounds(route, myAddr);
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   // Affordability (thatguy01 repair, 2026-11-30): the
   // bounds check proves the transaction can't drain MORE
   // than intended — it never proved the wallet can AFFORD
@@ -22057,7 +22287,7 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
       throw err;
     }
     const bounds2 = checkJupiterSwapBounds(requoted, myAddr);
-    if (!bounds2.ok) throw new Error(bounds2.reason);
+    if (!bounds2.ok) throw reasonError(bounds2.reason);
     execRoute = requoted;
     route.executedFromAmount = requoted.fromAmount;
     route.executedToAmount = requoted.toAmount;
@@ -22085,7 +22315,7 @@ export async function executeJupiterSwapRoute(phrase, route, onProgress = () => 
   const chainLuts = {};
   for (const lut of Object.keys(declaredLuts)) chainLuts[lut] = await jupiterLookupTableAddresses(lut, solanaRpcHedged);
   const lutCheck = verifyJupiterLookupTables(declaredLuts, chainLuts);
-  if (!lutCheck.ok) throw new Error(lutCheck.reason);
+  if (!lutCheck.ok) throw reasonError(lutCheck.reason);
   const lutAccounts = Object.entries(chainLuts).map(([lut, addresses]) => new SolAddressLookupTableAccount({
     key: new SolPublicKey(lut),
     state: {
@@ -22763,7 +22993,7 @@ export function checkCetusPtbSafety(data, route, owner, { inputCoinIds = [] } = 
  *  [digest] like the other family executors. */
 export async function executeCetusSwapRoute(wallet, route, onProgress = () => {}) {
   const gate = swapRouteExecutable(route);
-  if (!gate.ok) throw new Error(gate.reason);
+  if (!gate.ok) throw reasonError(gate.reason);
   const phrase = wallet?.mnemonic?.phrase;
   if (!phrase) throw new Error("Wallet is locked.");
   const kp = suiKeypair(phrase);
@@ -22792,7 +23022,7 @@ export async function executeCetusSwapRoute(wallet, route, onProgress = () => {}
     coins, feeBps: fresh.cetus.feeBps,
   });
   const safety = checkCetusPtbSafety(tx.getData(), fresh, owner, { inputCoinIds: coins.map(cn => cn.objectId) });
-  if (!safety.ok) throw new Error(safety.reason);
+  if (!safety.ok) throw reasonError(safety.reason);
   onProgress("Signing the Sui swap…");
   const res = await client.core.signAndExecuteTransaction({ signer: kp, transaction: tx, include: { effects: true } });
   const txn = res.$kind === "FailedTransaction" ? res.FailedTransaction : res.Transaction;
@@ -23624,7 +23854,7 @@ export async function getMayanSwapRoute(args) {
         randomKey: route.mayan.randomKey ? hex.decode(route.mayan.randomKey) : null,
       });
       const bounds = checkMayanEvmTxBounds(route, tx, args.fromAddress);
-      if (!bounds.ok) throw new Error(bounds.reason);
+      if (!bounds.ok) throw reasonError(bounds.reason);
       route.mayan.tx = tx;
     }
     return route;
@@ -25417,7 +25647,7 @@ export function mayanSolanaFailureText(err) {
  *  an array, like the other executors. */
 export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}, onApprove = null, { balanceSnapshot = null } = {}) {
   const gate = swapRouteExecutable(route);
-  if (!gate.ok) throw new Error(gate.reason);
+  if (!gate.ok) throw reasonError(gate.reason);
   if (route.mayan.fromChainName === "solana") {
     const phrase = wallet?.mnemonic?.phrase;
     if (!phrase) throw new Error("Mayan: the wallet's recovery phrase is unavailable.");
@@ -25433,7 +25663,7 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
     try {
       built = await buildMayanSolanaInstructions(route, owner);
       let bounds = checkMayanSolanaSwapBounds(route, built, owner);
-      if (!bounds.ok) throw new Error(bounds.reason);
+      if (!bounds.ok) throw reasonError(bounds.reason);
       // Affordability (thatguy01, 2026-11-30 — the Mayan twin
       // of the solfix Jupiter gate): the bounds check proves
       // the transaction can't drain MORE than intended — it
@@ -25477,7 +25707,7 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
         }
         built = await buildMayanSolanaInstructions(requoted, owner);
         bounds = checkMayanSolanaSwapBounds(requoted, built, owner);
-        if (!bounds.ok) throw new Error(bounds.reason);
+        if (!bounds.ok) throw reasonError(bounds.reason);
         const aff2 = await mayanSolanaAffordability(built, owner, { balanceSnapshot }).catch(() => null);
         if (!aff2 || aff2.action !== "execute") {
           const err = new Error(aff2?.action === "refuse" ? aff2.message : "Your SOL balance still doesn't cover that swap plus its network fee and account rent — nothing was sent.");
@@ -25606,7 +25836,7 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
       tx = composeMayanSuiServerSwapTx(route, owner, { sliceTx: slice.tx, outCoin: slice.outCoin, fastMctpPackageId: pkg });
       const data = tx.getData();
       const sliceCheck = checkMayanSuiServerPtbSafety(data, route, owner, { outCoin: slice.outCoin, inputCoinIds: inCoins.map(cn => cn.objectId) });
-      if (!sliceCheck.ok) throw new Error(sliceCheck.reason);
+      if (!sliceCheck.ok) throw reasonError(sliceCheck.reason);
       safety = checkMayanSuiPtbSafety(data, route, owner, { fastMctpPackageId: pkg, serverSlice: { commands: sliceCheck.commands, outCoinRef: sliceCheck.outCoinRef } });
     } else {
       onProgress("Reading your Sui coins…");
@@ -25615,7 +25845,7 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
       tx = composeMayanSuiFastMctpTx(route, owner, { coins, fastMctpPackageId: pkg });
       safety = checkMayanSuiPtbSafety(tx.getData(), route, owner, { inputCoinIds: coins.map(cn => cn.objectId), fastMctpPackageId: pkg });
     }
-    if (!safety.ok) throw new Error(safety.reason);
+    if (!safety.ok) throw reasonError(safety.reason);
     onProgress("Signing the Sui swap…");
     const res = await client.core.signAndExecuteTransaction({ signer: kp, transaction: tx, include: { effects: true } });
     const txn = res.$kind === "FailedTransaction" ? res.FailedTransaction : res.Transaction;
@@ -25628,7 +25858,7 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
     return [txn.digest];
   }
   const bounds = checkMayanEvmTxBounds(route, route.mayan.tx, wallet.address);
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   const fromKey = Object.keys(NETWORKS).find(k => NETWORKS[k].chainId === Number(route.fromChainId));
   const provider = await providerFor(fromKey);
   const signer = wallet.connect(provider);
@@ -29659,7 +29889,7 @@ async function executeChainflipBaasOutRoute(wallet, route, onProgress) {
         depositAddress: opened.depositAddress, destAddress: c.destAddress,
         commissionBps: c.baas.commissionBps, operatingBps: CHAINFLIP_BAAS_OPERATING_BPS,
       });
-      if (!chk.ok) throw new Error(`The opened channel failed verification (${chk.reason}) — refusing to send DOT against it. Nothing was sent.`);
+      if (!chk.ok) throw reasonError(`The opened channel failed verification (${chk.reason}) — refusing to send DOT against it. Nothing was sent.`);
       echoOk = true;
     } else if (i < 9) await new Promise(r => setTimeout(r, 3000));
   }
@@ -29681,7 +29911,7 @@ async function executeChainflipBaasOutRoute(wallet, route, onProgress) {
 export async function executeChainflipSwapRoute(wallet, route, onProgress = () => {}, onApprove = () => {}) {
   await loadPolkadotSdk();
   const { ok, reason } = swapRouteExecutable(route);
-  if (!ok) throw new Error(reason);
+  if (!ok) throw reasonError(reason);
   const c = route.chainflip;
   if (c.direction === "out") return executeChainflipBaasOutRoute(wallet, route, onProgress);
   if (!isValidDotAddress(c.destAddress || ""))
@@ -30803,7 +31033,7 @@ export async function getWrapSwapRoute(args) {
  * settle chain-decided. One transaction, no approval. */
 export async function executeWrapSwapRoute(wallet, route, onProgress = () => {}) {
   const { ok, reason } = swapRouteExecutable(route);
-  if (!ok) throw new Error(reason);
+  if (!ok) throw reasonError(reason);
   const chainKey = route.wrap.chainKey;
   const entry = WRAPPED_NATIVE_BY_CHAIN[chainKey];
   // Execution re-verifies from scratch (cache cleared for this
@@ -31157,7 +31387,7 @@ export async function getNodeBridgeSwapRoute(args) {
  *  minutes) and is never waited on here. */
 export async function executeNodeBridgeSwapRoute(wallet, route, onProgress = () => {}) {
   const { ok, reason } = swapRouteExecutable(route);
-  if (!ok) throw new Error(reason);
+  if (!ok) throw reasonError(reason);
   const chainKey = route.fromChainKey;
   const b = route.nodeBridge;
   NODE_OFT_VERIFY_CACHE.delete(chainKey + ":" + Number(b.dstEid));
@@ -31172,7 +31402,7 @@ export async function executeNodeBridgeSwapRoute(wallet, route, onProgress = () 
   }
   const txReq = encodeNodeBridgeSendTx({ param, nativeFeeRaw: fee.nativeFee, refundAddress: wallet.address });
   const check = checkNodeBridgeTx(route, txReq, wallet.address);
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   onProgress("Bridging NODE via LayerZero…");
   const provider = providerFor(chainKey);
   await simulateEvmStepOrThrow(chainKey, provider, txReq, wallet.address);
@@ -32342,7 +32572,7 @@ export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}
   const fromKey = Object.keys(NETWORKS).find(k => NETWORKS[k].chainId === Number(route?.relay?.originChainId));
   if (!fromKey) throw new Error("Relay swap source chain is not a Fluid network.");
   const { ok, steps, reason } = swapRouteExecutable(route);
-  if (!ok) throw new Error(reason);
+  if (!ok) throw reasonError(reason);
   // Whole-route gas cover (2026-11-30 repair, audit item 9
   // break 1), re-judged at the tap BEFORE step 1 broadcasts:
   // the route's total worst-case native cost against the
@@ -32357,7 +32587,9 @@ export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}
     throw new Error(`Couldn't check your ${gateSymbol} balance on ${NETWORKS[fromKey]?.name || fromKey} — check your connection, then try again. Nothing was sent.`);
   if (gate.unpayable) {
     const m = relayGasCoverMessage(gate, gate.balanceWei, gateSymbol, steps.length);
-    throw new Error(m.charAt(0).toUpperCase() + m.slice(1));
+    const err = new Error(m.charAt(0).toUpperCase() + m.slice(1));
+    err.userMessage = true; // the composed sentence runs past the passthrough cap at real amounts
+    throw err;
   }
   if (!gate.complete)
     onProgress("This swap's network cost couldn't be fully checked — one of its steps carries no fee figure.");
@@ -32369,7 +32601,7 @@ export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}
   for (const step of steps) {
     for (const item of step.items) {
       const bounds = checkRelayStepBounds(route, step, item, wallet.address);
-      if (!bounds.ok) throw new Error(bounds.reason);
+      if (!bounds.ok) throw reasonError(bounds.reason);
       const data = item.data;
       n++;
       onProgress(step.id === "approve"
@@ -33369,7 +33601,7 @@ async function tronTriggerAndBroadcast(wallet, { contractAddress, selector, para
     function_selector: selector, parameter, fee_limit: feeLimit, call_value: callValue,
   });
   if (!data || !data.result || data.result.result !== true) {
-    throw new Error("Tron rejected the contract call: " + tronErrorText(data && data.result && data.result.message));
+    throw boundedChainRefusal("Tron rejected the contract call: ", tronErrorText(data && data.result && data.result.message));
   }
   const tx = data.transaction;
   if (!tx || !tx.txID || !tx.raw_data) throw new Error("Tron did not return a transaction to sign.");
@@ -33378,7 +33610,7 @@ async function tronTriggerAndBroadcast(wallet, { contractAddress, selector, para
     signature: [signTronTxId(wallet, tx.txID)],
   });
   if (!cast || cast.result !== true) {
-    throw new Error("Tron network rejected the transaction: " + tronErrorText(cast && (cast.message || cast.code)));
+    throw boundedChainRefusal("Tron network rejected the transaction: ", tronErrorText(cast && (cast.message || cast.code)));
   }
   return tx.txID;
 }
@@ -36210,6 +36442,32 @@ export function formatAlgoSendIntent({ amount, symbol, to, feeAlgo, name = null 
  *  a payment or ASA transfer. Min-balance and opt-in rules are
  *  enforced here in code before signing, with plain messages.
  *  Returns {hash} = the transaction id. */
+/** Transaction params for building a send (2026-11-30 fleet
+ *  repair): read through the family's rotated read layer
+ *  (algodJson over ALGOD_BASES) instead of an SDK client pinned
+ *  to the first base — that pin made preparation die with one
+ *  host, in raw SDK text the humaniser swallowed. The SDK read
+ *  remains as the fallback when the REST shape is unusable; if
+ *  both fail, the error is tagged, never raw. */
+async function algoSuggestedParams() {
+  try {
+    const res = await algodJson("/v2/transactions/params");
+    const d = res && res.status === 200 ? res.data : null;
+    if (d && typeof d["genesis-hash"] === "string" && Number.isFinite(d["first-valid"]) && Number.isFinite(d["last-valid"])) {
+      return {
+        fee: Number(d.fee ?? 0), minFee: Number(d["min-fee"] ?? 1000), flatFee: false,
+        firstRound: d["first-valid"], lastRound: d["last-valid"],
+        genesisHash: d["genesis-hash"], genesisID: d["genesis-id"],
+      };
+    }
+  } catch { /* the SDK read below is the fallback */ }
+  try {
+    const client = new algosdk.Algodv2("", ALGOD, "");
+    return await client.getTransactionParams().do();
+  } catch (e) {
+    throw tagNetworkDown(new Error("Algorand network error — the node didn't answer. Check your connection and try again."));
+  }
+}
 export async function sendAlgorand(phrase, { to, amount, token = null }) {
   if (!isValidAlgorandAddress(to)) throw new Error("That is not a valid Algorand address.");
   const key = algoKey(phrase);
@@ -36222,8 +36480,7 @@ export async function sendAlgorand(phrase, { to, amount, token = null }) {
   }
   const sender = senderRes.data;
   const minBal = BigInt(sender["min-balance"] ?? 100000);
-  const client = new algosdk.Algodv2("", ALGOD, "");
-  const params = await client.getTransactionParams().do();
+  const params = await algoSuggestedParams();
   let txn;
   if (!token) {
     let amt;
@@ -36396,7 +36653,10 @@ export function tezosXtzToMutez(amount) { return ethers.parseUnits(String(amount
 async function tzktJson(path, timeoutMs = 20000) {
   const res = await fetch(TZKT_API + path, { signal: AbortSignal.timeout(timeoutMs) });
   const data = await res.json().catch(() => null);
-  if (!res.ok || data == null) throw new Error("Tezos read failed (HTTP " + res.status + ").");
+  if (!res.ok || data == null) {
+    if (res.status === 429) throw new Error("Tezos read failed (HTTP " + res.status + ").");
+    throw tagNetworkDown(new Error("Tezos read failed (HTTP " + res.status + ")."));
+  }
   return data;
 }
 /** Pure: TzKT account + token-balance payloads → the family's
@@ -36536,6 +36796,7 @@ async function tezosRpc(path, { method = "GET", body = null } = {}) {
     if (!res.ok) {
       const err = new Error("Tezos node refused the request (HTTP " + res.status + ").");
       err.rpcData = data;
+      err.status = res.status;
       throw err;
     }
     return data;
@@ -36561,8 +36822,15 @@ export async function sendTezos(phrase, { to, amount, token = null }) {
   catch { throw new Error(`${token ? token.symbol : "XTZ"} amounts can have at most ${token ? token.decimals : 6} decimal places.`); }
   if (raw <= 0n) throw new Error("Enter an amount.");
   // Sender state from the node itself (counter + reveal are
-  // consensus facts; TzKT is the read layer for balances).
-  const contract = await tezosRpc("/chains/main/blocks/head/context/contracts/" + from).catch(() => null);
+  // consensus facts; TzKT is the read layer for balances). A 404
+  // is the node's definitive "no such contract" — anything else
+  // (a dead network above all) must NOT be read as a missing
+  // account (2026-11-30 fleet repair: the old catch read every
+  // failure as nonexistence).
+  const contract = await tezosRpc("/chains/main/blocks/head/context/contracts/" + from).catch((e) => {
+    if (e && e.status === 404) return null;
+    throw tagNetworkDown(e instanceof Error ? e : new Error(String(e)));
+  });
   if (!contract) throw new Error("Your Tezos account doesn't exist yet — it needs to receive XTZ before it can send.");
   const balanceMutez = BigInt(contract.balance ?? 0);
   const counter = Number(contract.counter ?? 0);
@@ -36718,7 +36986,10 @@ async function hederaMirrorJson(path, timeoutMs = 20000) {
   const res = await fetch(HEDERA_MIRROR_API + path, { signal: AbortSignal.timeout(timeoutMs) });
   if (res.status === 404) return { status: 404, data: null };
   const data = await res.json().catch(() => null);
-  if (!res.ok || data == null) throw new Error("Hedera read failed (HTTP " + res.status + ").");
+  if (!res.ok || data == null) {
+    if (res.status === 429) throw new Error("Hedera read failed (HTTP " + res.status + ").");
+    throw tagNetworkDown(new Error("Hedera read failed (HTTP " + res.status + ")."));
+  }
   return { status: res.status, data };
 }
 /** Pure: a mirror account payload → { exists, accountId,
@@ -36844,12 +37115,19 @@ async function hederaRelayCall(method, params) {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       signal: AbortSignal.timeout(20000),
     });
-  } catch {
-    throw new Error("Couldn't reach the Hedera relay (Hashio) — Hedera sends ride the public JSON-RPC relay. Check your connection and try again.");
+  } catch (e) {
+    const err = new Error("Couldn't reach the Hedera relay (Hashio) — Hedera sends ride the public JSON-RPC relay. Check your connection and try again.");
+    // Preparation reads are tagged (nothing was sent is true
+    // there); the broadcast call is not — a lost response can
+    // mean the transaction landed, so it keeps the plain
+    // sentence, which makes no such claim.
+    if (method !== "eth_sendRawTransaction") tagNetworkDown(err);
+    throw err;
   }
   const data = await res.json().catch(() => null);
   if (!res.ok || !data || data.error || data.result == null) {
-    throw new Error("The Hedera relay (Hashio) refused " + method + (data?.error?.message ? ": " + data.error.message : "") + ".");
+    if (data?.error?.message) throw boundedChainRefusal("The Hedera relay (Hashio) refused " + method + ": ", data.error.message);
+    throw new Error("The Hedera relay (Hashio) refused " + method + ".");
   }
   return data.result;
 }
@@ -36868,7 +37146,7 @@ export async function sendHedera(phrase, { to, amount, token = null }) {
   const from = ethers.computeAddress("0x" + hex.encode(node.privateKey));
   const acct = await getHederaAccount(from);
   if (!acct.exists) {
-    throw new Error("Your Hedera account isn't created yet — it is created automatically by your first receive, at the sender's cost. Receive HBAR or USDC at your Hedera address first; your first send after that completes the account.");
+    throw reasonError("Your Hedera account isn't created yet — it is created automatically by your first receive, at the sender's cost. Receive HBAR or USDC at your Hedera address first; your first send after that completes the account.");
   }
   let amountTiny = null, tokenRaw = null;
   if (!token) {
@@ -37376,9 +37654,31 @@ function dotSubmit(tx, pair) {
  *  0.01 DOT at verification time) is enforced in code before
  *  signing: transferKeepAlive at the protocol level, plus Fluid's
  *  own pre-check so the user reads the reason, not an error code. */
+/** Classify a Polkadot.js failure (2026-11-30 fleet repair):
+ *  the connect step carries its own deadline, but the account /
+ *  paymentInfo reads after it surfaced raw SDK text, which the
+ *  humaniser swallowed. Transport-shaped failures are tagged;
+ *  library-shaped noise becomes the app's own stage sentence;
+ *  the send's own composed gate sentences pass untouched. */
+export function dotPrepError(e) {
+  if (!e || e.userMessage || e.networkDown) return e;
+  const msg = String((e && e.message) || e || "");
+  if (/timed out/i.test(msg)) return e; // withDeadline's sentence classifies by its text
+  if ((e instanceof TypeError) || /disconnected|websocket|network|fetch|socket|econn|connection|unreachable|aborted/i.test(msg)) {
+    return tagNetworkDown(e instanceof Error ? e : new Error(msg));
+  }
+  if (/::|createType|Unable to decode|RPC-CORE|API-WS|API-HTTP|decode/i.test(msg)) {
+    return new Error("Polkadot couldn't prepare this — the node didn't answer cleanly. Nothing was sent; try again.");
+  }
+  return e;
+}
 export async function sendDot(phrase, { to, amount, token = null }) {
   await loadPolkadotSdk();
   if (!isValidDotAddress(to)) throw new Error("That is not a valid Polkadot address.");
+  try { return await sendDotPrepared(phrase, { to, amount, token }); }
+  catch (e) { throw dotPrepError(e); }
+}
+async function sendDotPrepared(phrase, { to, amount, token = null }) {
   const api = await dotApi();
   const pair = dotPair(phrase);
   const acct = await api.query.system.account(pair.address);
@@ -37550,13 +37850,21 @@ async function aptosRest(path, { method = "GET", body = null, raceRead = false }
     throw e;
   }
 }
+/** An Aptos read that answered with an HTTP failure (2026-11-30
+ *  fleet repair): tagged networkDown like every family's
+ *  transport seam; a 429 keeps its rate-limit class. */
+function aptosHttpError(text, status) {
+  const err = new Error(text + " (HTTP " + status + ").");
+  if (status !== 429) tagNetworkDown(err);
+  return err;
+}
 /** One fullnode view call; returns the result array. Throws on any
  *  non-200 (a missing account/resource is a chain answer, and the
  *  caller decides what it means). */
 async function aptosView(fn, typeArguments, args) {
   const r = await aptosRest("/view", { method: "POST", body: { function: fn, type_arguments: typeArguments, arguments: args }, raceRead: true });
   if (!r.ok || !Array.isArray(r.data)) {
-    throw new Error("Aptos view " + fn + " failed (HTTP " + r.status + ").");
+    throw aptosHttpError("Aptos view " + fn + " failed", r.status);
   }
   return r.data;
 }
@@ -37578,7 +37886,7 @@ async function aptosAptBalanceRaw(owner) {
   try { return await aptosAssetBalanceRaw(owner, null); } catch { /* fall through to the legacy read */ }
   const r = await aptosRest(`/accounts/${owner}/resource/0x1::coin::CoinStore%3C0x1::aptos_coin::AptosCoin%3E`, { raceRead: true });
   if (r.ok && r.data && r.data.data && r.data.data.coin) return String(r.data.data.coin.amount ?? "0");
-  throw new Error("Aptos balance lookup failed (HTTP " + r.status + ").");
+  throw aptosHttpError("Aptos balance lookup failed", r.status);
 }
 /** Every positive balance the Aptos Indexer reports for the owner
  *  (keyless GraphQL, verified live 2026-11-06), each with the asset's
@@ -37605,7 +37913,7 @@ async function aptosIndexerBalances(owner) {
  *  an uncreated one has an empty list. */
 async function aptosAccountExists(owner) {
   const r = await aptosRest(`/accounts/${owner}/resources`, { raceRead: true });
-  if (!r.ok || !Array.isArray(r.data)) throw new Error("Aptos account lookup failed (HTTP " + r.status + ").");
+  if (!r.ok || !Array.isArray(r.data)) throw aptosHttpError("Aptos account lookup failed", r.status);
   return r.data.some(x => x && x.type === "0x1::account::Account");
 }
 /** The Aptos account read, shaped like the other families' account
@@ -37866,7 +38174,7 @@ export async function aptosSendPlan(fromAddress, { to, amountRaw = 1n, token = n
   const from = normalizeAptosAddress(fromAddress);
   if (!(await aptosAccountExists(from))) return { exists: false };
   const acct = await aptosRest(`/accounts/${from}`);
-  if (!acct.ok || !acct.data) throw new Error("Aptos account lookup failed (HTTP " + acct.status + ").");
+  if (!acct.ok || !acct.data) throw aptosHttpError("Aptos account lookup failed", acct.status);
   if (!publicKey) throw new Error("Aptos planning needs the sender's public key.");
   const sequenceNumber = String(acct.data.sequence_number ?? "0");
   const gasRes = await aptosRest("/estimate_gas_price");
@@ -37878,7 +38186,7 @@ export async function aptosSendPlan(fromAddress, { to, amountRaw = 1n, token = n
     signature: APTOS_DUMMY_SIGNATURE, publicKey,
   }) });
   const s0 = Array.isArray(sim.data) ? sim.data[0] : null;
-  if (!s0) throw new Error("Aptos simulation didn't answer (HTTP " + sim.status + ").");
+  if (!s0) throw aptosHttpError("Aptos simulation didn't answer", sim.status);
   const gasUsed = BigInt(s0.gas_used || 0);
   const maxGasAmount = gasUsed * 3n / 2n + 100n;
   return {
@@ -38110,7 +38418,7 @@ async function aptosScriptPlan(fromAddress, { call, publicKey }) {
   const from = normalizeAptosAddress(fromAddress);
   if (!(await aptosAccountExists(from))) return { exists: false };
   const acct = await aptosRest(`/accounts/${from}`);
-  if (!acct.ok || !acct.data) throw new Error("Aptos account lookup failed (HTTP " + acct.status + ").");
+  if (!acct.ok || !acct.data) throw aptosHttpError("Aptos account lookup failed", acct.status);
   if (!publicKey) throw new Error("Aptos planning needs the sender's public key.");
   const sequenceNumber = String(acct.data.sequence_number ?? "0");
   const gasRes = await aptosRest("/estimate_gas_price");
@@ -38122,7 +38430,7 @@ async function aptosScriptPlan(fromAddress, { call, publicKey }) {
     signature: APTOS_DUMMY_SIGNATURE, publicKey,
   }) });
   const s0 = Array.isArray(sim.data) ? sim.data[0] : null;
-  if (!s0) throw new Error("Aptos simulation didn't answer (HTTP " + sim.status + ").");
+  if (!s0) throw aptosHttpError("Aptos simulation didn't answer", sim.status);
   const gasUsed = BigInt(s0.gas_used || 0);
   const maxGasAmount = gasUsed * 3n / 2n + 100n;
   return {
@@ -38616,7 +38924,7 @@ export async function executeCctpAptosSwapRoute(wallet, route, onProgress = () =
       amountRaw: burnAmount, destDomain: CCTP_APTOS_DOMAIN, mintRecipient: aptosAddress,
       burnToken: c.burnToken, destinationCaller: CCTP_ZERO_BYTES32,
     });
-    if (!check.ok) { removeCctpAptosRecord(storage, record.id); throw new Error(check.reason); }
+    if (!check.ok) { removeCctpAptosRecord(storage, record.id); throw reasonError(check.reason); }
     onProgress(`Burning your USDC on ${destChainName(c.evmChainKey)} for the crossing…`);
     const net = NETWORKS[c.evmChainKey];
     const populated = await signer.populateTransaction({ to: call.to, data: call.data, value: 0n, chainId: net.chainId });
@@ -39693,7 +40001,7 @@ export async function executeBridgeMove(wallet, pair, amountRaw, { storage = nul
   onProgress("Checking the bridge…");
   const gateway = await fetchMoveGateway(pair, provider).catch(() => null);
   const pin = checkMoveGateway(pair, gateway);
-  if (!pin.ok) throw new Error(pin.reason);
+  if (!pin.ok) throw reasonError(pin.reason);
   const token = new ethers.Contract(pair.fromToken, ["function balanceOf(address) view returns (uint256)"], provider);
   const bal = await token.balanceOf(owner).catch(() => null);
   const want = (() => { try { return BigInt(amountRaw); } catch { return null; } })();
@@ -39702,7 +40010,7 @@ export async function executeBridgeMove(wallet, pair, amountRaw, { storage = nul
   if (bal < want) throw new Error(`Not enough ${pair.symbol} on ${NETWORKS[fromKey]?.name || fromKey} (you have ${ethers.formatUnits(bal, pair.decimals)}).`);
   const data = buildMoveCalldata(pair, owner, want);
   const bounds = checkMoveCalldata(pair, data, { to: owner, amountRaw: want });
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   onProgress("Simulating the move…");
   await simulateEvmStepOrThrow(fromKey, provider, { to: ARBITRUM_GATEWAY_ROUTER, data, value: 0n }, owner);
   onProgress("Broadcasting the move on Arbitrum…");
@@ -40029,13 +40337,13 @@ export async function executeBridgeMoveClaim(wallet, record, { storage = null, o
   const rec = probe.record;
   const data = buildClaimCalldata(rec, probe.proof);
   const bounds = checkClaimCalldata(rec, pair, data);
-  if (!bounds.ok) throw new Error(bounds.reason);
+  if (!bounds.ok) throw reasonError(bounds.reason);
   onProgress("Pricing the claim…");
   const est = await estimateMoveClaimGas(wallet, rec, probe.proof);
   const bal = await l1.getBalance(owner).catch(() => null);
   if (bal == null) throw new Error("Your Ethereum ETH balance couldn't be read right now — try again in a moment.");
   if (bal < BigInt(est.gasCostWei))
-    throw new Error(`Claiming needs about ${est.gasNativeText} ETH on Ethereum for its network fee, and this wallet holds ${ethers.formatEther(bal)} ETH there. Add a little ETH on Ethereum and try again — your ${pair.symbol} stays claimable meanwhile.`);
+    throw reasonError(`Claiming needs about ${est.gasNativeText} ETH on Ethereum for its network fee, and this wallet holds ${ethers.formatEther(bal)} ETH there. Add a little ETH on Ethereum and try again — your ${pair.symbol} stays claimable meanwhile.`);
   onProgress("Simulating the claim…");
   try {
     await l1.call({ to: ARBITRUM_OUTBOX, data, from: owner });
@@ -40501,8 +40809,13 @@ export function buildSignedStacksTx({ phrase, network = "mainnet", to, amountRaw
  *  the total sanity-bounded BEFORE signing (hostile-oracle guard). */
 export async function estimateStacksFee(byteLen, network = "mainnet") {
   const net = stacksNetwork(network);
-  const r = await fetch(`${net.api}/v2/fees/transfer`);
-  if (!r.ok) throw new Error(`Hiro fee estimate HTTP ${r.status}`);
+  let r;
+  try { r = await fetch(`${net.api}/v2/fees/transfer`, { signal: AbortSignal.timeout(20000) }); }
+  catch (e) { throw tagNetworkDown(e); }
+  if (!r.ok) {
+    if (r.status === 429) throw new Error(`Hiro fee estimate HTTP ${r.status}`);
+    throw tagNetworkDown(new Error(`Hiro fee estimate HTTP ${r.status}`));
+  }
   const text = (await r.text()).trim();
   if (!/^\d+$/.test(text)) throw new Error("Hiro returned an unusable fee rate");
   const rate = BigInt(text);
@@ -41311,7 +41624,7 @@ export async function executeSbtcPegOut(phrase, plan, { storage = null, onBroadc
   const built = buildSignedStacksContractCall({ phrase, network, ...spec, feeUstx, nonce: acct.nonce });
   const decoded = decodeStacksTx(built.rawHex);
   const check = checkStacksContractCall(decoded, { contract: spec.contract, functionName: spec.functionName, args: spec.args, postConditions: spec.postConditions, postConditionMode: spec.postConditionMode, maxFeeUstx: STACKS_MAX_CALL_FEE_USTX });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   const record = {
     id: newSbtcPegRecordId(), kind: "peg-out", state: "requested",
     hashes: [built.txid], stacksTxid: built.txid, requestId: null,
@@ -41858,7 +42171,7 @@ export async function executeBitflowSwapRoute(wallet, route, onProgress = () => 
   const built = buildSignedStacksContractCall({ phrase, ...spec, feeUstx, nonce: acct.nonce });
   const decoded = decodeStacksTx(built.rawHex);
   const check = checkStacksContractCall(decoded, { ...spec, maxFeeUstx: STACKS_MAX_CALL_FEE_USTX });
-  if (!check.ok) throw new Error(check.reason);
+  if (!check.ok) throw reasonError(check.reason);
   onProgress("Broadcasting your Stacks swap…");
   let txid = built.txid;
   try {
@@ -42456,8 +42769,7 @@ export async function executeAlgoSwapRoute(wallet, route, onProgress = () => {})
   const pub = ed25519.getPublicKey(key);
   const from = algoAddressFromPubkey(pub);
   const sk = Uint8Array.from([...key, ...pub]);
-  const client = new algosdk.Algodv2("", ALGOD, "");
-  const params = await client.getTransactionParams().do();
+  const params = await algoSuggestedParams();
   // Step 1 (only when needed): the destination opt-in, its
   // own transaction, signed and confirmed BEFORE the swap
   // group exists — the confirm copy named it, and the swap
@@ -42470,10 +42782,10 @@ export async function executeAlgoSwapRoute(wallet, route, onProgress = () => {})
       onProgress(`Opting your wallet into ${route.toToken?.symbol || "the destination asset"} first — a separate one-time step (0.1 ALGO reserve)…`);
       const spec = buildAlgoOptInSpec({ from, assetId: a.assetOutId });
       const chk = checkAlgoOptInSpec(spec, { from, assetId: a.assetOutId });
-      if (!chk.ok) throw new Error(chk.reason);
+      if (!chk.ok) throw reasonError(chk.reason);
       const txn = materialiseAlgoLeg(spec.legs[0], params);
       const back = checkAlgoOptInSpec({ legs: [algoTxnDescriptor(txn)] }, { from, assetId: a.assetOutId });
-      if (!back.ok) throw new Error(back.reason);
+      if (!back.ok) throw reasonError(back.reason);
       const signed = algosdk.signTransaction(txn, sk);
       const { txid } = await client.sendRawTransaction(signed.blob).do();
       await algosdk.waitForConfirmation(client, txid, 6);
@@ -42500,11 +42812,11 @@ export async function executeAlgoSwapRoute(wallet, route, onProgress = () => {})
   const spec = buildAlgoSwapGroupSpec({ venue: a.venue, from, poolAddress: a.poolAddress, poolAppId: a.poolAppId || null,
     assetInId: a.assetInId, assetOutId: a.assetOutId, poolInputRaw, minOutRaw: BigInt(route.toAmountMin), feeLegRaw });
   const chk = checkAlgoSwapGroupSpec(spec, route, from);
-  if (!chk.ok) throw new Error(chk.reason);
+  if (!chk.ok) throw reasonError(chk.reason);
   const txns = spec.legs.map(leg => materialiseAlgoLeg(leg, params));
   const decoded = { venue: a.venue, legs: txns.map(algoTxnDescriptor) };
   const chk2 = checkAlgoSwapGroupSpec(decoded, route, from);
-  if (!chk2.ok) throw new Error(chk2.reason);
+  if (!chk2.ok) throw reasonError(chk2.reason);
   algosdk.assignGroupID(txns);
   const signedBlobs = txns.map(t => algosdk.signTransaction(t, sk).blob);
   onProgress(`Broadcasting your ${a.venue === "tinyman" ? "Tinyman" : "Pact"} swap…`);

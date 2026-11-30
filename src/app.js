@@ -79,7 +79,7 @@ import {
   newRampFeeOrder, rampFeeOrderTransition, rampFeeOrderSummary,
   loadRampFeeOrders, saveRampFeeOrder,
   estimateRampFeeEvmGasUsd, executeRampFeeSendEvm,
-  solanaRampSplitPlan, sendSolanaRampSplit, SOLANA_ATA_RENT_LAMPORTS, solLamportsToSol,
+  solanaRampSplitPlan, sendSolanaRampSplit, SOLANA_ATA_RENT_LAMPORTS, solLamportsToSol, solSolToLamports, solanaNativeSendGate,
   RAMP_FEE_TRON_LEG_GAS_USD,
   PEER_FIAT_SYMBOLS, PEER_ORDER_STATE_COPY, peerSellCorridor, peerPlatformName, peerPlatformsForCurrency,
   peerFillTimeLine, peerCapabilities, peerFillStats, peerEstimate, peerExecuteSell, peerExecuteWithdraw,
@@ -6741,6 +6741,19 @@ function openSolanaSheet(tok) {
       return;
     }
     if (Number(amount) > Number(tok.amount)) return msg("oMsg", "Amount is more than your balance.");
+    // Native SOL: the leftover gate is judged HERE, at review
+    // (thatguy01 repair, 2026-11-30) — a send that would strand a
+    // sub-rent-exempt remainder is refused with the true reason
+    // before the review arms, not discovered inside sendSolana
+    // after a "broadcasting" spinner. The executor re-judges on a
+    // fresh read and stays authoritative; an unparseable pair
+    // skips the pre-check and is judged there.
+    if (!tok.address) {
+      try {
+        const gate = solanaNativeSendGate(solSolToLamports(tok.amount), solSolToLamports(amount) + 5000n);
+        if (!gate.ok) return msg("oMsg", gate.message);
+      } catch { /* the executor judges it on its fresh read */ }
+    }
     try {
       msg("oMsg", "Checking the recipient…", true);
       const plan = tok.address ? await solanaSendPlan(solAddr, { to, token: tok }) : { createsAta: false };
@@ -11160,7 +11173,23 @@ async function swapBalanceOf(chainKey, tok) {
 async function swapExecutionGate(fromKey, fromTok, amount) {
   const have = await swapBalanceOf(fromKey, fromTok);
   const verdict = swapBalanceGate(amount, have, fromTok.decimals);
-  if (verdict.ok) return { ok: true, have };
+  if (verdict.ok) {
+    // Native SOL: covering the amount is not enough — the
+    // deposit send itself must survive Solana's leftover rule
+    // (thatguy01 repair, 2026-11-30: a 0.02 SOL swap out of a
+    // 0.020235 balance passed this gate, armed the review, then
+    // died in preparation because the remainder would have been
+    // stranded below the rent-exempt minimum). Judged on the
+    // same fresh read, with the executor's own sentence; the
+    // executor re-judges at signing and stays authoritative.
+    if (fromKey === "solana" && fromTok.native) {
+      try {
+        const gate = solanaNativeSendGate(solSolToLamports(have), solSolToLamports(amount) + 5000n);
+        if (!gate.ok) return { ok: false, have, line: gate.message };
+      } catch { /* unparseable figures — the executor judges at signing */ }
+    }
+    return { ok: true, have };
+  }
   const line = verdict.kind === "insufficient"
     ? `Not enough ${fromTok.symbol} on ${swapChainName(fromKey)} (you have ${fmt(have)}).`
     : `Couldn't check your ${fromTok.symbol} balance on ${swapChainName(fromKey)} — check your connection, then search again.`;
