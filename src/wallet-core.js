@@ -10944,11 +10944,63 @@ export const ONECLICK_SWAPS_STORAGE_KEY = "fluid_oneclick_swaps_v1";
 function validOneClickRecord(r) {
   return !!r && typeof r.id === "string" && typeof r.status === "string" && typeof r.depositAddress === "string";
 }
+/** The quote deadline a 1Click record carries, in epoch ms —
+ *  or null when the record has none that parses. Records are
+ *  only ever saved from a parsed quote, and the quote parser
+ *  refuses a quote without a parseable deadline, so a stored
+ *  record always carries one; null therefore means the
+ *  deadline cannot be proven, never that it has passed. */
+export function oneClickRecordDeadlineMs(record) {
+  const dl = Date.parse(record?.deadline || "");
+  return Number.isFinite(dl) ? dl : null;
+}
+/** An ORPHANED 1Click record (thatguy01, 2026-11-30): still
+ *  waiting for a deposit, no deposit transaction was ever
+ *  broadcast for it, and its quote deadline has passed — so
+ *  no deposit can ever arrive, and painting it "in progress
+ *  — sending deposit" is a lie the wallet told for hours.
+ *  A record WITH a deposit hash is never an orphan: its
+ *  refund may still be owed, and it keeps surfacing until
+ *  the protocol settles it. A record still inside its
+ *  deadline is not one either — the deposit may yet be sent. */
+export function isOrphanedOneClickRecord(record, nowMs = Date.now()) {
+  if (!record || record.status !== "PENDING_DEPOSIT" || record.depositTxHash) return false;
+  const dl = oneClickRecordDeadlineMs(record);
+  return dl !== null && nowMs > dl;
+}
+/** Close an orphaned record with its truthful terminal
+ *  state, in place: the deadline passed and no deposit was
+ *  ever sent — nothing left the user's wallet for it. */
+export function healOrphanedOneClickRecord(record, nowMs = Date.now()) {
+  record.status = "expired";
+  record.updatedAt = nowMs;
+  record.failureReason = "The quote deadline passed and no deposit was ever sent — nothing left your wallet for this swap.";
+  return record;
+}
 export function loadOneClickSwapRecords(storage) {
   try {
     const raw = storage?.getItem(ONECLICK_SWAPS_STORAGE_KEY);
     const arr = raw ? JSON.parse(raw) : [];
-    return Array.isArray(arr) ? arr.filter(validOneClickRecord) : [];
+    if (!Array.isArray(arr)) return [];
+    const records = arr.filter(validOneClickRecord);
+    // Orphan healing (thatguy01, 2026-11-30): every display
+    // and poll path loads through here, so a record orphaned
+    // by an older build — saved as pending, its deposit send
+    // refused before broadcast, never marked — closes HERE,
+    // the first time anything reads the store after its
+    // deadline, instead of painting "sending deposit" until
+    // some poll happens to retire it. The heal persists via
+    // a raw write (never saveOneClickSwapRecord — no
+    // recursion), and only when something actually changed.
+    const nowMs = Date.now();
+    let healed = false;
+    for (const r of records) {
+      if (isOrphanedOneClickRecord(r, nowMs)) { healOrphanedOneClickRecord(r, nowMs); healed = true; }
+    }
+    if (healed) {
+      try { storage.setItem(ONECLICK_SWAPS_STORAGE_KEY, JSON.stringify(records.slice(0, 50))); } catch { /* the in-memory heal still stands */ }
+    }
+    return records;
   } catch { return []; }
 }
 export function saveOneClickSwapRecord(storage, record) {
@@ -11072,12 +11124,12 @@ export async function pollOneClickSwapStatuses(storage, { fetchImpl = null, jwt 
     if (r.status === "SUCCESS" || r.status === "REFUNDED" || r.status === "expired" || r.status === "send-failed") continue;
     const st = await fetchOneClickStatus(r, { fetchImpl, jwt }).catch(() => null);
     if (st && mergeOneClickStatus(r, st)) { saveOneClickSwapRecord(storage, r); changed++; }
-    if (r.status === "PENDING_DEPOSIT" && !r.depositTxHash) {
-      const dl = Date.parse(r.deadline || "");
-      if (Number.isFinite(dl) && nowMs > dl) {
-        r.status = "expired"; r.updatedAt = nowMs;
-        saveOneClickSwapRecord(storage, r); changed++;
-      }
+    // A record that crossed its deadline DURING this poll
+    // (the load above already healed every older orphan, so
+    // the poller never fetches a status for one).
+    if (isOrphanedOneClickRecord(r, nowMs)) {
+      healOrphanedOneClickRecord(r, nowMs);
+      saveOneClickSwapRecord(storage, r); changed++;
     }
   }
   return changed;
@@ -24870,6 +24922,92 @@ export function checkMayanSuiServerPtbSafety(data, route, owner, { outCoin, inpu
     }
   } catch { return refuse("could not be inspected."); }
 }
+/** The SOL a built Mayan Solana instruction set actually
+ *  spends, read off the (CPI-proxy-unwrapped) instructions
+ *  themselves — the Mayan twin of jupiterSwapSolOutlay:
+ *  nativeLamports is every System transfer out of the
+ *  owner's account (on a native-input route that is the
+ *  wrap of exactly the quoted amount, an amount the bounds
+ *  check pins); ataAccounts is every associated token
+ *  account the set opens with the owner as funder (each
+ *  costs the payer rent when it is not already on-chain);
+ *  feeLamports is the base fee per signature plus the
+ *  priority fee the set's own ComputeBudget instructions
+ *  declare — a declared price with no declared limit is
+ *  reserved against Solana's 1,400,000 CU transaction cap,
+ *  so the reserve errs high rather than waving a doomed
+ *  transaction through. Pure. */
+export function mayanSolanaSolOutlay(built, owner) {
+  let nativeLamports = 0n;
+  const ataAccounts = [];
+  let limit = 0n, price = 0n;
+  const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
+  for (const rawIx of built?.instructions || []) {
+    const ix = mayanProxyUnwrap(rawIx);
+    let data;
+    try { data = base64.decode(ix.data || ""); } catch { continue; }
+    if (ix.programId === SOLANA_SWAP_NATIVE_TOKEN) {
+      // System transfer: u32 discriminator 2, u64 amount at 4.
+      if (data.length === 12 && mayanReadU32Le(data, 0) === 2 && ix.accounts?.[0]?.pubkey === owner)
+        nativeLamports += mayanReadU64Le(data, 4);
+    } else if (ix.programId === SOLANA_PROGRAMS.ata) {
+      // Create / CreateIdempotent (or the empty-data form):
+      // accounts[0] funds it, accounts[1] is the account.
+      if ((data.length === 0 || data[0] === 0 || data[0] === 1) && ix.accounts?.[0]?.pubkey === owner && ix.accounts?.[1]?.pubkey)
+        ataAccounts.push(ix.accounts[1].pubkey);
+    } else if (ix.programId === COMPUTE_BUDGET) {
+      if (data.length >= 5 && data[0] === 2) limit = BigInt(mayanReadU32Le(data, 1));
+      else if (data.length >= 9 && data[0] === 3) price = mayanReadU64Le(data, 1);
+    }
+  }
+  let feeLamports = SOLANA_BASE_FEE_LAMPORTS * BigInt(1 + (built?.extraSigners?.length || 0));
+  if (price > 0n) feeLamports += (price * (limit > 0n ? limit : 1400000n)) / 1000000n;
+  return { nativeLamports, ataAccounts, feeLamports };
+}
+/** Resolve a built Mayan Solana route's affordability
+ *  against the chain — jupiterSwapAffordability's twin: the
+ *  payer's balance, and the rent for every ATA the build
+ *  would open that is not already on-chain (an unreadable
+ *  account is treated as NOT there — the reserve errs on
+ *  the side that never broadcasts a doomed transaction).
+ *  The spend decision is planJupiterSwapSpend itself,
+ *  shared with the direct Jupiter path, so both rails
+ *  refuse and reduce in the same words. Throws when the
+ *  balance itself cannot be read: an unverifiable balance
+ *  never waves a swap through. Known limit: a Fast MCTP
+ *  order's program-internal rents are not instruction-
+ *  visible, so that path reserves the fee plus the visible
+ *  ATA rents only — strictly more than the nothing it
+ *  reserved before this gate existed. */
+async function mayanSolanaAffordability(built, owner) {
+  const outlay = mayanSolanaSolOutlay(built, owner);
+  let rentLamports = 0n;
+  for (const acct of outlay.ataAccounts) {
+    let exists = false;
+    try { exists = await solanaAccountExists(acct); } catch { exists = false; }
+    if (!exists) rentLamports += BigInt(SOLANA_ATA_RENT_LAMPORTS);
+  }
+  const balRes = await solanaRpc("getBalance", [owner]);
+  const balanceLamports = BigInt(balRes?.value ?? 0);
+  const plan = planJupiterSwapSpend({ balanceLamports, nativeLamports: outlay.nativeLamports, feeLamports: outlay.feeLamports, rentLamports });
+  return { ...plan, balanceLamports, nativeLamports: outlay.nativeLamports, feeLamports: outlay.feeLamports, rentLamports };
+}
+/** Plain text for a Mayan Solana transaction the chain
+ *  refused. The conversion leg IS a Jupiter swap (Mayan
+ *  routes it into the order's state account), so error
+ *  6024 is Jupiter's InsufficientFunds — named in words,
+ *  exactly as the direct Jupiter path names it; anything
+ *  else carries the chain's own error text. A failed
+ *  transaction is atomic: the swap didn't happen, the
+ *  tokens never moved, only the network fee was charged.
+ *  This text — never the generic network wording — is what
+ *  a broadcast leg's failure surfaces as. */
+export function mayanSolanaFailureText(err) {
+  const ie = err && Array.isArray(err.InstructionError) ? err.InstructionError[1] : null;
+  if (ie && typeof ie === "object" && "Custom" in ie && Number(ie.Custom) === 6024)
+    return "The swap's conversion leg failed on Solana: there wasn't enough SOL for the swap amount plus its transaction fees and account rent (Jupiter error 6024). The swap didn't happen — your tokens are still in your wallet and only the network fee was charged.";
+  return `The swap transaction failed on Solana (${solanaTxErrorText(err)}) — the swap didn't happen, your tokens are still in your wallet, and only the network fee was charged.`;
+}
 /** Execute a Mayan route the sheet approved. EVM sources:
  *  bounds-check the quote-time payload again, grant the
  *  Forwarder a classic exact-amount approval when the input
@@ -24887,25 +25025,128 @@ export async function executeMayanSwapRoute(wallet, route, onProgress = () => {}
     if (!phrase) throw new Error("Mayan: the wallet's recovery phrase is unavailable.");
     const kp = solanaKeypair(phrase);
     const owner = kp.publicKey.toBase58();
-    const built = await buildMayanSolanaInstructions(route, owner);
-    const bounds = checkMayanSolanaSwapBounds(route, built, owner);
-    if (!bounds.ok) throw new Error(bounds.reason);
-    const tables = [];
-    for (const addr of [...new Set(built.lookupTableAddresses)]) tables.push(await mayanLookupTableAccount(addr));
-    const latest = await solanaRpc("getLatestBlockhash", [{ commitment: "finalized" }]);
-    const blockhash = latest?.value?.blockhash;
-    if (!blockhash) throw new Error("Mayan: no recent Solana blockhash.");
-    const message = new SolTransactionMessage({
-      payerKey: kp.publicKey, recentBlockhash: blockhash,
-      instructions: built.instructions.map(ix => new SolTxInstruction({
-        programId: new SolPublicKey(ix.programId),
-        keys: ix.accounts.map(a => ({ pubkey: new SolPublicKey(a.pubkey), isSigner: a.isSigner, isWritable: a.isWritable })),
-        data: Buffer.from(base64.decode(ix.data)),
-      })),
-    }).compileToV0Message(tables);
-    const tx = new SolVersionedTransaction(message);
-    tx.sign([kp, ...built.extraSigners]);
-    const sig = await solanaBroadcast(tx.serialize(), "Mayan swap");
+    // Everything up to the broadcast is provably pre-broadcast
+    // (one locally signed transaction), so any failure escaping
+    // this block is tagged legNothingSent: callers — the
+    // milestone runner above all — close the leg with its
+    // reason instead of waiting on a credit that can never
+    // come, and the user hears that nothing was sent.
+    let built, tx;
+    try {
+      built = await buildMayanSolanaInstructions(route, owner);
+      let bounds = checkMayanSolanaSwapBounds(route, built, owner);
+      if (!bounds.ok) throw new Error(bounds.reason);
+      // Affordability (thatguy01, 2026-11-30 — the Mayan twin
+      // of the solfix Jupiter gate): the bounds check proves
+      // the transaction can't drain MORE than intended — it
+      // never proved the wallet can AFFORD it. Thatguy01's
+      // Mayan retry spent (nearly) his whole SOL balance on
+      // the conversion leg, Jupiter refused it on-chain with
+      // 6024 InsufficientFunds, and his phone called it a
+      // network error. The verdict runs BEFORE anything is
+      // signed: a max swap re-quotes at the amount that
+      // leaves the fee + rent headroom and proceeds (the
+      // executed figures are stamped on the caller's route);
+      // anything else unaffordable refuses here with the
+      // true reason, and no doomed transaction is broadcast.
+      let aff;
+      try { aff = await mayanSolanaAffordability(built, owner); }
+      catch { throw new Error("Couldn't check your SOL balance on Solana — check your connection, then try again. Nothing was sent."); }
+      if (aff.action === "refuse") {
+        const err = new Error(aff.message);
+        err.legNothingSent = true;
+        throw err;
+      }
+      if (aff.action === "reduce") {
+        onProgress(`That amount spends your whole SOL balance — swapping ${solLamportsToSol(aff.reducedNativeLamports)} SOL instead, so the network fee and account rent fit…`);
+        const toChainKey = Object.keys(NETWORKS).find(k => NETWORKS[k].chainId === Number(route.toChainId));
+        const requoted = await getMayanSwapRoute({
+          fromChainKey: "solana", toChainKey,
+          fromTokenAddress: route.fromToken?.address, toTokenAddress: route.toToken?.address,
+          fromAmount: aff.reducedNativeLamports.toString(), fromAddress: owner, toAddress: route.mayan.destinationAddress,
+          ...(route.gasDrop ? { gasDrop: { needed: true, chainKey: toChainKey, shortfallHuman: String(route.gasDrop.amountHuman), nativePriceUsd: Number(route.gasDrop.amountHuman) > 0 && Number(route.gasDrop.usd) > 0 ? Number(route.gasDrop.usd) / Number(route.gasDrop.amountHuman) : undefined } } : {}),
+        }).catch(() => null);
+        if (!requoted) {
+          const err = new Error("Fluid couldn't re-quote that swap at the amount your balance can cover — nothing was sent. Search again.");
+          err.legNothingSent = true;
+          throw err;
+        }
+        if (route.gasDrop && !requoted.gasDrop) {
+          const err = new Error("At the amount your balance can cover, that swap can't also carry the destination gas it promised — nothing was sent. Search again.");
+          err.legNothingSent = true;
+          throw err;
+        }
+        built = await buildMayanSolanaInstructions(requoted, owner);
+        bounds = checkMayanSolanaSwapBounds(requoted, built, owner);
+        if (!bounds.ok) throw new Error(bounds.reason);
+        const aff2 = await mayanSolanaAffordability(built, owner).catch(() => null);
+        if (!aff2 || aff2.action !== "execute") {
+          const err = new Error(aff2?.action === "refuse" ? aff2.message : "Your SOL balance still doesn't cover that swap plus its network fee and account rent — nothing was sent.");
+          err.legNothingSent = true;
+          throw err;
+        }
+        route.executedFromAmount = requoted.fromAmount;
+        route.executedToAmount = requoted.toAmount;
+      }
+      const tables = [];
+      for (const addr of [...new Set(built.lookupTableAddresses)]) tables.push(await mayanLookupTableAccount(addr));
+      const latest = await solanaRpc("getLatestBlockhash", [{ commitment: "finalized" }]);
+      const blockhash = latest?.value?.blockhash;
+      if (!blockhash) throw new Error("Mayan: no recent Solana blockhash.");
+      const message = new SolTransactionMessage({
+        payerKey: kp.publicKey, recentBlockhash: blockhash,
+        instructions: built.instructions.map(ix => new SolTxInstruction({
+          programId: new SolPublicKey(ix.programId),
+          keys: ix.accounts.map(a => ({ pubkey: new SolPublicKey(a.pubkey), isSigner: a.isSigner, isWritable: a.isWritable })),
+          data: Buffer.from(base64.decode(ix.data)),
+        })),
+      }).compileToV0Message(tables);
+      tx = new SolVersionedTransaction(message);
+      tx.sign([kp, ...built.extraSigners]);
+    } catch (e) {
+      if (e && typeof e === "object" && !e.legProvenFailed && !e.legNothingSent) e.legNothingSent = true;
+      throw e;
+    }
+    // Confirmation (thatguy01, 2026-11-30): a broadcast
+    // signature is NOT a success, and a broadcast call that
+    // throws is NOT proof nothing was sent — the transaction
+    // may have landed anyway. The signature exists before
+    // broadcast (it is the fee payer's), so when the
+    // broadcast call itself dies, the chain is asked for the
+    // verdict: failed → the leg failure below; landed → it
+    // went through despite the error; unseen → the signature
+    // is returned and the trackers judge it, the codebase's
+    // standing posture for unseen signatures. A leg that DID
+    // broadcast and failed on-chain surfaces the chain's own
+    // error text (mayanSolanaFailureText) — never the
+    // generic network wording, which belongs only to
+    // failures that happened before any broadcast.
+    const preSig = base58.encode(tx.signatures[0]);
+    let sig;
+    try {
+      sig = await solanaBroadcast(tx.serialize(), "Mayan swap");
+    } catch {
+      const verdict = await confirmSolanaSignature(preSig);
+      if (verdict.verdict === "failed") {
+        const err = new Error(mayanSolanaFailureText(verdict.err));
+        err.legProvenFailed = true;
+        err.legTxHash = preSig;
+        throw err;
+      }
+      if (verdict.verdict === "landed") {
+        sig = preSig;
+      } else {
+        onProgress("Mayan swap sent — still confirming on Solana…");
+        return [preSig];
+      }
+    }
+    const verdict = await confirmSolanaSignature(sig);
+    if (verdict.verdict === "failed") {
+      const err = new Error(mayanSolanaFailureText(verdict.err));
+      err.legProvenFailed = true;
+      err.legTxHash = sig;
+      throw err;
+    }
     onProgress("Mayan swap sent ✓");
     return [sig];
   }

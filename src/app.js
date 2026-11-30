@@ -14106,7 +14106,7 @@ function syncPendingSwapHistory(kind, record, seed = null) {
     // Activity must name plainly (never a silent "done").
     const ocState = kind === "oneclick"
       ? record.status === "REFUNDED" ? "refunded"
-        : (record.status === "FAILED" || record.status === "INCOMPLETE_DEPOSIT") ? "failed"
+        : (record.status === "FAILED" || record.status === "INCOMPLETE_DEPOSIT" || record.status === "expired" || record.status === "send-failed") ? "failed"
         : null
       : null;
     // A rejected peg-out is terminal with the user's sBTC

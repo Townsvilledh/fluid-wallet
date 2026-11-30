@@ -26,7 +26,7 @@ import { GAME_HONOUR_LADDER, gameHonoursForCounts, gameTitleForCounts, fluidStor
 import { TOKEN_TRUST_SCAM_LIST, TOKEN_TRUST_ALLOW_LIST, tokenTrustTtlMs, tokenTrustFresh, tokenTrustKey, tokenTrustIsNative, tokenTrustPinned, tokenTrustOverrideVerdict, goplusMaliciousFlagPresent, parseGoPlusEvmTokenSecurity, parseHoneypotIsResult, parseGoPlusSolanaTokenSecurity, parseGoPlusSuiTokenSecurity, parseJupiterTokenVerdict, parseRugCheckRisks, parseTonApiJetton, parseStellarExpertDirectory, tokenTrustRefusalMessage, resolveTokenTrustSync, fetchTokenTrust, fetchTokenTrustBatch, tokenTrustSwapCheck, assertSwapTokensNotScam, resetTokenTrustCache, getSwapRoutesDirect } from "../src/wallet-core.js";
 import { satoraSwapClaimKey, parseLnArkadePair, estimateLnArkadeFeeSats, buildLnArkadeCreateRequest, checkLnArkadeCreateResponse, parseLnArkadeCreation, parseArkadeIntentFees, arkadeOffboardFeeSats, composeBridgeQuote, formatBridgeQuoteLines, loadBridgeRecords, saveBridgeRecord, bridgeCreationIndex, bumpBridgeCreationIndex, bridgePhaseLabel, bridgeHistoryLine, BRIDGE_ROUTE_COST_CAP_SATS } from "../src/wallet-core.js";
 import { fetchPinnedAsset, LnAssetError, sha256Hex } from "../src/ln-download.js";
-import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
+import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanSolanaSolOutlay, mayanSolanaFailureText, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
 import { DEST_GAS_ENOUGH, destGasSpec, destGasPlanFromBalance, planDestGas, isDestNativeToken, destChainName, formatDestGasLine, relayTopupOriginRaw, mayanSupportsSuiGasDropPair, suiCoinTypeEq, GAS_FALLBACK_STORAGE_KEY, loadGasFallbackRecords, saveGasFallbackRecord, newGasFallbackRecord, gasFallbackLeg2AmountRaw, gasFallbackNeedsAction, gasFallbackHistoryLine, executeGasFallbackRoute, isNoQuoteSwapError, swapFloorProbeRungs, findSwapRouteFloor, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapFromTokenIsHubAsset, SWAP_FLOOR_PROBE_USD, milestoneShapes, milestoneLabelFor, searchMilestoneCompositions, MILESTONE_SWAPS_STORAGE_KEY, loadMilestoneRecords, saveMilestoneRecord, newMilestoneRecord, milestoneNeedsAction, milestoneHistoryLine, hubTokenForChain, milestoneAddressFor, swapAddressBookEntry, swapOwnAddressFor, familyRowsTotalUsd, ERC20_ABI, milestoneTwoCrossingShapes, milestoneAltAnchorFor, MILESTONE_TWO_CROSSING_MAX_LEG_QUOTES, MILESTONE_TWO_CROSSING_HUBS, executeMilestoneRoute, milestoneAnchoredShapes, MILESTONE_ANCHORED_MAX_LEG_QUOTES, MILESTONE_LEG_DOWN_THRESHOLD, milestoneLegVerification, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, familyRollupTotalUsd } from "../src/wallet-core.js";
 import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute } from "../src/wallet-core.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
@@ -70,7 +70,7 @@ import { withDeadline, dotApi, installCosmosSdk, installPolkadotSdk, loadCosmosS
 import { installPeerSdk, loadPeerSdk, PEER_REFERRAL_CODE, PEER_BASE_USDC, PEER_MIN_SELL_USDC, PEER_BUY_NOTE, peerReferralConfigured, peerSellCorridor, peerPlatformName, peerPlatformsForCurrency, peerPairFillStats, peerFillSecondsLabel, peerFillTimeLine, peerUsdcToRaw, peerRawToUsdc, peerAttributionCheck, peerErrorCopy, peerCashClient, peerCapabilities, peerPrepareSell, peerExecuteSell, peerExecuteWithdraw, peerExecuteTopUp, peerViemReceipt, peerCurrencyHash, parsePeerBook, peerBookFloorLine } from "../src/wallet-core.js";
 import { WALLETCONNECT_PROJECT_ID, walletConnectConfigured, WALLETCONNECT_RELAY_URL, WC_EIP155_METHODS, parseWcUri, planWcNamespaces, describeWcProposal, buildWcNamespaces, wcSessionSummary, decodeWcRequest, signWcMessage, signWcTypedData, wcTxFeeQuote, evmNetworkKeyForChainId, wcSupportedChainIds } from "../src/wallet-core.js";
 import { sortHomeFamilies, sortHomeRows, rankPickerTokens, pickerListState } from "../src/wallet-core.js";
-import { ONECLICK_API, ONECLICK_FEE_RECIPIENT, ONECLICK_SWAPS_STORAGE_KEY, NEAR_SWAP_CHAIN_ID, XRPL_SWAP_CHAIN_ID, LITECOIN_SWAP_CHAIN_ID, DOGECOIN_SWAP_CHAIN_ID, BITCOINCASH_SWAP_CHAIN_ID, APTOS_SWAP_CHAIN_ID, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, oneClickConfig, oneClickAssetFor, oneClickSupportsPair, oneClickFeeRequest, verifyOneClickFeeEcho, buildOneClickQuoteBody, parseOneClickQuote, getOneClickSwapRoute, loadOneClickSwapRecords, saveOneClickSwapRecord, oneClickSwapPhase, oneClickSwapHistoryLine, fetchOneClickStatus, pollOneClickSwapStatuses, submitOneClickDeposit, executeOneClickSwapRoute, tokenSymbolOn, readDestNativeRaw } from "../src/wallet-core.js";
+import { ONECLICK_API, ONECLICK_FEE_RECIPIENT, ONECLICK_SWAPS_STORAGE_KEY, NEAR_SWAP_CHAIN_ID, XRPL_SWAP_CHAIN_ID, LITECOIN_SWAP_CHAIN_ID, DOGECOIN_SWAP_CHAIN_ID, BITCOINCASH_SWAP_CHAIN_ID, APTOS_SWAP_CHAIN_ID, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, oneClickConfig, oneClickAssetFor, oneClickSupportsPair, oneClickFeeRequest, verifyOneClickFeeEcho, buildOneClickQuoteBody, parseOneClickQuote, getOneClickSwapRoute, loadOneClickSwapRecords, saveOneClickSwapRecord, oneClickSwapPhase, oneClickSwapHistoryLine, oneClickRecordDeadlineMs, isOrphanedOneClickRecord, fetchOneClickStatus, pollOneClickSwapStatuses, submitOneClickDeposit, executeOneClickSwapRoute, tokenSymbolOn, readDestNativeRaw } from "../src/wallet-core.js";
 import { CARDANO_SWAP_CHAIN_ID, CARDANO_SWAP_NATIVE_TOKEN, CARDANO_EXPLORER, CARDANO_BLOCKFROST_PROJECT_ID, CARDANO_ONECLICK_MIN_DURATION_SEC, CARDANO_KOIOS_READ_BASES, cardanoAddress, cardanoStakeAddress, cardanoPaymentNode, cardanoMasterKeyFromEntropy, cardanoSignExtended, cardanoAddressToBytes, isValidCardanoAddress, cborEncode, parseKoiosTip, parseKoiosEpochParams, parseKoiosUtxos, getCardanoTip, getCardanoAccount, getCardanoBalance, getCardanoBalanceLovelace, cardanoFeeForTxSize, cardanoMinUtxoLovelace, buildCardanoPaymentTx, planCardanoSend, submitCardanoTx, cardanoSubmitConfig, formatCardanoSendIntent } from "../src/wallet-core.js";
 import { SUNSWAP_V2_ROUTER, SUNSWAP_V2_FACTORY, SUNSWAP_WTRX, SUNSWAP_FEE_RECEIVER, SUNSWAP_SLIPPAGE_BPS, SUNSWAP_ROUTER_ABI, sunswapTokenOf, sunswapSupportsPair, sunswapCandidatePaths, parseSunswapAmountsOut, parseSunswapQuote, getSunswapSwapRoute, buildSunswapSwapCallData, checkSunswapSwapBounds, executeSunswapSwapRoute } from "../src/wallet-core.js";
 import { sha3_256 as nobleSha3_256 } from "@noble/hashes/sha3.js";
@@ -26917,6 +26917,251 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   ok("solfix: core confirms Jupiter broadcasts before reporting success and closes refused 1Click sends as send-failed",
     coreSrcSF.includes("const verdict = await confirmSolanaSignature(sig);") && coreSrcSF.includes("err.legProvenFailed = true")
     && coreSrcSF.includes('record.status = "send-failed";') && coreSrcSF.includes('case "send-failed"'));
+}
+
+// thatguy01 repairs, second wave (2026-11-30): (1) a 1Click
+// record orphaned by an older build — saved PENDING_DEPOSIT,
+// its deposit send refused before broadcast, never marked —
+// heals to its truthful terminal state the moment the store
+// is loaded or polled, instead of painting "in progress —
+// sending deposit" for hours; (2) the Mayan Solana-source
+// executor gets the solfix treatment the direct Jupiter path
+// got: an affordability gate (planJupiterSwapSpend over the
+// built set's own outlay) before anything signs, and the
+// chain's verdict read after broadcast — a 6024 conversion-
+// leg refusal surfaces as insufficient funds, never as "the
+// network request didn't finish".
+{
+  const jsonResMG = (body, okFlag = true, status = 200) => ({ ok: okFlag, status, json: async () => body });
+  const memStorageMG = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; };
+  const withFetchMG = async (impl, fn) => { const real = globalThis.fetch; globalThis.fetch = impl; try { return await fn(); } finally { globalThis.fetch = real; } };
+
+  // --- Fix 1: orphaned-record healing ---
+  const ocRecMG = (over = {}) => ({ id: "oc:orphanmg", provider: "oneclick", status: "PENDING_DEPOSIT", depositAddress: "orphanaddr", depositMemo: null, originChainKey: "solana", destChainKey: "bsc", fromSymbol: "SOL", toSymbol: "BNB", fromDecimals: 9, toDecimals: 18, amountIn: "20538996", amountOut: "2546000000000000", recipient: "0x6F17a2dc619716BbE672FD043dCA22D6A9156631", deadline: "2020-01-01T00:00:00.000Z", depositTxHash: null, createdAt: 1767225600000, updatedAt: 1767225600000, ...over });
+  {
+    const storage = memStorageMG();
+    storage.setItem(ONECLICK_SWAPS_STORAGE_KEY, JSON.stringify([ocRecMG()]));
+    const rec = loadOneClickSwapRecords(storage)[0];
+    ok("orphan: an old-shape record past its deadline with no deposit tx heals to expired on load, the reason stamped on it",
+      rec.status === "expired" && oneClickSwapPhase(rec.status).terminal === true && /no deposit was ever sent/.test(rec.failureReason || "")
+      && oneClickSwapHistoryLine(rec).includes("nothing was sent"));
+    ok("orphan: the heal persists — the raw store no longer holds a pending record",
+      JSON.parse(storage.getItem(ONECLICK_SWAPS_STORAGE_KEY))[0].status === "expired");
+  }
+  {
+    const storage = memStorageMG();
+    storage.setItem(ONECLICK_SWAPS_STORAGE_KEY, JSON.stringify([ocRecMG({ depositTxHash: "5vXGyfJHcTPCts5RmRNWxYkLr2o6JghSjZm9igkKQGEMzqkcEbJTMySZ47rgxdcQLsJngAHbPBQa7sKcT4wWrCLr" })]));
+    ok("orphan: a record WITH a deposit tx never heals — its refund may still be owed",
+      loadOneClickSwapRecords(storage)[0].status === "PENDING_DEPOSIT");
+    const storage2 = memStorageMG();
+    storage2.setItem(ONECLICK_SWAPS_STORAGE_KEY, JSON.stringify([ocRecMG({ deadline: "2999-01-01T00:00:00.000Z" })]));
+    ok("orphan: a record still inside its deadline does not heal",
+      loadOneClickSwapRecords(storage2)[0].status === "PENDING_DEPOSIT" && isOrphanedOneClickRecord(ocRecMG({ deadline: "2999-01-01T00:00:00.000Z" }), Date.now()) === false);
+    const storage3 = memStorageMG();
+    storage3.setItem(ONECLICK_SWAPS_STORAGE_KEY, JSON.stringify([ocRecMG({ deadline: "not-a-date" })]));
+    ok("orphan: a record whose deadline cannot be proven past does not heal",
+      loadOneClickSwapRecords(storage3)[0].status === "PENDING_DEPOSIT" && oneClickRecordDeadlineMs(ocRecMG({ deadline: "not-a-date" })) === null);
+  }
+  {
+    const storage = memStorageMG();
+    storage.setItem(ONECLICK_SWAPS_STORAGE_KEY, JSON.stringify([ocRecMG()]));
+    let fetches = 0;
+    await pollOneClickSwapStatuses(storage, { fetchImpl: async () => { fetches++; return jsonResMG({ status: "PENDING_DEPOSIT", updatedAt: new Date().toISOString() }); } });
+    ok("orphan: the poller heals the orphan too — and never wastes a status fetch on it",
+      loadOneClickSwapRecords(storage)[0].status === "expired" && fetches === 0);
+  }
+  const appSrcMG = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  ok("orphan: Activity maps expired and send-failed 1Click records to a terminal failed state, never in-progress",
+    appSrcMG.includes('record.status === "expired" || record.status === "send-failed") ? "failed"'));
+
+  // --- Fix 2: the Mayan Solana gate + verdicts ---
+  const PHRASE_MG = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+  const OWNER_MG = solanaAddressFromPhrase(PHRASE_MG);
+  const WALLET_MG = { mnemonic: { phrase: PHRASE_MG } };
+  const WSOL_MG = "So11111111111111111111111111111111111111112";
+  const USDC_SOL_MG = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const USDC_ARB_MG = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
+  const EVM_DEST_MG = "0x9780504dEE2cDcD003484816a3731eb48bE8Ee34";
+  const TOKEN_MG = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  const ATA_PROG_MG = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+  const SYS_MG = "11111111111111111111111111111111";
+  const CB_MG = "ComputeBudget111111111111111111111111111111";
+  const userWsolAtaMG = solanaAtaAddress(OWNER_MG, WSOL_MG);
+  const futureDlMG = () => String(Math.floor(Date.now() / 1000) + 3600);
+  // A Solana-source Swift quote whose input is native SOL
+  // and whose locked asset is USDC — the conversion-leg
+  // shape (needsSwap), at thatguy01's scale.
+  const mayanSwapQuoteMG = (amountLamports) => {
+    const inHuman = Number(amountLamports) / 1e9;
+    const midHuman = inHuman * 87.38 * 0.995;
+    const outHuman = midHuman * 0.9993;
+    const outRaw = String(Math.round(outHuman * 1e6));
+    return {
+      type: "SWIFT", gasless: false, swiftVersion: "V2", fromChain: "solana", toChain: "arbitrum",
+      fromToken: { contract: WSOL_MG, symbol: "SOL", decimals: 9, standard: "spl" },
+      toToken: { contract: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", symbol: "USDC", decimals: 6, standard: "erc20" },
+      effectiveAmountIn: inHuman, effectiveAmountIn64: String(amountLamports),
+      expectedAmountOut: outHuman, expectedAmountOutBaseUnits: outRaw,
+      minAmountOut: outHuman, minReceived: outHuman, minReceivedBaseUnits: outRaw,
+      minMiddleAmount: midHuman, price: outHuman / inHuman, toTokenPrice: 0.99976019,
+      protocolBps: 0, protocolFeeUsd: 0, referrerBps: 0, referrerFeeUsd: 0,
+      swiftMayanContract: "mayan34VedncxdK2XobtvWFDXQASUTBXhUVzt2kKgny", swiftInputContract: USDC_SOL_MG,
+      swiftInputDecimals: 6, swiftInputContractStandard: "spl", swiftWrapAndLock: false, swiftAuctionMode: 3,
+      cancelRelayerFee64: "4476", refundRelayerFee64: "15339", submitRelayerFee64: "0",
+      deadline64: futureDlMG(), gasDrop: 0, slippageBps: 100, etaSeconds: 3,
+      rentCost: "3000000", suggestedPriorityFee: 30000, quoteId: "0xeba18d1fc6e6c2ff778e500e330fba53",
+    };
+  };
+  const withFeeMG = (q, bps) => {
+    const outHuman = q.expectedAmountOut - (bps / 100) / 0.99976019;
+    const outRaw = String(Math.round(outHuman * 1e6));
+    return { ...q, referrerBps: bps, referrerFeeUsd: bps / 100, expectedAmountOut: outHuman, expectedAmountOutBaseUnits: outRaw, minAmountOut: outHuman, minReceived: outHuman, minReceivedBaseUnits: outRaw };
+  };
+  const argsMG = (amount) => ({ fromChainKey: "solana", toChainKey: "arbitrum", fromTokenAddress: SOLANA_SWAP_NATIVE_TOKEN, toTokenAddress: USDC_ARB_MG, fromAmount: String(amount), fromAddress: OWNER_MG, toAddress: EVM_DEST_MG });
+  // Mayan's server-built conversion leg, built from the
+  // request itself: the swap pays the ATA of the userLedger
+  // (the order's state account) the executor passes in.
+  const getSwapAmountsMG = [];
+  const clientSwapMG = (url) => {
+    const p = new URL(url).searchParams;
+    const amount = p.get("amountIn64");
+    getSwapAmountsMG.push(amount);
+    const stateAccount = solanaAtaAddress(p.get("userLedger"), USDC_SOL_MG);
+    const b64 = (bytes) => Buffer.from(bytes).toString("base64");
+    const u64le = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
+    const acct = (pubkey, isSigner = false, isWritable = false) => ({ pubkey, isSigner, isWritable });
+    const jupData = Buffer.alloc(30);
+    Buffer.from("bb64facc31c4af14", "hex").copy(jupData, 0);
+    jupData.writeBigUInt64LE(BigInt(amount), 8);
+    jupData.writeBigUInt64LE(BigInt(Math.floor(Number(amount) * 87.38 * 0.995 / 1000)), 16);
+    jupData.writeUInt16LE(100, 24); jupData.writeUInt16LE(0, 26);
+    const limitData = Buffer.alloc(5); limitData[0] = 2; limitData.writeUInt32LE(400000, 1);
+    return {
+      computeBudgetInstructions: [
+        { programId: CB_MG, accounts: [], data: b64(limitData) },
+        { programId: CB_MG, accounts: [], data: b64(Buffer.concat([Buffer.from([3]), u64le(10000)])) },
+      ],
+      setupInstructions: [
+        { programId: ATA_PROG_MG, accounts: [acct(OWNER_MG, true, true), acct(userWsolAtaMG, false, true), acct(OWNER_MG), acct(WSOL_MG), acct(SYS_MG), acct(TOKEN_MG)], data: b64(Buffer.from([1])) },
+        { programId: SYS_MG, accounts: [acct(OWNER_MG, true, true), acct(userWsolAtaMG, false, true)], data: b64(Buffer.concat([Buffer.from([2, 0, 0, 0]), u64le(amount)])) },
+        { programId: TOKEN_MG, accounts: [acct(userWsolAtaMG, false, true)], data: b64(Buffer.from([17])) },
+      ],
+      swapInstruction: { programId: JUPITER_AGGREGATOR_PROGRAM, accounts: [acct(OWNER_MG, true), acct(userWsolAtaMG, false, true), acct(stateAccount, false, true), acct(WSOL_MG), acct(USDC_SOL_MG), acct(TOKEN_MG), acct(SYS_MG), acct(stateAccount, false, true)], data: b64(jupData) },
+      cleanupInstruction: null,
+      addressLookupTableAddresses: [],
+    };
+  };
+  // Scriptable Solana RPC: the wSOL ATA reads as missing
+  // (rent is owed), every other account read serves a
+  // lookup-table body, and the signature verdict is
+  // scripted per pin.
+  const rpcMG = ({ balance = 100000000, statuses = null, onSend = null, sendThrows = false } = {}) => async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.method === "getBalance") return jsonResMG({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: balance } });
+    if (body.method === "getAccountInfo") {
+      const addr = body.params[0];
+      if (addr === userWsolAtaMG) return jsonResMG({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: null } });
+      const lutBytes = Buffer.concat([Buffer.alloc(56), ...[OWNER_MG, WSOL_MG, USDC_SOL_MG].map(a => new SolPublicKey(a).toBuffer())]);
+      return jsonResMG({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { data: [lutBytes.toString("base64"), "base64"], executable: false, lamports: 1, owner: "AddressLookupTab1e1111111111111111111111111", rentEpoch: 0 } } });
+    }
+    if (body.method === "getLatestBlockhash") return jsonResMG({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: { blockhash: new SolPublicKey(new Uint8Array(32).fill(3)).toBase58(), lastValidBlockHeight: 999 } } });
+    if (body.method === "getSignatureStatuses") return jsonResMG({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value: statuses } });
+    if (body.method === "sendTransaction") { if (sendThrows) throw new Error("fetch failed"); if (onSend) onSend(body.params[0]); return jsonResMG({ jsonrpc: "2.0", id: 1, result: "111111111111111111111111111111111111111111111" }); }
+    throw new Error("unexpected rpc in mayangate stub: " + body.method);
+  };
+  const fetchMG = ({ rpcOpts = {}, failClientSwap = false, quoteFor = null } = {}) => async (url, opts) => {
+    const u = String(url);
+    if (u.includes("lite-api.jup.ag/price")) return jsonResMG({ [WSOL_MG]: { usdPrice: 87.38, decimals: 9 } });
+    if (u.includes("price-api.mayan.finance/v3/quote")) { const b = JSON.parse(opts.body); return jsonResMG({ quotes: [quoteFor(b)] }); }
+    if (u.includes("price-api.mayan.finance/v3/get-swap/solana")) { if (failClientSwap) throw new Error("fetch failed"); return jsonResMG(clientSwapMG(u)); }
+    if (u.includes("publicnode") || u.includes("api.mainnet-beta.solana.com")) return rpcMG(rpcOpts)(url, opts);
+    throw new Error("unexpected fetch in mayangate stub: " + u);
+  };
+
+  const routeMG = parseMayanQuote(mayanSwapQuoteMG(20538000), argsMG(20538000), { feeBps: 0, solPriceUsd: 87.38 });
+  ok("mayangate: the conversion-leg fixture parses as a needs-swap Solana Mayan route",
+    !!routeMG && routeMG.mayan.needsSwap === true && swapRouteExecutable(routeMG).ok === true);
+
+  // The pure outlay over the built set, and the failure text.
+  {
+    const built = await withFetchMG(fetchMG({}), () => buildMayanSolanaInstructions(routeMG, OWNER_MG));
+    const outlay = mayanSolanaSolOutlay(built, OWNER_MG);
+    ok("mayangate: the outlay reads the wrap transfer as the native spend, the opened ATA, and the declared priority fee on top of the base fee",
+      outlay.nativeLamports === 20538000n && JSON.stringify(outlay.ataAccounts) === JSON.stringify([userWsolAtaMG]) && outlay.feeLamports === 9000n);
+    ok("mayangate: 6024 is named in words as insufficient funds for amount + fees + rent — a chain verdict never carries the network wording",
+      mayanSolanaFailureText({ InstructionError: [5, { Custom: 6024 }] }).includes("wasn't enough SOL")
+      && !mayanSolanaFailureText({ InstructionError: [5, { Custom: 6024 }] }).toLowerCase().includes("network request"));
+  }
+
+  // A conversion leg that cannot afford fee + rent never
+  // broadcasts.
+  {
+    let sends = 0;
+    const err = await withFetchMG(fetchMG({ rpcOpts: { balance: 4000, onSend: () => { sends++; } } }), async () => {
+      try { await executeMayanSwapRoute(WALLET_MG, routeMG, () => {}); return null; } catch (e) { return e; }
+    });
+    ok("mayangate: a conversion leg that cannot afford fee + rent refuses BEFORE broadcast, tagged nothing-sent, with the true reason",
+      !!err && err.legNothingSent === true && err.message.includes("doesn't cover this swap") && sends === 0);
+  }
+
+  // A network death before any broadcast: nothing was sent.
+  {
+    let sends = 0;
+    const err = await withFetchMG(fetchMG({ failClientSwap: true, rpcOpts: { onSend: () => { sends++; } } }), async () => {
+      try { await executeMayanSwapRoute(WALLET_MG, routeMG, () => {}); return null; } catch (e) { return e; }
+    });
+    ok("mayangate: a network death while the leg is being built is a nothing-sent verdict — no broadcast, no record left painting in-progress",
+      !!err && err.legNothingSent === true && sends === 0);
+  }
+
+  // A broadcast leg the chain refused: the chain's verdict,
+  // in the chain's own terms.
+  {
+    const failed = [{ slot: 1, confirmations: 10, err: { InstructionError: [5, { Custom: 6024 }] }, confirmationStatus: "confirmed" }];
+    const err = await withFetchMG(fetchMG({ rpcOpts: { balance: 100000000, statuses: failed } }), async () => {
+      try { await executeMayanSwapRoute(WALLET_MG, routeMG, () => {}); return null; } catch (e) { return e; }
+    });
+    ok("mayangate: a broadcast conversion leg the chain refused (6024) surfaces its true error — never the network wording",
+      !!err && err.legProvenFailed === true && !!err.legTxHash && err.message.includes("6024") && err.message.includes("wasn't enough SOL")
+      && !err.message.toLowerCase().includes("network request didn't finish"));
+  }
+
+  // The broadcast call itself dies: the verdict still comes
+  // from the chain — failed reads as failed, landed as sent.
+  {
+    const failed = [{ slot: 1, confirmations: 10, err: { InstructionError: [5, { Custom: 6024 }] }, confirmationStatus: "confirmed" }];
+    const err = await withFetchMG(fetchMG({ rpcOpts: { balance: 100000000, statuses: failed, sendThrows: true } }), async () => {
+      try { await executeMayanSwapRoute(WALLET_MG, routeMG, () => {}); return null; } catch (e) { return e; }
+    });
+    ok("mayangate: when the broadcast call itself dies, the verdict is read from the chain — a failed leg still surfaces 6024, hash attached",
+      !!err && err.legProvenFailed === true && !!err.legTxHash && err.message.includes("6024"));
+    const landed = [{ slot: 1, confirmations: 10, err: null, confirmationStatus: "confirmed" }];
+    const hashes = await withFetchMG(fetchMG({ rpcOpts: { balance: 100000000, statuses: landed, sendThrows: true } }), () => executeMayanSwapRoute(WALLET_MG, routeMG, () => {}));
+    ok("mayangate: a broadcast that errored on the wire but LANDED is a success — the chain's verdict, not the wire's",
+      Array.isArray(hashes) && hashes.length === 1 && typeof hashes[0] === "string");
+  }
+
+  // A max swap (thatguy01's exact shape: 20,538,996 lamports
+  // against a 20,538,000 quote) re-quotes at balance minus
+  // fee and rent and broadcasts the reduced swap.
+  {
+    resetJupiterCaches();
+    getSwapAmountsMG.length = 0;
+    let sends = 0;
+    const quoteFor = (b) => b.referrerBps ? withFeeMG(mayanSwapQuoteMG(b.amountIn64), b.referrerBps) : mayanSwapQuoteMG(b.amountIn64);
+    const route = parseMayanQuote(mayanSwapQuoteMG(20538000), argsMG(20538000), { feeBps: 0, solPriceUsd: 87.38 });
+    const landed = [{ slot: 1, confirmations: 10, err: null, confirmationStatus: "confirmed" }];
+    const hashes = await withFetchMG(fetchMG({ quoteFor, rpcOpts: { balance: 20538996, statuses: landed, onSend: () => { sends++; } } }), () => executeMayanSwapRoute(WALLET_MG, route, () => {}));
+    ok("mayangate: a max swap re-quotes at balance minus fee and rent (20,538,996 -> 18,490,716 lamports) and broadcasts the reduced swap",
+      hashes.length === 1 && sends === 1 && route.executedFromAmount === "18490716"
+      && JSON.stringify(getSwapAmountsMG) === JSON.stringify(["20538000", "18490716"]));
+  }
+
+  // Wiring (source pins).
+  const coreSrcMG = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  ok("mayangate: core gates the Mayan Solana spend before signing and reads the chain's verdict after broadcast",
+    coreSrcMG.includes("mayanSolanaAffordability(built, owner)") && coreSrcMG.includes("confirmSolanaSignature(preSig)")
+    && coreSrcMG.includes("mayanSolanaFailureText(verdict.err)"));
 }
 
 console.log(`\n${passed} checks passed`);
