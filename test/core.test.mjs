@@ -12550,6 +12550,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
             }
             case "eth_getTransactionReceipt": return { transactionHash: String(p[0]), transactionIndex: "0x0", blockNumber: "0x100", blockHash: "0x" + "cd".repeat(32), status: "0x1", gasUsed: "0x5208", cumulativeGasUsed: "0x5208", effectiveGasPrice: "0x1", logs: [], logsBloom: "0x" + "00".repeat(256), contractAddress: null, from: evm, to: X_BASE_USDC, type: "0x2" };
             case "eth_getTransactionCount": return "0x0";
+            case "eth_getBalance": return "0xde0b6b3a7640000";
             case "eth_gasPrice": return "0x3b9aca00";
             case "eth_estimateGas": return "0x30000";
             case "eth_blockNumber": return "0x100000";
@@ -17240,6 +17241,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
             case "eth_sendRawTransaction": sendCount++; return ethers.keccak256(String(p[0]));
             case "eth_getTransactionReceipt": return { transactionHash: String(p[0]), transactionIndex: "0x0", blockNumber: "0x100", blockHash: "0x" + "cd".repeat(32), status: "0x1", gasUsed: "0x5208", cumulativeGasUsed: "0x5208", effectiveGasPrice: "0x1", logs: [], logsBloom: "0x" + "00".repeat(256), contractAddress: null, from: AC_EVM, to: AC_BASE_USDC, type: "0x2" };
             case "eth_getTransactionCount": return "0x0";
+            case "eth_getBalance": return "0xde0b6b3a7640000";
             case "eth_gasPrice": return "0x3b9aca00";
             case "eth_estimateGas": return "0x30000";
             case "eth_blockNumber": return "0x100000";
@@ -26234,7 +26236,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     ok("hangfix: simulation and the broadcast offers run through the budget races",
       core29.includes("raceAttemptTimeout(p.call(call), Math.min(attemptMs, remaining))")
       && core29.includes("raceEndpointAttempts(offers, staggerMs)")
-      && core29.includes("deadlineMs: EVM_SETTLE_BUDGET_MS"));
+      && core29.includes("deadlineMs: opts.deadlineMs ?? EVM_SETTLE_BUDGET_MS"));
 
     // (f) Wrap-unverified: degraded reads on the owner's own
     // pair (WETH → ETH, Arbitrum, the walked 0.00061 amount).
@@ -27601,6 +27603,260 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   ok("solhedge: core routes the gates' balance and ATA reads through the hedged read, and the app threads the review balance into execution as the snapshot",
     coreSrcSH.includes("solanaRpcHedged(\"getBalance\"") && coreSrcSH.includes("solanaAccountExists(acct, solanaRpcHedged)")
     && coreSrcSH.includes("balanceFromSnapshot") && appSrcSH.includes("pendingSwap.solSnapshot") && appSrcSH.includes("balanceSnapshot: solSnapshot"));
+}
+
+// ---------- 2026-11-30 Relay whole-route gas cover + fleet settle (audit item 9) ----------
+// The owner's NODE→ETH Relay swap of 2026-11-29 could never
+// complete: step 2's worst-case gas (951,986 × 22,035,200 ≈
+// 2.098e13 wei) was 5.2× his ETH (4,030,000,000,000 wei — the
+// repro report's "4,030,000,000,000,000" carries three extra
+// zeros; its own 5.2×/7.2× ratios and his e12-scale balances
+// on record fix the true figure), yet preparation prepared
+// only the cheap approval and
+// reported success, the review kept Confirm armed, and the
+// executor's gate re-read only the token balance — a retest
+// would have burned the approval and died at step 2 on any
+// connection. And when a step DID broadcast, the settle polled
+// only publicnode + arb1; with those two hosts hanging it
+// burned the whole 60 s deadline and stopped outcomeUnknown
+// with step 2 never attempted. These pins hold both repairs:
+// a whole-route native gas-cover gate (preparation +
+// executor), and settle polling across the whole fleet. RPC
+// is stubbed at ethers' FetchRequest seam, as elsewhere in
+// this suite.
+{
+  const {
+    relayRouteGasCover: coverGC, prepareRelaySwapExecution: prepGC, executeRelaySwapRoute: execGC,
+    settleBroadcastOrThrow: settleGC, settleProvidersFor: settleProvsGC,
+    resetEvmRpcHealth: resetHealthGC, NETWORKS: NETWORKS_GC, relayExecutableSteps: relayStepsGC,
+  } = await import("../src/wallet-core.js");
+  const { ethers: ethersGC } = await import("ethers");
+  const coreSrcGC = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  const appSrcGC = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const keepAliveGC = setInterval(() => {}, 40);
+  const defaultGetUrlGC = FetchRequest.createGetUrlFunc();
+  try {
+    const NODE_GC = "0x2F714d7b9A035d4ce24af8d9b6091c07E37f43Fb";
+    const PROXY_GC = "0x5567954cd026cebfe486062cb75848e0f1c12e58"; // RELAY_APPROVAL_PROXY
+    const ROUTER_GC = "0x0729e2a4716d9f7dd17858d5d504426d228697f7"; // RELAY_ROUTER
+    const DEPOSITORY_GC = "0x4cd00e387622c35bddb9b4c962c136462338bc31"; // RELAY_DEPOSITORY
+    const AMOUNT_GC = 1348019189852397434509n; // his exact 1,348.019189852397434509 NODE
+    const HIS_BALANCE_GC = 4030000000000n; // his failure-time ETH (see header note)
+    const walletGC = new ethersGC.Wallet("0x" + "77".repeat(32));
+    const ownerGC = walletGC.address;
+
+    const erc20GC = new ethersGC.Interface(["function approve(address spender, uint256 amount) returns (bool)"]);
+    const proxyIfaceGC = new ethersGC.Interface(["function transferAndMulticall(address[] tokens, uint256[] amounts, tuple(address target, bool allowFailure, uint256 value, bytes data)[] calls, address refundTo, address recipient, bytes extraData)"]);
+    const cleanupIfaceGC = new ethersGC.Interface(["function cleanupNativeViaCall(uint256 amount, address to, bytes data)"]);
+    const depositoryIfaceGC = new ethersGC.Interface(["function depositNative(address depositor, bytes32 id)"]);
+
+    // His exact route shape (composed cross-chain Arbitrum →
+    // Ethereum): step 1 approve NODE to the pinned proxy, step
+    // 2 the proxy's transferAndMulticall ending in a depository
+    // depositNative in his name — with the live quotes' own
+    // gas/fee figures.
+    const hisRouteGC = ({ omitStep2Gas = false } = {}) => {
+      const handoff = cleanupIfaceGC.encodeFunctionData("cleanupNativeViaCall",
+        [1000n, DEPOSITORY_GC, depositoryIfaceGC.encodeFunctionData("depositNative", [ownerGC, "0x" + "ab".repeat(32)])]);
+      const step2Data = {
+        from: ownerGC, chainId: 42161, to: PROXY_GC, value: "0",
+        data: proxyIfaceGC.encodeFunctionData("transferAndMulticall", [
+          [NODE_GC], [AMOUNT_GC],
+          [
+            { target: "0x1111111111111111111111111111111111111111", allowFailure: false, value: 0n, data: "0x12345678" },
+            { target: ROUTER_GC, allowFailure: false, value: 0n, data: handoff },
+          ],
+          ownerGC, ownerGC, "0x",
+        ]),
+      };
+      if (!omitStep2Gas) { step2Data.gas = "951986"; step2Data.maxFeePerGas = "22035200"; step2Data.maxPriorityFeePerGas = "0"; }
+      return {
+        provider: "relay", fromAmount: AMOUNT_GC.toString(),
+        fromToken: { address: NODE_GC, symbol: "NODE", decimals: 18 },
+        toToken: { address: null, symbol: "ETH", decimals: 18 },
+        relay: {
+          originChainId: 42161, destinationChainId: 1,
+          steps: [
+            { id: "approve", kind: "transaction", items: [{ data: { from: ownerGC, chainId: 42161, to: NODE_GC, data: erc20GC.encodeFunctionData("approve", [PROXY_GC, AMOUNT_GC]), value: "0", gas: "49589", maxFeePerGas: "22072600", maxPriorityFeePerGas: "0" } }] },
+            { id: "deposit", kind: "transaction", items: [{ data: step2Data }] },
+          ],
+        },
+      };
+    };
+    const singleStepRouteGC = () => ({
+      provider: "relay", fromAmount: "1000000000000000",
+      fromToken: { address: null, symbol: "ETH", decimals: 18 },
+      toToken: { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", symbol: "USDC", decimals: 6 },
+      relay: {
+        originChainId: 42161, destinationChainId: 8453,
+        steps: [
+          { id: "deposit", kind: "transaction", items: [{ data: { from: ownerGC, chainId: 42161, to: DEPOSITORY_GC, data: depositoryIfaceGC.encodeFunctionData("depositNative", [ownerGC, "0x" + "cd".repeat(32)]), value: "1000000000000000", gas: "100000", maxFeePerGas: "22035200", maxPriorityFeePerGas: "0" } }] },
+        ],
+      },
+    });
+
+    // JSON-RPC stub at the FetchRequest seam. hangFirstTwo
+    // reproduces the incident's throttle shape: the first two
+    // fleet hosts (publicnode, arb1) accept and never answer.
+    const stubRpcGC = ({ balanceWei, hangFirstTwo = false, sends }) => {
+      const rawByHash = new Map();
+      return async (req) => {
+        const url = req.url;
+        if (hangFirstTwo && (url.includes("arbitrum-one-rpc.publicnode.com") || url.includes("arb1.arbitrum.io")))
+          return new Promise(() => {});
+        const parsed = JSON.parse(new TextDecoder().decode(req.body || new Uint8Array()));
+        const answer = (r) => {
+          let result;
+          switch (r.method) {
+            case "eth_chainId": result = "0xa4b1"; break;
+            case "net_version": result = "42161"; break;
+            case "eth_getBalance": result = "0x" + balanceWei.toString(16); break;
+            case "eth_call": result = "0x"; break;
+            case "eth_getTransactionCount": result = "0x0"; break;
+            case "eth_gasPrice": result = "0x138edb20"; break;
+            case "eth_maxPriorityFeePerGas": result = "0x0"; break;
+            case "eth_estimateGas": result = "0xf4240"; break;
+            case "eth_blockNumber": result = "0x1000000"; break;
+            case "eth_getBlockByNumber":
+              result = { number: "0x1000000", hash: "0x" + "22".repeat(32), parentHash: "0x" + "11".repeat(32), timestamp: "0x6553f100", gasLimit: "0x1c9c380", gasUsed: "0x0", baseFeePerGas: "0x3b9aca00", miner: "0x" + "00".repeat(20), difficulty: "0x0", totalDifficulty: "0x0", extraData: "0x", size: "0x1000", transactions: [], uncles: [] };
+              break;
+            case "eth_sendRawTransaction": {
+              sends.push(r.params[0]);
+              const h = ethersGC.Transaction.from(r.params[0]).hash;
+              rawByHash.set(h, r.params[0]);
+              result = h;
+              break;
+            }
+            case "eth_getTransactionByHash": {
+              const raw = rawByHash.get(r.params[0]);
+              if (!raw) { result = null; break; }
+              const t = ethersGC.Transaction.from(raw);
+              result = {
+                hash: t.hash, blockNumber: null, blockHash: null, transactionIndex: null, type: "0x2",
+                from: t.from, to: t.to, nonce: "0x" + t.nonce.toString(16), value: "0x" + t.value.toString(16),
+                gas: "0x" + t.gasLimit.toString(16), gasPrice: "0x" + (t.gasPrice ?? 0n).toString(16),
+                maxFeePerGas: "0x" + (t.maxFeePerGas ?? 0n).toString(16), maxPriorityFeePerGas: "0x" + (t.maxPriorityFeePerGas ?? 0n).toString(16),
+                input: t.data, chainId: "0xa4b1", accessList: [],
+              };
+              break;
+            }
+            case "eth_getTransactionReceipt":
+              result = {
+                transactionHash: r.params[0], transactionIndex: "0x0", blockNumber: "0x1000000",
+                blockHash: "0x" + "22".repeat(32), from: ownerGC, to: PROXY_GC,
+                cumulativeGasUsed: "0xc350", gasUsed: "0xc350", contractAddress: null,
+                logs: [], logsBloom: "0x" + "00".repeat(256), status: "0x1",
+                effectiveGasPrice: "0x138edb20", type: "0x2",
+              };
+              break;
+            default: throw new Error("unexpected rpc method " + r.method);
+          }
+          return { jsonrpc: "2.0", id: r.id, result };
+        };
+        const payload = Array.isArray(parsed) ? parsed.map(answer) : answer(parsed);
+        return new FetchResponse(200, "OK", { "content-type": "application/json" },
+          new TextEncoder().encode(JSON.stringify(payload)));
+      };
+    };
+
+    // The pure cover arithmetic on his exact figures: step 1
+    // 49,589 × 22,072,600 + step 2 951,986 × 22,035,200.
+    const coverHisGC = coverGC(relayStepsGC(hisRouteGC()));
+    ok("gascover: the whole-route sum on his exact figures is the two steps' worst cases added",
+      coverHisGC.complete === true && coverHisGC.items === 2
+      && coverHisGC.totalWei === 49589n * 22072600n + 951986n * 22035200n
+      && coverHisGC.totalWei > HIS_BALANCE_GC);
+
+    // (1) His exact shape: preparation fails deterministically
+    // (the review renders it and disarms Confirm), and the
+    // executor refuses pre-broadcast — zero broadcasts, zero
+    // approvals recorded.
+    resetHealthGC();
+    const sends1GC = [];
+    FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: HIS_BALANCE_GC, sends: sends1GC }));
+    const prep1GC = await prepGC(walletGC, hisRouteGC());
+    ok("gascover: (1) preparation of his exact NODE→ETH shape at his balance fails deterministically, naming the need and the holding",
+      !!prep1GC.failure && prep1GC.failure.deterministic === true
+      && prep1GC.failure.message.includes("needs about 0.0000221 ETH for network fees across its 2 steps")
+      && prep1GC.failure.message.includes("holds 0.00000403 ETH")
+      && sends1GC.length === 0);
+    let err1GC = null; const approvals1GC = [];
+    try { await execGC(walletGC, hisRouteGC(), () => {}, () => approvals1GC.push(1)); } catch (e) { err1GC = e; }
+    ok("gascover: (1) the executor refuses his exact shape pre-broadcast — zero broadcasts, zero approvals",
+      !!err1GC && err1GC.message.includes("The swap needs about 0.0000221 ETH")
+      && sends1GC.length === 0 && approvals1GC.length === 0);
+
+    // (2) The same route with sufficient native balance: the
+    // gate passes and both steps execute and settle.
+    const sends2GC = [];
+    FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: 10n ** 18n, sends: sends2GC }));
+    const hashes2GC = await execGC(walletGC, hisRouteGC(), () => {}, () => {});
+    ok("gascover: (2) the same route with sufficient native balance passes the gate and executes both steps",
+      hashes2GC.length === 2 && sends2GC.length === 2);
+
+    // (3) A step carrying no gas figure: the cover is marked
+    // incomplete, preparation surfaces "couldn't be fully
+    // checked" as a note (not a failure), and the executor
+    // states it on the progress line while still executing.
+    const route3GC = hisRouteGC({ omitStep2Gas: true });
+    const cover3GC = coverGC(relayStepsGC(route3GC));
+    ok("gascover: (3) a step with no gas figure marks the route cost incomplete — never silently whole",
+      cover3GC.complete === false && cover3GC.totalWei === 49589n * 22072600n);
+    const prep3GC = await prepGC(walletGC, route3GC);
+    ok("gascover: (3) preparation surfaces 'couldn't be fully checked' as a note, not a verdict",
+      !!prep3GC && typeof prep3GC.note === "string" && prep3GC.note.includes("couldn't be fully checked")
+      && (!prep3GC.failure || prep3GC.failure.deterministic !== true));
+    const sends3GC = [];
+    FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: 10n ** 18n, sends: sends3GC }));
+    const progress3GC = [];
+    const hashes3GC = await execGC(walletGC, route3GC, (t) => progress3GC.push(t), () => {});
+    ok("gascover: (3) the executor states 'couldn't be fully checked' and still executes",
+      hashes3GC.length === 2 && progress3GC.some(t => t.includes("couldn't be fully checked")));
+
+    // (4) Settle: the provider list is the whole fleet, and a
+    // settle whose first two providers hang still settles from
+    // a healthy one inside budget; at executor level, with the
+    // first two fleet HOSTS hanging, both steps settle and the
+    // second step is attempted (pre-fix it never was).
+    ok("settle: the settle provider list is the network's whole rotated fleet",
+      settleProvsGC("arbitrum").length === NETWORKS_GC.arbitrum.rpcs.length
+      && coreSrcGC.includes("resolveBroadcastOutcome(providers, txHash"));
+    const hangProvGC = { getTransactionReceipt: () => new Promise(() => {}) };
+    const goodProvGC = { getTransactionReceipt: async () => ({ status: 1, blockNumber: 100 }) };
+    const t4GC = Date.now();
+    const receipt4GC = await settleGC("arbitrum", "0x" + "12".repeat(32), null,
+      { providers: [hangProvGC, hangProvGC, goodProvGC], attemptTimeoutMs: 200, deadlineMs: 5000 });
+    ok("settle: (4) a settle behind two hanging providers settles from the healthy one within budget",
+      !!receipt4GC && Number(receipt4GC.status) === 1 && (Date.now() - t4GC) < 4000);
+    resetHealthGC();
+    const sends4GC = [];
+    FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: 10n ** 18n, hangFirstTwo: true, sends: sends4GC }));
+    const t4bGC = Date.now();
+    const hashes4GC = await execGC(walletGC, hisRouteGC(), () => {}, () => {});
+    ok("settle: (4) with the first two fleet hosts hanging, both steps settle from healthy endpoints and step 2 is attempted",
+      hashes4GC.length === 2 && sends4GC.length === 2 && (Date.now() - t4bGC) < 55000);
+
+    // (5) Single-step route behaviour unchanged: the gate
+    // passes a payable one-step route and it executes exactly
+    // as before — one broadcast, one hash.
+    const sends5GC = [];
+    FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: 10n ** 16n, sends: sends5GC }));
+    const hashes5GC = await execGC(walletGC, singleStepRouteGC(), () => {}, () => {});
+    ok("gascover: (5) a single-step Relay route executes exactly as before",
+      hashes5GC.length === 1 && sends5GC.length === 1);
+
+    // Wiring (source pins): the gate runs in preparation AND
+    // in the executor before the first broadcast; the review
+    // renders the incomplete-cost note.
+    ok("gascover: wiring — gate judged in preparation and again in the executor before step 1; the review shows the note",
+      coreSrcGC.includes("const gate = await relayGasCoverGate(wallet, fromKey, steps);")
+      && coreSrcGC.indexOf("relayGasCoverGate(wallet, fromKey, steps)", coreSrcGC.indexOf("export async function executeRelaySwapRoute"))
+        < coreSrcGC.indexOf("broadcastEvmTxRotated(wallet, fromKey, txReq", coreSrcGC.indexOf("export async function executeRelaySwapRoute"))
+      && appSrcGC.includes("prep.note") && coreSrcGC.includes("network cost couldn't be fully checked"));
+  } finally {
+    FetchRequest.registerGetUrl(defaultGetUrlGC);
+    clearInterval(keepAliveGC);
+  }
 }
 
 console.log(`\n${passed} checks passed`);

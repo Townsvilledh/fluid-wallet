@@ -1641,8 +1641,27 @@ export async function resolveBroadcastOutcome(providers, txHash, { attempts = 10
  * still unknown after the polling budget → a FLAGGED error
  * (e.outcomeUnknown) the UI renders as "sent, unconfirmed" —
  * never as "failed". */
-async function settleBroadcastOrThrow(networkKey, txHash, onProgress) {
-  const outcome = await resolveBroadcastOutcome([providerFor(networkKey), providerForFallback(networkKey)], txHash, { onProgress, deadlineMs: EVM_SETTLE_BUDGET_MS });
+/** The providers a settle polls (2026-11-30 repair, audit
+ *  item 9 break 2): the network's WHOLE rotated fleet — the
+ *  same evmRpcOrder list simulateEvmStepOrThrow races — never
+ *  just the primary + fallback pair. The old pair was
+ *  publicnode + arb1 on Arbitrum; with exactly those two hosts
+ *  hanging (the owner's failure shape) a broadcast step burned
+ *  the entire settle deadline and stopped outcomeUnknown
+ *  while three healthy fleet endpoints could have read the
+ *  receipt — the next step was never attempted. */
+export function settleProvidersFor(networkKey) {
+  const net = NETWORKS[networkKey];
+  const list = net
+    ? evmRpcOrder(networkKey).map(url => new ethers.JsonRpcProvider(url, net.chainId, { staticNetwork: true }))
+    : [];
+  if (list.length) return list;
+  return [providerFor(networkKey), providerForFallback(networkKey)].filter(Boolean);
+}
+
+export async function settleBroadcastOrThrow(networkKey, txHash, onProgress, opts = {}) {
+  const providers = (opts.providers && opts.providers.length) ? opts.providers : settleProvidersFor(networkKey);
+  const outcome = await resolveBroadcastOutcome(providers, txHash, { onProgress, deadlineMs: opts.deadlineMs ?? EVM_SETTLE_BUDGET_MS, attemptTimeoutMs: opts.attemptTimeoutMs ?? EVM_RECEIPT_POLL_TIMEOUT_MS });
   if (outcome.state === "mined") return outcome.receipt;
   if (outcome.state === "reverted") throw new Error("That was sent, but the network rejected it — the tokens it was moving are back in your wallet; only the network fee was spent.");
   const err = new Error("Sent, but the network hasn't confirmed it yet.");
@@ -32063,11 +32082,91 @@ function relayItemTxReq(data) {
   return txReq;
 }
 
+/** A native amount as a plain-words figure for refusal text:
+ *  exact at everyday sizes, "about"-grade rounding at dust
+ *  sizes (the sentences using it say "about"). */
+function relayGasEthFigure(wei) {
+  let w = 0n;
+  try { w = BigInt(wei); } catch { w = 0n; }
+  const text = ethers.formatEther(w);
+  const n = Number(text);
+  if (!Number.isFinite(n)) return text;
+  if (n !== 0 && Math.abs(n) < 0.0001) return n.toPrecision(3);
+  return String(Number(n.toFixed(6)));
+}
+
+/** A Relay route's TOTAL worst-case native cost (2026-11-30
+ *  repair, audit item 9 break 1): every executable step item's
+ *  gas × maxFeePerGas (the quote's own figures — Relay's padded
+ *  gas included; conservative is honest) plus the item's native
+ *  value, summed. Pure. An item carrying no usable gas or fee
+ *  figure marks the total INCOMPLETE: its value still counts,
+ *  but the sum is a floor, not the whole cost — callers must
+ *  say the cost couldn't be fully checked rather than let the
+ *  partial sum pass silently as the route's price. */
+export function relayRouteGasCover(steps) {
+  let totalWei = 0n, complete = true, items = 0;
+  for (const step of steps || []) {
+    for (const item of step?.items || []) {
+      items++;
+      const data = item?.data || {};
+      let value = 0n;
+      try { value = BigInt(data.value ?? 0); } catch { complete = false; }
+      let gas = null, fee = null;
+      try { gas = data.gas != null ? BigInt(data.gas) : null; } catch { gas = null; }
+      try { fee = data.maxFeePerGas != null ? BigInt(data.maxFeePerGas) : (data.gasPrice != null ? BigInt(data.gasPrice) : null); } catch { fee = null; }
+      if (gas == null || fee == null) { complete = false; totalWei += value; continue; }
+      totalWei += gas * fee + value;
+    }
+  }
+  return { totalWei, complete, items };
+}
+
+/** The gas-cover refusal sentence, shared by the review (which
+ *  prefixes "This swap can't run as shown: ") and the executor
+ *  (which capitalises it). Plain and specific by design: what
+ *  the swap needs, across how many steps, and what the wallet
+ *  holds. */
+export function relayGasCoverMessage(cover, balanceWei, symbol, stepCount) {
+  const across = stepCount > 1 ? ` across its ${stepCount} steps` : "";
+  return `the swap needs about ${relayGasEthFigure(cover.totalWei)} ${symbol} for network fees${across}, and this wallet holds ${relayGasEthFigure(balanceWei)} ${symbol} — it can't pay for the swap as shown. Add ${symbol} for fees, or try a smaller amount.`;
+}
+
+/** Judge a Relay route's gas cover against the wallet's native
+ *  balance, read across the endpoint fleet. Never throws: an
+ *  unreadable balance comes back null (the caller decides —
+ *  preparation stays soft, the executor refuses honestly). */
+async function relayGasCoverGate(wallet, fromKey, steps) {
+  const cover = relayRouteGasCover(steps);
+  let balanceWei = null;
+  try { balanceWei = await withEvmProvider(fromKey, (p) => p.getBalance(wallet.address)); }
+  catch { balanceWei = null; }
+  return { ...cover, balanceWei, unpayable: balanceWei != null && cover.totalWei > balanceWei };
+}
+
 export async function executeRelaySwapRoute(wallet, route, onProgress = () => {}, onApprove = () => {}, opts = {}) {
   const fromKey = Object.keys(NETWORKS).find(k => NETWORKS[k].chainId === Number(route?.relay?.originChainId));
   if (!fromKey) throw new Error("Relay swap source chain is not a Fluid network.");
   const { ok, steps, reason } = swapRouteExecutable(route);
   if (!ok) throw new Error(reason);
+  // Whole-route gas cover (2026-11-30 repair, audit item 9
+  // break 1), re-judged at the tap BEFORE step 1 broadcasts:
+  // the route's total worst-case native cost against the
+  // wallet's native balance. The pre-fix executor re-read only
+  // the TOKEN balance at the confirm gate, so a multi-step
+  // route whose later step cost more gas than the wallet held
+  // burned its approval and died mid-route. An unpayable route
+  // now refuses here — nothing sent, no approval burned.
+  const gate = await relayGasCoverGate(wallet, fromKey, steps);
+  const gateSymbol = NETWORKS[fromKey]?.symbol || "ETH";
+  if (gate.balanceWei == null)
+    throw new Error(`Couldn't check your ${gateSymbol} balance on ${NETWORKS[fromKey]?.name || fromKey} — check your connection, then try again. Nothing was sent.`);
+  if (gate.unpayable) {
+    const m = relayGasCoverMessage(gate, gate.balanceWei, gateSymbol, steps.length);
+    throw new Error(m.charAt(0).toUpperCase() + m.slice(1));
+  }
+  if (!gate.complete)
+    onProgress("This swap's network cost couldn't be fully checked — one of its steps carries no fee figure.");
   const provider = providerFor(fromKey);
   const signer = wallet.connect(provider);
   const total = steps.reduce((s, st) => s + st.items.length, 0);
@@ -32131,6 +32230,24 @@ export async function prepareRelaySwapExecution(wallet, route, opts = {}) {
     if (!fromKey) return out;
     const { ok, steps, reason } = swapRouteExecutable(route);
     if (!ok) { out.failure = { n: 0, message: reason, deterministic: true }; return out; }
+    // Whole-route gas cover (2026-11-30 repair, audit item 9
+    // break 1), judged BEFORE step 1 is prepared: preparation
+    // used to prepare only the first step — in the owner's
+    // NODE→ETH case the cheap approval — and report success
+    // while step 2's worst-case gas was 5.2× his ETH, so the
+    // review kept Confirm armed for a swap that could never
+    // complete. An unpayable route is now a DETERMINISTIC
+    // failure here, which the review renders and disarms
+    // Confirm on. An incomplete figure set is a note, not a
+    // verdict; an unreadable balance stays soft (the executor
+    // re-judges at the tap and refuses honestly).
+    const gate = await relayGasCoverGate(wallet, fromKey, steps);
+    out.gasCover = gate;
+    if (gate.unpayable) {
+      out.failure = { n: 0, message: relayGasCoverMessage(gate, gate.balanceWei, NETWORKS[fromKey]?.symbol || "ETH", steps.length), deterministic: true };
+      return out;
+    }
+    if (!gate.complete) out.note = "This swap's network cost couldn't be fully checked — one of its steps carries no fee figure, so the total cost isn't certain.";
     const firstStep = steps[0];
     const firstItem = firstStep?.items?.[0];
     if (!firstStep || !firstItem) return out;

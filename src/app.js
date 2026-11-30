@@ -12796,6 +12796,12 @@ $("actSwap").onclick = () => {
             if (pendingSwap === prepFor && prep && prep.failure && prep.failure.deterministic) {
               msg("wMsg", "This swap can't run as shown: " + prep.failure.message);
               $("wDo").disabled = true;
+            } else if (pendingSwap === prepFor && prep && prep.note) {
+              // Gas-cover honesty (2026-11-30): a step with no
+              // fee figure means the route's total cost isn't
+              // certain — the review says so instead of letting
+              // a partial sum pass silently as the price.
+              $("wIntentText").textContent += " " + prep.note;
             }
             return prep;
           }).catch(() => null);
