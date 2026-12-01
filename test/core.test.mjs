@@ -11671,6 +11671,21 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     app.includes('id="sBalLine"') && app.includes("heldBalanceText(b.amount, b.symbol, pxOf(b))") && app.includes("sheetBalanceLine(b.amount, b.symbol, pxOf(b))"));
   ok("defect A: the swap sheet shows the From asset's balance + USD by the amount field, resolved from Assets state (swapHeldState), repainted on every pick",
     app.includes('id="wFromBal"') && app.includes("function swapHeldState(netKey, tok)") && app.includes("sheetBalanceLine(st.amount, t.symbol, st.priceUsd, st.dp || 6)"));
+  ok("demo defect 2026-12-01: the flip handler's deferred full-list re-picks are identity-guarded — a stale list landing can never overwrite a pick the user changed after the flip (the Bitcoin/USDC From row)",
+    app.includes("const flipFromPick = pick.from, flipToPick = pick.to;")
+    && app.includes('if (nt && netSel.from === tn && pick.from === flipFromPick) setPick("from", nt)')
+    && app.includes('if (nt && netSel.to === fn && pick.to === flipToPick) setPick("to", nt)')
+    && !app.includes('ensureSwapList(tn).then(() => { const nt = findTok(tn, tTok); if (nt) setPick("from", nt); })')
+    && !app.includes('ensureSwapList(fn).then(() => { const nt = findTok(fn, fTok); if (nt) setPick("to", nt); })'));
+  ok("demo defect 2026-12-01: the detail preselect's deferred apply is identity-guarded the same way — it lands only while the From pick is still the sheet's initial default",
+    app.includes("const initialFromPick = pick.from;")
+    && app.includes("if (pick.from === initialFromPick) applyPre();")
+    && !app.includes("if (!applyPre()) ensureSwapList(fromKey0).then(() => applyPre());"));
+  ok("membership law 2026-12-01: setPick refuses any token outside the selected network's own universe — a side can never render an asset its network does not have",
+    app.includes("if (t && !swapTokensFor(netSel[side]).some(x => String(x.address).toLowerCase() === String(t.address).toLowerCase())) return;"));
+  ok("membership law 2026-12-01: the Bitcoin swap universe is BTC alone — no USDC, USDT or any other asset exists on the Bitcoin row",
+    app.includes('if (netKey === "bitcoin" || netKey === "lightning" || netKey === "arkade")')
+    && app.includes('return [{ symbol: "BTC", address: "btc", decimals: 8, native: false }];'));
   ok("defect B: All-networks Send opens the cross-network asset picker; a single EVM network keeps its scoped sheet",
     app.includes('if (viewKey === "all") return openSendPicker();') && app.includes('if (viewKey === "evm") return openEvmSendSheet();')
     && app.includes("const entries = flattenHeldRows(items);") && app.includes('data-sendpick="${i}"') && app.includes("evmChainRowDesc(k, it.b)"));

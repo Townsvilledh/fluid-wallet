@@ -11333,7 +11333,21 @@ $("actSwap").onclick = () => {
     const t = pick[side];
     $(P[side].btn).textContent = t ? `${t.verified === false ? "⚠ " : ""}${t.symbol} ▾` : "Select token ▾";
   }
-  function setPick(side, t) { pick[side] = t; updatePickBtn(side); show("wConfirm", false); $("wList").innerHTML = ""; pendingSwap = null; paintSwapAmtUsd(); paintSwapFromBal(); }
+  function setPick(side, t) {
+    // Membership law (Ethuram, 2026-12-01): a pick must belong
+    // to the token universe of the network selected on that
+    // side. A token from another network's list can never
+    // become the pick, so a side can never render an asset its
+    // network does not have — Bitcoin's universe is BTC alone,
+    // so no USDC, USDT or any other asset may ever appear on
+    // the Bitcoin row, during search or after a quote loads.
+    // A foreign pick attempt is refused whole: the standing
+    // pick stays. (The flip handler's late list landing once
+    // set a Base USDC pick under the Bitcoin network button —
+    // this guard makes that class impossible, not just
+    // unlikely.)
+    if (t && !swapTokensFor(netSel[side]).some(x => String(x.address).toLowerCase() === String(t.address).toLowerCase())) return;
+    pick[side] = t; updatePickBtn(side); show("wConfirm", false); $("wList").innerHTML = ""; pendingSwap = null; paintSwapAmtUsd(); paintSwapFromBal(); }
   // Live USD under the amount (2026-11-12; §155 repair,
   // 2026-11-18): the price resolves from, in order — the
   // symbol table, the pick's own list price, the held balance
@@ -12273,6 +12287,12 @@ $("actSwap").onclick = () => {
   // it, else once the chain's full list lands. A token the picker
   // never learns leaves the default pick standing.
   if (swapPre && swapPre.netKey === fromKey0) {
+    // The deferred apply (once the full list lands) carries
+    // the same identity guard as the flip handler's: it may
+    // only land while the From pick is still the sheet's own
+    // initial default — a pick the user made in the meantime
+    // is never yanked back to the preselect.
+    const initialFromPick = pick.from;
     const applyPre = () => {
       const t = swapPre.address == null
         ? swapTokensFor(fromKey0).find(x => x.native)
@@ -12280,7 +12300,7 @@ $("actSwap").onclick = () => {
       if (t) { setPick("from", t); return true; }
       return false;
     };
-    if (!applyPre()) ensureSwapList(fromKey0).then(() => applyPre());
+    if (!applyPre()) ensureSwapList(fromKey0).then(() => { if (pick.from === initialFromPick) applyPre(); });
   }
   ensureStableTokens(fromKey0).then(() => ensureSwapList(fromKey0));
   ensureStableTokens(toKey0).then(() => ensureSwapList(toKey0));
@@ -12297,8 +12317,20 @@ $("actSwap").onclick = () => {
     await ensureStableTokens(tn); await ensureStableTokens(fn);
     setPick("from", findTok(tn, tTok) || defaultTok("from", tn));
     setPick("to", findTok(fn, fTok) || defaultTok("to", fn));
-    ensureSwapList(tn).then(() => { const nt = findTok(tn, tTok); if (nt) setPick("from", nt); });
-    ensureSwapList(fn).then(() => { const nt = findTok(fn, fTok); if (nt) setPick("to", nt); });
+    // Deferred full-list upgrade of the picks THIS flip just
+    // set: when a chain's full token list lands, the base
+    // entry is swapped for the full-list entry of the SAME
+    // token. Guarded by identity — network AND pick object
+    // must still be exactly what this flip left. Unguarded,
+    // the late completion overwrote a From pick the user had
+    // already changed: flip out of Base/USDC, set Bitcoin/BTC,
+    // and when the Base list landed the sheet silently
+    // re-picked USDC under the Bitcoin network button, so the
+    // From row read "Bitcoin / USDC" once routes loaded
+    // (Stellar demo defect, 2026-12-01).
+    const flipFromPick = pick.from, flipToPick = pick.to;
+    ensureSwapList(tn).then(() => { const nt = findTok(tn, tTok); if (nt && netSel.from === tn && pick.from === flipFromPick) setPick("from", nt); });
+    ensureSwapList(fn).then(() => { const nt = findTok(fn, fTok); if (nt && netSel.to === fn && pick.to === flipToPick) setPick("to", nt); });
     syncDestRow();
     syncArkadeWarn();
     syncOneWayWarn();
