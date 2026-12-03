@@ -25,6 +25,8 @@ design:
   chain-native. (This is also exactly how DripBot runs — see DRIPBOT.md.)
 - **No seed export** — the agent never sees keys.
 
+> **Scope note (2026-12-03):** the "no KYC" above is the *agent* wallet's — it has no ramps, ever, so no verification can ever apply to it. The human wallet is likewise non-KYC at the wallet level (nothing at creation, unlock, swaps or sends); its buy routes carry the route provider's own minimal check, just-in-time, under the minimal-KYC standard (2026-12-03). Mt Pelerin's buy row was cut the same day for failing that standard; its sell row remains.
+
 ## How it works
 
 1. The owner opens Fluid → **More → Agentic wallet**, names the agent, taps

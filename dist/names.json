@@ -439,5 +439,21 @@
     "sol": "GQZGN8uDd9rbTHp7wqoyKXEoQHxMWtWo3WiFhPPFCefU",
     "tron": "TGb6tueNgNibtJXxfjuZzYVSfdQc1HVNdG",
     "sui": "0xe8c5c673c7a2fd1ef3c21bd5801284d6696e4034279c3ef3c845d921194fb3ee"
+  },
+  "walkqa52452": {
+    "evm": "0xdd70b146da952067eE8c2405AfEc387E13aE758F",
+    "btc": "bc1ql43uxwd880mlpt72ytpzk4x2arnh09dahf5wkh",
+    "algo": "BXO672F5AWBFJT36T46EI5EVLAYZK4DPQ3JTT5EQ27SWZWMMKL4ME2LPPA",
+    "sol": "83dKxt6TdHJg8sGKSMzkAmAT82r7GMGNsgFJhmy2LfTB",
+    "tron": "TWA5LTutksiMVYFZndyuF8Qp2VWM1n5cKL",
+    "sui": "0xae912d59901776d7f0acc20918d30b2a217e2b92dfd2d5fd1104bf595675675e"
+  },
+  "walkqa99452": {
+    "evm": "0xe7Cb4223Da1949eAd2Aa31233C811Feab815b2a4",
+    "btc": "bc1qq4zf3aqd8vgmegkvfymh5792tp2jq96dq9sl04",
+    "algo": "Z6FAXTGRXBHKAUSTOSVRBRCX6M3NYVEZBEWMWTRZJ2CZOFAACE2WXPGCNA",
+    "sol": "5BnLeHFPshqxjKQJgfxyQqBHYfJzdppvr2Bcw7myPMML",
+    "tron": "TX6pb1Ygc1rt8PVZufgbywD3TTP3L5ym55",
+    "sui": "0x93dede0fdb29415fe98067b511695b49841bc6de6d1dba08ac3915a7f3ebc850"
   }
 }

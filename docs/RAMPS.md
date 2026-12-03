@@ -22,12 +22,14 @@ honest empty state — rather than a bad route.
 
 ## What is wired today
 
-- **Mt Pelerin — buy and sell, 50 countries.** Referral wired
-  (`rfr=Fp3dGFX3`; Mt Pelerin pays 25% of its fees). Buy from CHF 1.
+- **Mt Pelerin — sell only, 40 countries.** Referral wired
+  (`rfr=Fp3dGFX3`; Mt Pelerin pays 25% of its fees).
   **Sell floor is CHF 50 (≈ $57)** — disclosed in the sheet, not hidden.
-  Purchases made without full verification carry a **7-day hold** before
-  the crypto can be sold back, and some corridors pay out over SWIFT —
-  both disclosed in-sheet. Mt Pelerin does **not** serve US residents:
+  The buy row was CUT 2026-12-03 under the minimal-KYC standard for buy
+  routes (no provider-side buyer check at the served tier): buy is honestly
+  empty in its corridors (GB, CA, NZ, SG, JP, HK, ZA, DK/SE/IS) until a
+  qualifying replacement proves out. Some corridors pay out over SWIFT —
+  disclosed in-sheet. Mt Pelerin does **not** serve US residents:
   for the US it appears only as a flagged-unavailable row.
 ## Honest empty states today
 
@@ -37,7 +39,7 @@ honest empty state — rather than a bad route.
 - **Kenya, Ghana, Uganda, Tanzania, Cameroon, Senegal, Côte d'Ivoire
   and Zambia sell** — their only sell route was removed in the same
   2026-11-10 removal; honestly empty until a qualifying route exists.
-  South Africa keeps Mt Pelerin on both sides.
+  South Africa keeps Mt Pelerin on the sell side only (buy cut 2026-12-03).
 - **US buy and sell** — no wired route yet (see below).
 - **India, Brazil, Philippines, Indonesia** — no route passes the bars
   yet; honestly empty.

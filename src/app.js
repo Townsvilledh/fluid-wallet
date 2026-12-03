@@ -10747,7 +10747,11 @@ function rampSheet(mode) {
       // is restated as the general Nigeria fiat-sell gap, with
       // Fluid's own desk as the planned fix (platform-neutral).
       (routes.length === 0 && c.code === "NG" && mode === "sell" ? `<p class="tag">That gap covers every naira sell size today — small sells under ₦5,000 included. Fluid's own desk is the planned fix.</p>` : "") +
-      (mtpUnavailable ? `<p class="tag">Mt Pelerin is not available for ${esc(c.fiat)} yet — it takes USD, EUR, GBP, ZAR and 14 other currencies.</p>` : "");
+      // Sell-only since the 2026-12-03 Mt Pelerin buy cut: this
+      // line describes the SELL side's fiat coverage — on buy
+      // sheets Mt Pelerin offers nothing in any fiat now, so it
+      // must not render there.
+      (mtpUnavailable && mode === "sell" ? `<p class="tag">Mt Pelerin is not available for ${esc(c.fiat)} yet — it takes USD, EUR, GBP, ZAR and 14 other currencies.</p>` : "");
     // Just-in-time verification (2026-12-03): before any route
     // proceeds, a cell whose provider legally requires a verified
     // customer verifies first — the requirement is declared per

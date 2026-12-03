@@ -557,10 +557,34 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // (EXTENDED 2026-11-27, batch 2, spec §5.1: Roqqu joins
   // both ZA sheets behind Mt Pelerin — labelled external,
   // unbadged; Mt Pelerin keeps the buy badge. §16c3 pins it.)
-  ok("ZA lineup", JSON.stringify(names("ZA")) === JSON.stringify(["Mt Pelerin"])
+  // (CUT 2026-12-03, owner's decision — minimal-KYC standard:
+  // the Mt Pelerin buy row is gone in every corridor, so ZA
+  // buy resolves to the honest empty state; ZA sell keeps Mt
+  // Pelerin alone, unbadged as before.)
+  ok("ZA lineup", JSON.stringify(names("ZA")) === JSON.stringify([])
     && JSON.stringify(names("ZA", "sell")) === JSON.stringify(["Mt Pelerin"]));
-  ok("ZA badges: Mt Pelerin on buy, none on sell (Fonbnk's sell badge left with its removed row)", JSON.stringify(badged("ZA")) === JSON.stringify(["Mt Pelerin"])
+  ok("ZA badges: no badge on either side now (the buy badge left with the cut buy row; sell never badged)", JSON.stringify(badged("ZA")) === JSON.stringify([])
     && JSON.stringify(badged("ZA", "sell")) === JSON.stringify([]));
+
+  // MT PELERIN BUY CUT (2026-12-03, owner's decision ~17:14 WAT —
+  // minimal-KYC standard): no buy picker state anywhere contains
+  // an Mt Pelerin buy cell — every country × every network × every
+  // asset — while every plan country still carries the sell row.
+  // The eight corridors with no buy route meeting the standard
+  // (GB, CA, NZ, SG, JP, HK, ZA-buy, DK/SE/IS) resolve to the
+  // honest empty state on buy; their sell sheets are unchanged.
+  ok("Mt Pelerin buy cut: no buy route is Mt Pelerin in any country × network × asset; every plan country still sells", (() => {
+    const MTP_PLAN = Object.entries(RAMP_COUNTRY_PLAN).filter(([, rows]) => rows.some(([n]) => n === "Mt Pelerin")).map(([code]) => code);
+    const NETS_C = [...new Set([...Object.keys(NETWORKS), "stellar", "solana", "sui", "aptos", "tron", "tezos"])];
+    const ASSETS_C = ["USDC", "USDT", "XLM", "USDSUI"];
+    return MTP_PLAN.length === 41
+      && RAMP_COUNTRIES.every(c => NETS_C.every(net => ASSETS_C.every(asset =>
+        rampRoutesFor(c.code, "buy", net, asset).routes.every(r => r.name !== "Mt Pelerin"))))
+      && MTP_PLAN.every(code =>
+        rampRoutesFor(code, "sell", "bsc", "USDC").routes.some(r => r.name === "Mt Pelerin"))
+      && ["GB", "CA", "NZ", "SG", "JP", "HK", "ZA", "DK", "SE", "IS"].every(code =>
+        rampRoutesFor(code, "buy", "bsc", "USDC").routes.length === 0);
+  })());
 
   // Corridor extensions (global ramp scout, 2026-11-09): the
   // existing Mt Pelerin referral preset extended to the rest of
@@ -572,6 +596,8 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // BUY-only under the global badge rule (audit P0-4: the sell
   // side fails the small-ticket test at CHF 50), and every link
   // carries the referral code with its preset fiat.
+  // (CUT 2026-12-03: the buy half is gone — see the plan note in
+  // wallet-core; sell keeps the referral + preset fiat.)
   const MTP_EXT_EUR = ["AT", "BE", "BG", "CY", "EE", "ES", "FI", "FR", "GR", "HR", "IE", "IS", "IT", "LT", "LU", "LV", "MT", "NL", "PT", "RO", "SI", "SK"];
   const MTP_EXT_OWN = { CZ: "CZK", DK: "DKK", HU: "HUF", LI: "CHF", NO: "NOK", PL: "PLN", SE: "SEK", CA: "CAD", AU: "AUD", SG: "SGD" };
   const MTP_EXT_ALL = [...MTP_EXT_EUR, ...Object.keys(MTP_EXT_OWN)];
@@ -585,33 +611,37 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // argument is load-bearing now — Peer serves Base only, so
   // this lineup is evaluated at "base", where both providers
   // serve USDC. At "bsc" the Peer row no longer assembles.)
-  ok("extensions: every new corridor is Mt Pelerin only, badge buy-only", MTP_EXT_ALL.every(code => {
+  // (CUT 2026-12-03: Mt Pelerin buy is gone — EUR corridors keep
+  // the Peer book row on buy at "base" (unbadged), own-fiat
+  // corridors resolve buy-empty; every sell sheet is unchanged.)
+  ok("extensions: buy lost Mt Pelerin everywhere (EUR keeps the Peer book row, own-fiat buy is empty); sell unchanged", MTP_EXT_ALL.every(code => {
     const namesAt = (cd, m = "buy") => rampRoutesFor(cd, m, "base", "USDC").routes.map(r => r.name);
     const badgedAt = (cd, m = "buy") => rampRoutesFor(cd, m, "base", "USDC").routes.filter(r => r.badge).map(r => r.name);
     return MTP_EXT_EUR.includes(code)
-      ? JSON.stringify(namesAt(code)) === JSON.stringify(["Mt Pelerin", "Peer"])
+      ? JSON.stringify(namesAt(code)) === JSON.stringify(["Peer"])
         && JSON.stringify(namesAt(code, "sell")) === JSON.stringify(["Peer", "Mt Pelerin"])
-        && JSON.stringify(badgedAt(code)) === JSON.stringify(["Mt Pelerin"])
+        && JSON.stringify(badgedAt(code)) === JSON.stringify([])
         && JSON.stringify(badgedAt(code, "sell")) === JSON.stringify(["Peer"])
-      : JSON.stringify(namesAt(code)) === JSON.stringify(["Mt Pelerin"])
+      : JSON.stringify(namesAt(code)) === JSON.stringify([])
         && JSON.stringify(namesAt(code, "sell")) === JSON.stringify(["Mt Pelerin"])
-        && JSON.stringify(badgedAt(code)) === JSON.stringify(["Mt Pelerin"])
+        && JSON.stringify(badgedAt(code)) === JSON.stringify([])
         && JSON.stringify(badgedAt(code, "sell")) === JSON.stringify([]);
   }));
-  ok("extensions: every new-corridor link carries the referral + its preset fiat", MTP_EXT_ALL.every(code => {
+  // (CUT 2026-12-03: only the sell link survives — buy has no Mt
+  // Pelerin route to carry a link.)
+  ok("extensions: every new-corridor SELL link carries the referral + its preset fiat; buy has no Mt Pelerin link", MTP_EXT_ALL.every(code => {
     const fiat = MTP_EXT_OWN[code] || "EUR";
-    const r = rampRoutesFor(code, "buy", "bsc", "USDC");
-    const buy = r.routes.find(x => x.name === "Mt Pelerin"), sell = rampRoutesFor(code, "sell", "bsc", "USDC").routes.find(x => x.name === "Mt Pelerin");
-    return buy.url.includes(`bsc=${fiat}&`) && buy.url.includes("rfr=Fp3dGFX3")
+    const sell = rampRoutesFor(code, "sell", "bsc", "USDC").routes.find(x => x.name === "Mt Pelerin");
+    return rampRoutesFor(code, "buy", "bsc", "USDC").routes.every(x => x.name !== "Mt Pelerin")
       && sell.url.includes(`sdc=${fiat}`) && sell.url.includes("rfr=Fp3dGFX3")
-      && r.mtpUnavailable === false;
+      && rampRoutesFor(code, "sell", "bsc", "USDC").mtpUnavailable === false;
   }));
-  ok("extensions: exact preset URLs (CA buy, PL sell, AU buy, SG buy, FR buy)",
-    rampRoutesFor("CA", "buy", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/buy-usdc?bsc=CAD&bdc=USDC&rfr=Fp3dGFX3"
+  ok("extensions: exact preset SELL URLs (CA, PL, AU, SG, FR — the buy URLs left with the cut)",
+    rampRoutesFor("CA", "sell", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=CAD&rfr=Fp3dGFX3"
     && rampRoutesFor("PL", "sell", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=PLN&rfr=Fp3dGFX3"
-    && rampRoutesFor("AU", "buy", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/buy-tether-usdt?bsc=AUD&bdc=USDT&rfr=Fp3dGFX3"
-    && rampRoutesFor("SG", "buy", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/buy-usdc?bsc=SGD&bdc=USDC&rfr=Fp3dGFX3"
-    && rampRoutesFor("FR", "buy", "bsc", "USDC").routes.find(r => r.name === "Mt Pelerin").url === "https://www.mtpelerin.com/buy-usdc?bsc=EUR&bdc=USDC&rfr=Fp3dGFX3");
+    && rampRoutesFor("AU", "sell", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=AUD&rfr=Fp3dGFX3"
+    && rampRoutesFor("SG", "sell", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=SGD&rfr=Fp3dGFX3"
+    && rampRoutesFor("FR", "sell", "bsc", "USDC").routes.find(r => r.name === "Mt Pelerin").url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=EUR&rfr=Fp3dGFX3");
   // Corridor extensions batch 2 (global ramp coverage matrix,
   // 2026-11-10): CH, JP, HK, NZ join on the same Mt Pelerin
   // referral preset, re-verified on the provider's own pricing
@@ -622,30 +652,34 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // free) so — like LI on the same CHF preset — it carries NO
   // SWIFT line; JP/HK/NZ ride SWIFT on buys and carry the
   // P1-12 addendum, buy-side only.
+  // (CUT 2026-12-03: the buy half is gone — the min-buy and SWIFT
+  // lines above describe the removed buy side; sell is unchanged.)
   const MTP_EXT2 = { CH: "CHF", JP: "JPY", HK: "HKD", NZ: "NZD" };
   ok("extensions batch 2: CH/JP/HK/NZ are in the picker with their fiats", Object.entries(MTP_EXT2).every(([code, fiat]) =>
     RAMP_COUNTRIES.some(c => c.code === code && c.fiat === fiat)));
-  ok("extensions batch 2: every corridor is Mt Pelerin only, badge buy-only", Object.keys(MTP_EXT2).every(code =>
-    JSON.stringify(names(code)) === JSON.stringify(["Mt Pelerin"])
+  // (CUT 2026-12-03: buy is empty in all four; sell keeps Mt
+  // Pelerin alone, unbadged.)
+  ok("extensions batch 2: every corridor is Mt Pelerin sell-only now, buy empty, no badge", Object.keys(MTP_EXT2).every(code =>
+    JSON.stringify(names(code)) === JSON.stringify([])
     && JSON.stringify(names(code, "sell")) === JSON.stringify(["Mt Pelerin"])
-    && JSON.stringify(badged(code)) === JSON.stringify(["Mt Pelerin"])
+    && JSON.stringify(badged(code)) === JSON.stringify([])
     && JSON.stringify(badged(code, "sell")) === JSON.stringify([])));
-  ok("extensions batch 2: every link carries the referral + its preset fiat", Object.entries(MTP_EXT2).every(([code, fiat]) => {
-    const r = rampRoutesFor(code, "buy", "bsc", "USDC");
-    const buy = r.routes[0], sell = rampRoutesFor(code, "sell", "bsc", "USDC").routes[0];
-    return buy.url.includes(`bsc=${fiat}&`) && buy.url.includes("rfr=Fp3dGFX3")
+  ok("extensions batch 2: every SELL link carries the referral + its preset fiat; buy has no Mt Pelerin link", Object.entries(MTP_EXT2).every(([code, fiat]) => {
+    const sell = rampRoutesFor(code, "sell", "bsc", "USDC").routes[0];
+    return rampRoutesFor(code, "buy", "bsc", "USDC").routes.every(x => x.name !== "Mt Pelerin")
       && sell.url.includes(`sdc=${fiat}`) && sell.url.includes("rfr=Fp3dGFX3")
-      && r.mtpUnavailable === false;
+      && rampRoutesFor(code, "sell", "bsc", "USDC").mtpUnavailable === false;
   }));
-  ok("extensions batch 2: exact preset URLs (CH buy, JP sell, HK buy, NZ buy)",
-    rampRoutesFor("CH", "buy", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/buy-usdc?bsc=CHF&bdc=USDC&rfr=Fp3dGFX3"
+  ok("extensions batch 2: exact preset SELL URLs (CH, JP, HK, NZ — the buy URLs left with the cut)",
+    rampRoutesFor("CH", "sell", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=CHF&rfr=Fp3dGFX3"
     && rampRoutesFor("JP", "sell", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=JPY&rfr=Fp3dGFX3"
-    && rampRoutesFor("HK", "buy", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/buy-tether-usdt?bsc=HKD&bdc=USDT&rfr=Fp3dGFX3"
-    && rampRoutesFor("NZ", "buy", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/buy-usdc?bsc=NZD&bdc=USDC&rfr=Fp3dGFX3");
-  ok("extensions batch 2: SWIFT line on JP/HK/NZ buys only; CH carries none (SIC is free)", (() => {
+    && rampRoutesFor("HK", "sell", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=HKD&rfr=Fp3dGFX3"
+    && rampRoutesFor("NZ", "sell", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=NZD&rfr=Fp3dGFX3");
+  // (CUT 2026-12-03: the SWIFT buy addendum left with the buy row —
+  // no buy note anywhere carries it now, and no sell note ever did.)
+  ok("extensions batch 2: no SWIFT line anywhere now (the buy addendum left with the cut; sell never carried it)", (() => {
     const n = (code, mode) => (rampRoutesFor(code, mode, "bsc", "USDC").routes[0] || {}).note || "";
-    return ["JP", "HK", "NZ"].every(code => n(code, "buy").includes("SWIFT") && !n(code, "sell").includes("SWIFT"))
-      && !n("CH", "buy").includes("SWIFT") && !n("CH", "sell").includes("SWIFT");
+    return ["JP", "HK", "NZ", "CH"].every(code => !n(code, "buy").includes("SWIFT") && !n(code, "sell").includes("SWIFT"));
   })());
 
   // Honest labels: no corridor's assembled route (name, URL or
@@ -662,19 +696,23 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // US: the corridor's two paying-nothing routes were removed
   // under the capture gate (2026-11-09, owner ruling ~14:34).
   // What remains is the flagged Mt Pelerin row (it excludes US
-  // persons) — non-navigating, unbadged, on both sides; the sheet
-  // otherwise resolves to the honest empty state.
+  // persons) — non-navigating, unbadged, on the SELL side only
+  // since the 2026-12-03 buy cut; the buy sheet otherwise
+  // resolves to the honest empty state apart from Peer.
   // §140 (Peer launch, 2026-11-16): the Peer in-app row now leads
   // both US sheets — unbadged on buy (book surface), CHEAPEST on
   // sell (the corridor's first live route). The flagged Mt
-  // Pelerin row keeps its exact old shape behind it.
+  // Pelerin row keeps its exact old shape behind it on sell.
   // (2026-11-30: evaluated at "base" — Peer serves Base only;
-  // at "bsc" the US lineup is the flagged Mt Pelerin row alone.)
-  ok("US lineup is the flagged Mt Pelerin row only, no badge", JSON.stringify(rampRoutesFor("US", "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
+  // at "bsc" the US lineup is the flagged Mt Pelerin row alone
+  // on sell, and empty on buy.)
+  // (CUT 2026-12-03: the flagged Mt Pelerin row is sell-only now —
+  // US buy is the Peer book row alone.)
+  ok("US lineup is Peer alone on buy, Peer + flagged Mt Pelerin on sell, no buy badge", JSON.stringify(rampRoutesFor("US", "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer"])
     && JSON.stringify(rampRoutesFor("US", "buy", "base", "USDC").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("US", "sell", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
     && JSON.stringify(rampRoutesFor("US", "sell", "base", "USDC").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify(["Peer"]));
-  ok("US Mt Pelerin flags non-US", (() => { const us = rampRoutesFor("US", "buy", "bsc", "USDC").routes;
+  ok("US Mt Pelerin flags non-US (sell sheet — the buy row left with the cut)", (() => { const us = rampRoutesFor("US", "sell", "bsc", "USDC").routes;
     const mtp = us.find(r => r.name === "Mt Pelerin");
     return mtp.unavailable === true && mtp.url === null && mtp.note.includes("Not available to US residents"); })());
 
@@ -708,14 +746,16 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
       && routes.every(r => r.peer ? (r.url === null && r.note.length > 0) : r.unavailable ? (r.url === null && r.note.length > 0) : r.url.startsWith("https://"));
   })));
   // QA F8: Mt Pelerin in the US corridor is labelled unavailable —
-  // it must reach the sheet as a non-navigating row (no URL) with
-  // its note intact, on both sides; everywhere else it navigates.
-  ok("F8: US Mt Pelerin is a non-navigating unavailable row", ["buy", "sell"].every(m => {
-    const r = rampRoutesFor("US", m, "bsc", "USDC").routes.find(x => x.name === "Mt Pelerin");
-    return r && r.unavailable === true && r.url === null && r.note.includes("Not available to US residents");
-  }));
-  ok("F8: no other corridor's Mt Pelerin is unavailable", ["ZA", "GB", "DE", "MX"].every(code =>
-    rampRoutesFor(code, "buy", "bsc", "USDC").routes.every(r => r.peer || (!r.unavailable && r.url.startsWith("https://")))));
+  // it must reach the SELL sheet as a non-navigating row (no URL)
+  // with its note intact; the buy row left with the 2026-12-03
+  // cut. Everywhere else it navigates.
+  ok("F8: US Mt Pelerin is a non-navigating unavailable row on sell, and absent on buy", (() => {
+    const sell = rampRoutesFor("US", "sell", "bsc", "USDC").routes.find(x => x.name === "Mt Pelerin");
+    return sell && sell.unavailable === true && sell.url === null && sell.note.includes("Not available to US residents")
+      && rampRoutesFor("US", "buy", "bsc", "USDC").routes.every(x => x.name !== "Mt Pelerin");
+  })());
+  ok("F8: no other corridor's Mt Pelerin is unavailable (sell side)", ["ZA", "GB", "DE", "MX"].every(code =>
+    rampRoutesFor(code, "sell", "bsc", "USDC").routes.every(r => r.peer || (!r.unavailable && r.url.startsWith("https://")))));
   // After the 2026-11-10 removal the formerly restored
   // corridors were empty on every network, supported or not;
   // ZM still is. UG gained the network-agnostic labelled
@@ -781,19 +821,15 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
 // KE KES 1,000 ≈ $7.70, GH GH₵100 ≈ $8.55, CM XAF 10,000
 // ≈ $17, BD ৳1,000 ≈ $8, EG EGP 1,000 ≈ $19, VN ₫500,000
 // ≈ $20, BR R$100 ≈ $18, PH ₱100 ≈ $1.59 (the nearest
-// miss — over is over). Mt Pelerin — BUY passes at CHF 1,
-// the route's own smallest unit (≈ $1.13 at the owner's
-// ruling, 2026-11-11 ~00:10 WAT: ACCEPTED in his words —
-// that figure is still fair because it is the smallest the
-// route itself offers; the bar reads: smallest real start
-// ≤ $1 target, and a route's own smallest unit marginally
-// above $1 is acceptable where the route offers nothing
-// smaller). SELL passes on the personal-IBAN zero-minimum
-// path ("any amount if you hold a free personal Mt Pelerin
-// IBAN"), which every sell note states in its lead
-// sentence — the CHF 50 headline never stands alone. Do
-// not re-add a removed row without a fresh deep book check
-// showing a genuine ≤ $1 floor.
+// miss — over is over). Mt Pelerin — BUY PASSED at CHF 1 (the
+// route's own smallest unit, owner-accepted 2026-11-11) but the
+// buy side was CUT 2026-12-03 under the minimal-KYC standard,
+// so there is no Mt Pelerin buy verdict left to pin here. SELL
+// passes on the personal-IBAN zero-minimum path ("any amount if
+// you hold a free personal Mt Pelerin IBAN"), which every sell
+// note states in its lead sentence — the CHF 50 headline never
+// stands alone. Do not re-add a removed row without a fresh deep
+// book check showing a genuine ≤ $1 floor.
 {
   const LCS_KEPT = ["UG", "PK", "AR", "CO", "AE"];
   const LCS_REMOVED = ["NG", "KE", "GH", "CM", "BD", "EG", "VN", "BR", "PH"];
@@ -834,9 +870,8 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   ok("size bar (Mt Pelerin sell): every sell note states the personal-IBAN zero-minimum path", RAMP_COUNTRIES.every(c =>
     rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.every(r =>
       r.name !== "Mt Pelerin" || r.note.includes("any amount if you hold a free personal Mt Pelerin IBAN"))));
-  ok("size bar (Mt Pelerin buy): every navigating buy note states the CHF 1 smallest start (owner-accepted 2026-11-11)", RAMP_COUNTRIES.every(c =>
-    rampRoutesFor(c.code, "buy", "bsc", "USDC").routes.every(r =>
-      r.name !== "Mt Pelerin" || r.unavailable || r.note.includes("CHF 1"))));
+  ok("size bar (Mt Pelerin buy): the buy side is gone — no buy note anywhere is an Mt Pelerin note (CUT 2026-12-03)", RAMP_COUNTRIES.every(c =>
+    rampRoutesFor(c.code, "buy", "bsc", "USDC").routes.every(r => r.name !== "Mt Pelerin")));
 }
 
 // 16c4. PROVIDER-DRIVEN BUY/SELL PICKER (2026-11-30; owner's
@@ -9068,10 +9103,10 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     && JSON.stringify(rampRoutesFor("GH", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("GH", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("UG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
-  ok("restoration, narrowed: ZA sell is Mt Pelerin then the batch-2 Roqqu row, and badgeless; the buy badge stays Mt Pelerin's",
+  ok("restoration, narrowed: ZA sell is Mt Pelerin then the batch-2 Roqqu row, and badgeless; the buy badge left with the 2026-12-03 cut",
     JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDT").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"])
     && JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDT").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify([])
-    && JSON.stringify(rampRoutesFor("ZA", "buy", "bsc", "USDT").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify(["Mt Pelerin"]));
+    && JSON.stringify(rampRoutesFor("ZA", "buy", "bsc", "USDT").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify([]));
   ok("removal: Mercuryo still appears in no route, note, URL or table",
     RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m =>
       rampRoutesFor(c.code, m, "bsc", "USDC").routes.every(r => !/mercuryo/i.test(r.name + (r.url || "") + r.note))))
@@ -9538,13 +9573,13 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
 // 76. Ramp disclosure + badge honesty + capture gate (2026-11-09,
 // owner's rulings 13:29–13:51 WAT; spec:
 // research_notes/fluid-ramp-disclosure-global-audit-20261109/
-// report.md Part 1). Pins: F1 Mt Pelerin minimums in-sheet,
-// F4 the (now-removed) interim minimum line, P0-4 the global
+// report.md Part 1). Pins: F1 Mt Pelerin minimums in-sheet
+// (SELL only since the 2026-12-03 buy cut — the buy-side F1,
+// P1-10 and P1-12 pins left with the cut buy row), F4 the
+// (now-removed) interim minimum line, P0-4 the global
 // CHEAPEST badge rule (Class 1 + completes at small ticket +
-// cheapest among qualifying, judged per mode), P1-10 the Mt
-// Pelerin 7-day hold (buy-side), P1-11 per-mode notes, P1-12 the
-// SWIFT line on the 12 own-fiat corridors, F5 the swap route
-// cost label, the capture gate's removals, and the 2026-11-10
+// cheapest among qualifying, judged per mode), P1-11 per-mode
+// notes, and the capture gate's removals, and the 2026-11-10
 // removal's corridor consequences (the F4 interim line and the
 // own-charge disclosure left with the scrapped rows). (The
 // specced F2 Paybis $5 note and F3
@@ -9560,13 +9595,12 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   // assembles, which is the provider-driven picker's point.)
   const badges = (code, mode) => rampRoutesFor(code, mode, "base", "USDC").routes.filter(r => r.badge).map(r => r.name);
 
-  // F1 / P0-3 — Mt Pelerin minimums, both sides, everywhere.
+  // F1 / P0-3 — Mt Pelerin minimums, SELL side only since the
+  // 2026-12-03 buy cut (the buy minimum left with the cut row).
   ok("F1: DE sell note states the CHF 50 sell minimum", note("DE", "sell", "Mt Pelerin").includes("CHF 50"));
-  ok("F1: DE buy note states the CHF 1 buy minimum", note("DE", "buy", "Mt Pelerin").includes("CHF 1"));
   ok("F1: FR sell note states the CHF 50 sell minimum (extension corridor)", note("FR", "sell", "Mt Pelerin").includes("CHF 50"));
-  ok("F1: every Mt Pelerin corridor carries both minimums", RAMP_COUNTRIES.every(c =>
-    rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.every(r => r.name !== "Mt Pelerin" || r.unavailable || r.note.includes("CHF 50"))
-    && rampRoutesFor(c.code, "buy", "bsc", "USDC").routes.every(r => r.name !== "Mt Pelerin" || r.unavailable || r.note.includes("CHF 1"))));
+  ok("F1: every Mt Pelerin sell corridor carries the CHF 50 minimum", RAMP_COUNTRIES.every(c =>
+    rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.every(r => r.name !== "Mt Pelerin" || r.unavailable || r.note.includes("CHF 50"))));
 
   // Capture-gate removal (owner ruling 2026-11-09 ~14:34 WAT,
   // superseding the specced F2/F3 note fixes): Paybis and Spritz
@@ -9588,17 +9622,17 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   ok("gate removal + 2026-11-16 restoration + same-day scrap + full removal + 2026-11-27 batch 2: ZA sell is Mt Pelerin then Roqqu, no Fonbnk row, no removed row",
     JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"]));
   // §140: GB/DE gained the Peer in-app row on both sides — sell
-  // leads with Peer, buy keeps the badged Mt Pelerin lead with
-  // Peer behind it (MX's fiat isn't a Peer corridor — it keeps
-  // Mt Pelerin only).
+  // leads with Peer, buy is the Peer book row alone since the
+  // 2026-12-03 Mt Pelerin buy cut (MX's fiat isn't a Peer
+  // corridor — it keeps Mt Pelerin on sell only, buy empty).
   // (2026-11-30: GB/DE lineups evaluated at "base" — Peer
   // serves Base only; MX is unchanged at bsc.)
-  ok("gate removal: GB/DE/MX keep Mt Pelerin only",
+  ok("gate removal: GB/DE keep Peer on buy and Peer + Mt Pelerin on sell; MX keeps Mt Pelerin on sell only, buy empty",
     ["GB", "DE"].every(code =>
       JSON.stringify(rampRoutesFor(code, "sell", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
-      && JSON.stringify(rampRoutesFor(code, "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin", "Peer"]))
-    && ["buy", "sell"].every(m =>
-      JSON.stringify(rampRoutesFor("MX", m, "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"])));
+      && JSON.stringify(rampRoutesFor(code, "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer"]))
+    && JSON.stringify(rampRoutesFor("MX", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"])
+    && JSON.stringify(rampRoutesFor("MX", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
   ok("gate removal: the removed providers appear in no assembled route, note or URL",
     RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m =>
       rampRoutesFor(c.code, m, "bsc", "USDC").routes.every(r => !/paybis|spritz/i.test(r.name + (r.url || "") + r.note)))));
@@ -9630,34 +9664,35 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   ok("badge rule: US carries no badge on either side", badges("US", "buy").length === 0
     && JSON.stringify(badges("US", "sell")) === JSON.stringify(["Peer"]));
   // §140: DE/FR sell sheets now badge Peer (ZAR isn't a Peer
-  // corridor); buy sheets badge Mt Pelerin only.
+  // corridor); buy sheets badge nothing since the 2026-12-03
+  // Mt Pelerin buy cut took the only buy badge.
   // §141 as amended by the same-day scrap: ZA's sell badge was
   // Fonbnk's for a few hours (it completed at size where
   // Mt Pelerin's sell doesn't) — it left with the removed
   // ID-verified sell row, so ZA sell is badgeless again; ZA
-  // buy still Mt Pelerin.
-  ok("badge rule: DE/FR sell sheets badge Peer, ZA sell badges nothing (Fonbnk's badge left with its row), buy sheets badge Mt Pelerin only",
+  // buy badges nothing now too.
+  ok("badge rule: DE/FR sell sheets badge Peer, ZA sell badges nothing (Fonbnk's badge left with its row), buy sheets badge nothing (Mt Pelerin's buy badge left with the cut)",
     ["DE", "FR"].every(code => JSON.stringify(badges(code, "sell")) === JSON.stringify(["Peer"])
-      && JSON.stringify(badges(code, "buy")) === JSON.stringify(["Mt Pelerin"]))
+      && JSON.stringify(badges(code, "buy")) === JSON.stringify([]))
     && JSON.stringify(badges("ZA", "sell")) === JSON.stringify([])
-    && JSON.stringify(badges("ZA", "buy")) === JSON.stringify(["Mt Pelerin"]));
+    && JSON.stringify(badges("ZA", "buy")) === JSON.stringify([]));
   ok("badge rule: IN carries no badge; BR/PH badge nothing on either side (their Fonbnk sell badge left with the full removal, 2026-11-16 21:04 WAT)",
     badges("IN", "buy").length === 0 && badges("IN", "sell").length === 0
     && ["BR", "PH"].every(code => JSON.stringify(badges(code, "buy")) === JSON.stringify([]) && JSON.stringify(badges(code, "sell")) === JSON.stringify([])));
-  // §140 restated: buy badges remain Mt Pelerin-only; sell
-  // badges are Peer's, and only on Peer's own corridors.
+  // §140 restated: buy sheets badge nothing since the 2026-12-03
+  // cut took Mt Pelerin's buy badge; sell badges are Peer's,
+  // and only on Peer's own corridors.
   // §141 as amended: on Fonbnk corridors the form route badged
   // the SELL side only (it had no buy side since the scrap);
   // §143: with the full removal those badges are gone too —
   // everywhere else stays badgeless.
-  ok("badge rule: badges belong to Mt Pelerin (buy) and Peer (its sell corridors) only — Fonbnk's sell badges left with its full removal",
+  ok("badge rule: buy sheets badge nothing now; sell badges are Peer's, and only on Peer's own corridors — Fonbnk's sell badges left with its full removal",
     RAMP_COUNTRIES.every(c => {
       const b = badges(c.code, "buy"), s = badges(c.code, "sell");
       const sellOk = ["USD", "EUR", "GBP"].includes(c.fiat)
         ? (s.length === 1 && s[0] === "Peer")
         : s.length === 0;
-      const buyOk = b.length === 0 || (b.length === 1 && b[0] === "Mt Pelerin");
-      return sellOk && buyOk;
+      return sellOk && b.length === 0;
     }));
   ok("badge rule: global invariants re-asserted — ≤1 badge per sheet, badge only on rank 0",
     RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m => {
@@ -9666,8 +9701,11 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
       return b.length <= 1 && (b.length === 0 || routes[0].badge === true);
     })));
 
-  // P1-10 — the 7-day hold is a buy-side fact.
-  ok("P1-10: DE buy note discloses the 7-day hold", note("DE", "buy", "Mt Pelerin").includes("7 days"));
+  // P1-10 — the 7-day hold was a buy-side fact; it left with
+  // the 2026-12-03 buy cut, so no buy note anywhere discloses
+  // it now. The sell note never carried it.
+  ok("P1-10: no buy note anywhere discloses a 7-day hold (the buy side left with the cut)", RAMP_COUNTRIES.every(c =>
+    rampRoutesFor(c.code, "buy", "bsc", "USDC").routes.every(r => !r.note.includes("7 days"))));
   ok("P1-10: DE sell note carries no hold line", !note("DE", "sell", "Mt Pelerin").includes("7 days"));
 
   // P1-11 — per-mode copy: sell sheets lead on sell terms.
@@ -9704,15 +9742,11 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     && rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("or any amount if you hold a free personal Mt Pelerin IBAN")
     && rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("(about $61)"));
 
-  // P1-12 — SWIFT line on the 15 own-fiat corridors, buy-side only
-  // (12 from 2026-11-09 + JP/HK/NZ from batch 2, 2026-11-10; CH
-  // rides SIC for free and carries no SWIFT line, like LI).
-  ok("P1-12: GB buy note carries the SWIFT line", note("GB", "buy", "Mt Pelerin").includes("SWIFT"));
-  ok("P1-12: DE buy note (SEPA) carries no SWIFT line", !note("DE", "buy", "Mt Pelerin").includes("SWIFT"));
-  ok("P1-12: exactly the 15 own-fiat corridors carry the SWIFT line, buy-side only",
-    ["ZA", "GB", "MX", "CA", "AU", "SG", "CZ", "DK", "HU", "NO", "PL", "SE", "JP", "HK", "NZ"].every(code =>
-      note(code, "buy", "Mt Pelerin").includes("SWIFT") && !note(code, "sell", "Mt Pelerin").includes("SWIFT"))
-    && ["DE", "FR", "AT", "NL", "CH"].every(code => !note(code, "buy", "Mt Pelerin").includes("SWIFT")));
+  // P1-12 — SWIFT line (CUT 2026-12-03 with the buy row: the
+  // addendum rode buy notes only, so no note anywhere carries
+  // it now; sell notes never did).
+  ok("P1-12: no note anywhere carries the SWIFT line now (the buy addendum left with the cut)", RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m =>
+    rampRoutesFor(c.code, m, "bsc", "USDC").routes.every(r => !r.note.includes("SWIFT")))));
 
   // Removal (2026-11-10) — the own-charge disclosure line left
   // with the scrapped rows; no assembled note carries it.
@@ -10735,9 +10769,11 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 
   // §1.11(a): the US unavailable row speaks per-mode — the sell
   // sheet carries sell terms, never the buy sheet's 0%-fee copy.
-  ok("§1.11: the US sell note is sell copy; the buy note keeps the buy terms",
+  // (CUT 2026-12-03: the row is sell-only now; the buy half of
+  // the note left with the buy row.)
+  ok("§1.11: the US sell note is sell copy, with no buy-fee line and no 7-day hold; buy carries no Mt Pelerin row",
     !rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("first CHF 500") && rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("sells start at CHF 50")
-    && rampRoutesFor("US", "buy").routes.find(r => r.name === "Mt Pelerin").note.includes("first CHF 500") && rampRoutesFor("US", "buy").routes.find(r => r.name === "Mt Pelerin").note.includes("held 7 days"));
+    && rampRoutesFor("US", "buy").routes.every(r => r.name !== "Mt Pelerin"));
   // §1.11(c): Cosmos failure rows use the shared wording.
   ok("§1.11: Cosmos failure rows say \"couldn't load\" like every other family",
     appSrcBatch.includes("<small>couldn't load</small>") && !appSrcBatch.includes("<small>unavailable</small>"));
@@ -22351,12 +22387,12 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
       return r && r.peer === "buy" && r.badge === false && r.url === null && r.note === PEER_BUY_NOTE
         && r.note.includes("takes no money and places no order");
     })
-    // Position rule: the badged completable route keeps the buy
-    // lead where one exists (DE/GB); on the US sheet, whose only
-    // other row is unavailable-flagged, the Peer row leads.
+    // Position rule (CUT 2026-12-03: no badged completable buy
+    // route remains, so the Peer book row leads every buy sheet
+    // it assembles on — DE/GB as well as US).
     && rampRoutesFor("US", "buy", "base", "USDC").routes[0].name === "Peer"
-    && rampRoutesFor("DE", "buy", "base", "USDC").routes[0].name === "Mt Pelerin"
-    && rampRoutesFor("DE", "buy", "base", "USDC").routes[1].name === "Peer");
+    && rampRoutesFor("DE", "buy", "base", "USDC").routes[0].name === "Peer"
+    && rampRoutesFor("DE", "buy", "base", "USDC").routes.length === 1);
   ok("peer: no Peer row outside the USD/EUR/GBP fiats — Nigeria in particular stays exactly as it was",
     RAMP_COUNTRIES.every(c => ["USD", "EUR", "GBP"].includes(c.fiat)
       || ["buy", "sell"].every(m => rampRoutesFor(c.code, m, "base", "USDC").routes.every(r => r.name !== "Peer")))
@@ -22723,8 +22759,8 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
   ok("§143: UG keeps its surviving route — buy empty, sell the labelled LocalCoinSwap row, with Settu behind it since 2026-11-27",
     rampRoutesFor("UG", "buy", "bsc", "USDC").routes.length === 0
     && JSON.stringify(rampRoutesFor("UG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
-  ok("§143: ZA keeps Mt Pelerin on both sides, untouched by the removal — with the batch-2 Roqqu row behind it since 2026-11-27",
-    JSON.stringify(rampRoutesFor("ZA", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"])
+  ok("§143: ZA keeps Mt Pelerin on sell only, untouched by the removal — buy lost it to the 2026-12-03 cut",
+    JSON.stringify(rampRoutesFor("ZA", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"]));
   ok("§143: Nigeria's sell sheet restates the gap in platform-neutral words — every size, small sells under ₦5,000 included, Fluid's own desk the planned fix",
     appSrc143.includes("That gap covers every naira sell size today")

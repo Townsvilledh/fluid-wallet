@@ -1262,7 +1262,6 @@ export const KYC_COPY = Object.freeze({
 export const RAMP_VERIFICATION_REQUIREMENTS = Object.freeze([
   { provider: "Linq", mode: "buy", verifier: "linq", country: "NG" },
   { provider: "Linq", mode: "sell", verifier: null, country: null },
-  { provider: "Mt Pelerin", mode: "buy", verifier: null, country: null },
   { provider: "Mt Pelerin", mode: "sell", verifier: null, country: null },
   { provider: "Peer", mode: "buy", verifier: null, country: null },
   { provider: "Peer", mode: "sell", verifier: null, country: null },
@@ -9025,8 +9024,10 @@ export const RAMP_ADDRESS_ENTRY = {
 // the fee law and disclosed in-sheet. Otherwise the route is
 // REMOVED and the side shows the honest empty state — the old
 // "Fluid earns nothing from it" fallback class is abolished.
-// Application in this plan: Mt Pelerin keeps both sides via (a)
-// (rfr=Fp3dGFX3 pays 25% of its fees). LocalCoinSwap's surviving
+// Application in this plan: Mt Pelerin keeps its SELL side via (a)
+// (rfr=Fp3dGFX3 pays 25% of its fees); its buy side was CUT
+// 2026-12-03 (owner's decision, minimal-KYC standard — see the
+// plan note above RAMP_COUNTRY_PLAN). LocalCoinSwap's surviving
 // sell rows also qualify via (a) — its ambassador referral pays
 // 10% of platform fees in BTC — and only in the sanctioned
 // labelled-external-marketplace shape (external:true, plainly
@@ -9069,6 +9070,28 @@ export const RAMP_ADDRESS_ENTRY = {
 // Peer rows rampRoutesFor appends). Corridors whose only
 // rows were external — NG, KE, GH, UG, TZ, ZM, PK, AR, CO,
 // AE — resolve to the honest empty state.
+// BUY CUT (2026-12-03, owner's decision ~17:14 WAT — minimal-KYC
+// standard, 2026-12-03 ~16:43 WAT): every Mt Pelerin plan row is
+// sell-only now (`modes: ["sell"]`). The buy side failed the
+// standard — at the served tier Mt Pelerin verifies nobody
+// (email + phone only, "Maximum without verification: CHF 999
+// per 30 days"), and when verification fires it is document +
+// selfie + proof of address, with no minimal tier Fluid could
+// trigger inside the hosted flow — so the buy row comes out of
+// every corridor (all 41 plans) rather than standing as a
+// documented exception to the owner's own standard. Sell is
+// untouched (the ruling names buy routes; the sell row keeps its
+// referral, notes and shape). Eight corridors are left with no
+// buy route meeting the standard — GB, CA, NZ, SG, JP, HK,
+// ZA-buy, DK/SE/IS — until near-line replacements (DFX, Mykobo,
+// HardBlock, SettleRamp, Bare Bitcoin — all asked 2026-12-03)
+// prove out. The buy-only artefacts (mtpelerinBuyUrl, the buy
+// default note, the SWIFT buy addendum) stay in the module
+// unused by any route: sell still rides the same builder and
+// the referral, and deleting the builder would break the pinned
+// URL shapes a future re-add would need. A re-add needs the
+// owner to accept a provider that runs its own minimal buyer
+// check — never a silent un-cutting of these rows.
 export const RAMP_COUNTRY_PLAN = {
   // NG: BUY has no qualifying route (its last route was removed
   // 2026-11-09 as a dead platform — see the REMOVED note above;
@@ -9197,7 +9220,7 @@ export const RAMP_COUNTRY_PLAN = {
   // Pelerin's badged lead on both sheets — no capture yet,
   // no badge (no measured price evidence). §16c3 pins it.
   ZA: [
-    ["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }],
+    ["Mt Pelerin", { modes: ["sell"] }],
   ],
   // UG: BUY resolves empty (the LocalCoinSwap buy book was
   // junk / +19% to +29% over market on the 2026-11-10 live
@@ -9261,16 +9284,13 @@ export const RAMP_COUNTRY_PLAN = {
     // here. The corridor's two paying-nothing routes were removed
     // under the capture gate (2026-11-09), so the US sheet
     // otherwise resolves to the honest empty state on both sides.
-    ["Mt Pelerin", { unavailable: true, note: {
-      // Per-mode (audit §1.11): the sell sheet must not lead with
-      // buy copy — each side states its own true terms, mirroring
-      // the provider default notes.
-      buy: "Not available to US residents — if you're outside the US: no ID needed for bank transfers up to ~CHF 999/month · 0% fee on your first CHF 500/year · then 0–1.3% by bank · buys start at CHF 1 · unverified purchases are held 7 days before delivery",
-      sell: "Not available to US residents — if you're outside the US: sells start at CHF 50 (about $61) — or any amount if you hold a free personal Mt Pelerin IBAN · sell fee 0–1.3% by bank · no ID needed for bank transfers up to ~CHF 999/month",
-    } }],
+    // Sell-only since the 2026-12-03 Mt Pelerin buy cut (owner's
+    // decision, minimal-KYC standard): the buy half of this notice
+    // left with the buy row — the row below is the sell notice.
+    ["Mt Pelerin", { unavailable: true, modes: ["sell"], note: "Not available to US residents — if you're outside the US: sells start at CHF 50 (about $61) — or any amount if you hold a free personal Mt Pelerin IBAN · sell fee 0–1.3% by bank · no ID needed for bank transfers up to ~CHF 999/month" }],
   ],
-  GB: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  DE: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
+  GB: [["Mt Pelerin", { modes: ["sell"] }]],
+  DE: [["Mt Pelerin", { modes: ["sell"] }]],
   // IN, ID: their only route was removed under the capture
   // gate (2026-11-09) — both sides resolve to the honest
   // empty state until a capture-clean route exists.
@@ -9309,7 +9329,7 @@ export const RAMP_COUNTRY_PLAN = {
   // research_notes/fluid-lcs-size-correction-20261110/.
   PH: [],
   ID: [],
-  MX: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
+  MX: [["Mt Pelerin", { modes: ["sell"] }]],
   // Corridor extensions (global ramp scout, 2026-11-09; approved
   // by the owner's standing rule the same day): the existing Mt
   // Pelerin referral preset extended beyond DE — the remaining
@@ -9328,38 +9348,38 @@ export const RAMP_COUNTRY_PLAN = {
   // caution alone (a supported fiat is not, by itself, a route);
   // the 2026-11-10 re-verification retired that caution — see
   // batch 2 below.
-  CA: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  AU: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  SG: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  AT: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  BE: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  BG: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  CY: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  CZ: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  DK: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  EE: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  ES: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  FI: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  FR: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  GR: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  HR: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  HU: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  IE: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  IS: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  IT: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  LI: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  LT: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  LU: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  LV: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  MT: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  NL: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  NO: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  PL: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  PT: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  RO: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  SE: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  SI: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  SK: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
+  CA: [["Mt Pelerin", { modes: ["sell"] }]],
+  AU: [["Mt Pelerin", { modes: ["sell"] }]],
+  SG: [["Mt Pelerin", { modes: ["sell"] }]],
+  AT: [["Mt Pelerin", { modes: ["sell"] }]],
+  BE: [["Mt Pelerin", { modes: ["sell"] }]],
+  BG: [["Mt Pelerin", { modes: ["sell"] }]],
+  CY: [["Mt Pelerin", { modes: ["sell"] }]],
+  CZ: [["Mt Pelerin", { modes: ["sell"] }]],
+  DK: [["Mt Pelerin", { modes: ["sell"] }]],
+  EE: [["Mt Pelerin", { modes: ["sell"] }]],
+  ES: [["Mt Pelerin", { modes: ["sell"] }]],
+  FI: [["Mt Pelerin", { modes: ["sell"] }]],
+  FR: [["Mt Pelerin", { modes: ["sell"] }]],
+  GR: [["Mt Pelerin", { modes: ["sell"] }]],
+  HR: [["Mt Pelerin", { modes: ["sell"] }]],
+  HU: [["Mt Pelerin", { modes: ["sell"] }]],
+  IE: [["Mt Pelerin", { modes: ["sell"] }]],
+  IS: [["Mt Pelerin", { modes: ["sell"] }]],
+  IT: [["Mt Pelerin", { modes: ["sell"] }]],
+  LI: [["Mt Pelerin", { modes: ["sell"] }]],
+  LT: [["Mt Pelerin", { modes: ["sell"] }]],
+  LU: [["Mt Pelerin", { modes: ["sell"] }]],
+  LV: [["Mt Pelerin", { modes: ["sell"] }]],
+  MT: [["Mt Pelerin", { modes: ["sell"] }]],
+  NL: [["Mt Pelerin", { modes: ["sell"] }]],
+  NO: [["Mt Pelerin", { modes: ["sell"] }]],
+  PL: [["Mt Pelerin", { modes: ["sell"] }]],
+  PT: [["Mt Pelerin", { modes: ["sell"] }]],
+  RO: [["Mt Pelerin", { modes: ["sell"] }]],
+  SE: [["Mt Pelerin", { modes: ["sell"] }]],
+  SI: [["Mt Pelerin", { modes: ["sell"] }]],
+  SK: [["Mt Pelerin", { modes: ["sell"] }]],
   // Corridor extensions batch 2 (global ramp coverage matrix,
   // 2026-11-10): the same Mt Pelerin referral preset extended
   // to CH, JP, HK and NZ, re-verified on the provider's own
@@ -9375,10 +9395,10 @@ export const RAMP_COUNTRY_PLAN = {
   // discipline identical to batch 1: the provider default note
   // only (buy leads on the CHF 1 start; sell leads on the free
   // personal-IBAN zero-minimum path).
-  CH: [["Mt Pelerin", { badge: true, badgeModes: ["buy"] }]],
-  JP: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  HK: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
-  NZ: [["Mt Pelerin", { badge: true, badgeModes: ["buy"], swift: true }]],
+  CH: [["Mt Pelerin", { modes: ["sell"] }]],
+  JP: [["Mt Pelerin", { modes: ["sell"] }]],
+  HK: [["Mt Pelerin", { modes: ["sell"] }]],
+  NZ: [["Mt Pelerin", { modes: ["sell"] }]],
   // LocalCoinSwap sell rows batch 2 + picker additions
   // (2026-11-10, after GH and batch 1): seven countries enter
   // the plan — and the picker — on their LocalCoinSwap SELL
