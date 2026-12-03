@@ -4,6 +4,7 @@ import "./buffer-shim.js"; // must stay first: @solana/web3.js needs Buffer
 import QRCode from "qrcode";
 import {
   NETWORKS, createVault, importVault, unlockVault, validatePassword, needsKdfUpgrade, reencryptVault,
+  KYC_COUNTRIES, KYC_COPY, kycCountry, kycVerificationAvailable, readKycRecords, walletVerifiedFor, withKycRecord, verifyIdNumber, rampVerificationRequirement,
   getBalances, estimateSend, executeSend, formatSendIntent,
   humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine,
   dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd,
@@ -1243,6 +1244,16 @@ function refreshGate() {
   show("createBox", (!hasVault || restoreMode) && !wallet);
   show("restoreBackBtn", restoreMode && !wallet && hasVault);
   show("app", !!wallet);
+  // Just-in-time verification (2026-12-03): a lock with the
+  // verification screen open settles it as not-verified (the cell
+  // simply doesn't proceed) and clears the box — the screen never
+  // floats over the unlock screen, and a typed number never
+  // lingers in the field.
+  if (!wallet) {
+    show("kycBox", false);
+    const kycInput = $("kycIdNumber"); if (kycInput) kycInput.value = "";
+    if (kycGateResolver) { const r = kycGateResolver; kycGateResolver = null; r(false); }
+  }
   // Entering the app (create, import, or unlock) always lands on
   // the Wallet home (QA F14): the tab panes are DOM state, so
   // without this an import finished after browsing Settings would
@@ -1264,6 +1275,132 @@ function refreshGate() {
   // moment the app unlocks. See consumeWcDeepLink in the WC section.
   if (wallet) consumeWcDeepLink();
 }
+
+// ---------- just-in-time verification (owner directive, 2026-12-03) ----------
+// THE GOVERNING PRINCIPLE: Fluid is non-KYC. This screen appears
+// ONLY when the user first opens a ramp cell whose provider
+// legally requires a verified customer — the requirement is
+// declared per provider+mode in wallet-core
+// (RAMP_VERIFICATION_REQUIREMENTS; today only Linq's buy). No
+// screen at creation, no prompt at unlock, nothing for cells that
+// require none. One box: the government ID number, sent through
+// the fluid-quote Worker's pass-through to the verifier (the
+// provider itself, or Didit for legs with no verifier of their
+// own); Fluid persists ONLY the verdict record, embedded in the
+// keystore (so it rides the encrypted backup), and a stored
+// confirmation means the screen never repeats for that verifier.
+// Degradation is honest and CELL-scoped: an unreachable service
+// makes that one route unavailable with a plain message — the
+// wallet itself is never locked out.
+let kycGateResolver = null;
+let kycGateBusy = false;
+let kycGateCtx = null; // { provider, verifier, country } for the open screen
+function paintKycCountry() {
+  const code = $("kycCountry").value;
+  const entry = kycCountry(code);
+  // A fixed-country cell (Linq: Nigeria only) always shows the
+  // form; a free-picker (Didit) cell shows it only where a
+  // number-only route exists for the chosen country.
+  const available = kycGateCtx && kycGateCtx.country
+    ? code === kycGateCtx.country
+    : kycVerificationAvailable(code);
+  show("kycForm", available);
+  show("kycUnavailable", !available);
+  if (entry && available) {
+    $("kycIdLabel").textContent = entry.idLabel;
+    $("kycIdNumber").placeholder = entry.idLabel;
+  }
+  // An unsupported country is an honest dead end for this route,
+  // not a trap: the same Not-now the unreachable path offers.
+  show("kycLaterBtn", !available);
+  show("kycLaterNote", !available);
+  if (!available) msg("kycMsg", "");
+}
+function openVerification(req, providerName) {
+  kycGateCtx = { provider: providerName, verifier: req.verifier, country: req.country || null };
+  const sel = $("kycCountry");
+  if (!sel.options.length) {
+    for (const c of KYC_COUNTRIES) {
+      const o = document.createElement("option");
+      o.value = c.code;
+      o.textContent = c.name;
+      sel.appendChild(o);
+    }
+    sel.onchange = paintKycCountry;
+  }
+  if (req.country) { sel.value = req.country; sel.disabled = true; }
+  else sel.disabled = false;
+  $("kycTitle").textContent = KYC_COPY.title;
+  $("kycIntro").textContent = `${providerName} asks for a one-time identity check before this route can be used. Your ID number goes straight to ${req.verifier === "linq" ? providerName : "Didit, the verification provider"} — Fluid never stores it. Fluid keeps only the fact that you were verified.`;
+  $("kycUnavailable").textContent = KYC_COPY.unavailable;
+  $("kycLaterBtn").textContent = KYC_COPY.later;
+  $("kycLaterNote").textContent = KYC_COPY.laterNote;
+  msg("kycMsg", "");
+  paintKycCountry();
+  show("onboard", false);
+  show("app", false);
+  show("kycBox", true);
+}
+function closeVerification(verified) {
+  show("kycBox", false);
+  $("kycIdNumber").value = "";
+  kycGateCtx = null;
+  const r = kycGateResolver;
+  kycGateResolver = null;
+  if (r) r(verified);
+  refreshGate();
+}
+/** Show the screen for one requiring cell; resolves true only on
+ *  a verified verdict. */
+function runVerificationGate(req, providerName) {
+  openVerification(req, providerName);
+  return new Promise((resolve) => { kycGateResolver = resolve; });
+}
+/** The just-in-time trigger the ramp sheet calls before a route
+ *  proceeds: no requirement → proceed; a stored confirmation for
+ *  the cell's verifier → proceed (the screen never repeats);
+ *  otherwise the screen decides. */
+async function ensureRampVerification(providerName, mode) {
+  const req = rampVerificationRequirement(providerName, mode);
+  if (!req) return true;
+  try { if (walletVerifiedFor(localStorage.getItem(VAULT_KEY), req.verifier)) return true; } catch { /* a storage read failure asks again — the safe direction */ }
+  if (kycGateResolver) return false; // a verification is already on screen
+  return runVerificationGate(req, providerName);
+}
+$("kycVerifyBtn").onclick = async () => {
+  if (kycGateBusy || !kycGateCtx) return;
+  const code = $("kycCountry").value;
+  const raw = $("kycIdNumber").value;
+  if (!String(raw || "").trim()) return msg("kycMsg", "Enter your ID number first.");
+  // The number is captured, the box is cleared, and only then is
+  // the call made — the value is never written to storage, never
+  // logged, and does not linger in the field.
+  $("kycIdNumber").value = "";
+  kycGateBusy = true;
+  $("kycVerifyBtn").disabled = true;
+  msg("kycMsg", "Verifying…", true);
+  try {
+    const customerRef = (() => { try { return localStorage.getItem("fluid_name"); } catch { return null; } })() || (wallet && wallet.address) || null;
+    const res = await verifyIdNumber({ verifier: kycGateCtx.verifier, country: code, idNumber: raw, customerRef });
+    if (res.status === "verified") {
+      try { localStorage.setItem(VAULT_KEY, withKycRecord(localStorage.getItem(VAULT_KEY), res.record)); } catch { /* storage unavailable — unverified is the honest state; the screen returns at the next use of the cell */ }
+      closeVerification(true);
+      return;
+    }
+    msg("kycMsg", res.message);
+    if (res.status === "unreachable" || res.status === "unsupported") {
+      // Honest, cell-scoped degradation: this route is unavailable
+      // right now; the wallet is untouched. Not-now returns to the
+      // sheet without proceeding.
+      show("kycLaterBtn", true);
+      show("kycLaterNote", true);
+    }
+  } finally {
+    kycGateBusy = false;
+    $("kycVerifyBtn").disabled = false;
+  }
+};
+$("kycLaterBtn").onclick = () => closeVerification(false);
 
 /** Load a family's ALL-token rows; if the discovery read itself is
  *  unreachable, fall back to the curated-rows read and flag the
@@ -10380,7 +10517,7 @@ function rampSheet(mode) {
       routes.map(r => r.peer
         // Peer rows (2026-11-16) are in-app flows, not links: the
         // button carries the side + fiat and opens the Peer sheet.
-        ? `<button class="netitem rampitem" data-ramp-peer="${esc(r.peer)}" data-ramp-fiat="${esc(c.fiat)}"><span class="rampname">${esc(r.name)}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(r.note)}</small></button>`
+        ? `<button class="netitem rampitem" data-ramp-peer="${esc(r.peer)}" data-ramp-fiat="${esc(c.fiat)}" data-ramp-provider="${esc(r.name)}" data-ramp-mode="${esc(mode)}"><span class="rampname">${esc(r.name)}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(r.note)}</small></button>`
         : r.unavailable
         // Unavailable-for-this-corridor rows (QA F8) render as plain
         // rows with the reason visible — never as live links.
@@ -10388,7 +10525,7 @@ function rampSheet(mode) {
         // No inline onclick (the CSP forbids inline handlers): the URL
         // rides in a data attribute and is opened by the bound listener.
         // Name + badge on their own line, note beneath (stacked layout).
-        : `<button class="netitem rampitem" data-ramp-url="${esc(r.url)}"><span class="rampname">${esc(r.name)}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(r.note)}</small></button>`).join("") +
+        : `<button class="netitem rampitem" data-ramp-url="${esc(r.url)}" data-ramp-provider="${esc(r.name)}" data-ramp-mode="${esc(mode)}"><span class="rampname">${esc(r.name)}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(r.note)}</small></button>`).join("") +
       (routes.length === 0 ? `<p class="tag">No ${mode === "buy" ? "buy" : "cash-out"} route for ${esc(c.name)} passes Fluid's bar right now — a direct page that lets you paste your Fluid address, with no WalletConnect step. We're working on it.</p>` : "") +
       // Nigeria sell (form-route full removal, 2026-11-16):
       // with that route gone, NG sell is empty at EVERY size — the gap
@@ -10396,8 +10533,19 @@ function rampSheet(mode) {
       // Fluid's own desk as the planned fix (platform-neutral).
       (routes.length === 0 && c.code === "NG" && mode === "sell" ? `<p class="tag">That gap covers every naira sell size today — small sells under ₦5,000 included. Fluid's own desk is the planned fix.</p>` : "") +
       (mtpUnavailable ? `<p class="tag">Mt Pelerin is not available for ${esc(c.fiat)} yet — it takes USD, EUR, GBP, ZAR and 14 other currencies.</p>` : "");
-    document.querySelectorAll("[data-ramp-url]").forEach(b => b.onclick = () => { const u = b.dataset.rampUrl; if (u && /^https:\/\//.test(u)) window.open(u, "_blank", "noopener"); });
-    document.querySelectorAll("[data-ramp-peer]").forEach(b => b.onclick = () => {
+    // Just-in-time verification (2026-12-03): before any route
+    // proceeds, a cell whose provider legally requires a verified
+    // customer verifies first — the requirement is declared per
+    // provider+mode in wallet-core, most cells require none, and a
+    // stored confirmation for the verifier skips the screen.
+    document.querySelectorAll("[data-ramp-url]").forEach(b => b.onclick = async () => {
+      const u = b.dataset.rampUrl;
+      if (!u || !/^https:\/\//.test(u)) return;
+      if (!(await ensureRampVerification(b.dataset.rampProvider, b.dataset.rampMode))) return;
+      window.open(u, "_blank", "noopener");
+    });
+    document.querySelectorAll("[data-ramp-peer]").forEach(b => b.onclick = async () => {
+      if (!(await ensureRampVerification(b.dataset.rampProvider, b.dataset.rampMode))) return;
       if (b.dataset.rampPeer === "sell") openPeerSellSheet(b.dataset.rampFiat);
       else openPeerBuySheet(b.dataset.rampFiat);
     });
@@ -13929,7 +14077,13 @@ $("unlockBtn").onclick = async () => {
     try {
       const stored = localStorage.getItem(VAULT_KEY);
       if (stored && needsKdfUpgrade(stored)) {
-        localStorage.setItem(VAULT_KEY, await reencryptVault(wallet, $("unlockPw").value));
+        // The re-encryption rebuilds the keystore from scratch, so
+        // the verification records (x-fluid) are carried across
+        // explicitly — losing one would re-ask a verified user at
+        // the next use of that verifier's cell.
+        let upgraded = await reencryptVault(wallet, $("unlockPw").value);
+        for (const rec of readKycRecords(stored)) upgraded = withKycRecord(upgraded, rec);
+        localStorage.setItem(VAULT_KEY, upgraded);
       }
     } catch { /* the old vault still works; the upgrade retries next unlock */ }
     // H-A (2026-11-15): the password has been consumed (and
@@ -15548,7 +15702,7 @@ $("approvalsBtn").onclick = () => {
 $("aboutBtn").onclick = () => {
   openSheet(`<h3>What is Fluid?</h3>
     <p class="tag">Fluid is a free, open-source (MIT), non-custodial wallet for every blockchain. One seed phrase derives your accounts on EVM chains and L2s (15 built in, more auto-discovered), Bitcoin and Lightning, Stacks (the Bitcoin L2), Litecoin, Dogecoin, Bitcoin Cash, Cardano, Tron, Solana, Sui, seven Cosmos chains, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot Asset Hub and Aptos — and every chain both sends and receives.</p>
-    <p class="tag">Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account, no sign-up and no KYC on Fluid's side — buy and sell routes run their own quick checks — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet.</p>
+    <p class="tag">Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account and no sign-up — where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet.</p>
     <p class="tag">Buy and cash out worldwide at the cheapest available route, swap between chains, and send to a simple name — like you.fluid.is-a.dev — instead of a long address.</p>
     <p class="tag">Source code: <a href="https://github.com/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">github.com/Townsvilledh/fluid-wallet</a></p>`);
 };

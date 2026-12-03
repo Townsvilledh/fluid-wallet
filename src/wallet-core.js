@@ -1147,6 +1147,300 @@ export function validatePassword(pw) {
   return typeof pw === "string" && pw.length >= MIN_PASSWORD_LENGTH;
 }
 
+/* ---------- just-in-time verification (owner directive, 2026-12-03) ----------
+ * THE GOVERNING PRINCIPLE (owner, 2026-12-03 12:12 WAT): Fluid is
+ * non-KYC and non-custodial. Verification exists ONLY where a third
+ * party legally requires it, at the minimum that third party
+ * demands — so the platform feels non-KYC everywhere the law
+ * allows. There is NO check at wallet creation and NO prompt for
+ * existing wallets. Instead, verification is JUST-IN-TIME: the
+ * one-box screen appears only when the user first opens a feature
+ * whose provider legally requires a verified customer, driven by
+ * the per-cell declaration in RAMP_VERIFICATION_REQUIREMENTS
+ * below (today: Linq's onramp — Linq requires a verified customer;
+ * its offramp requires none, and neither do Mt Pelerin, Peer or
+ * any swap/send). The KYC is the THIRD PARTY'S, never Fluid's: the
+ * number travels from the box to the verifier through a thin
+ * pass-through on the fluid-quote Worker (which holds the API
+ * keys as Worker secrets), and the ONLY thing Fluid ever persists
+ * is the verdict record {kycVerified, country, verifier,
+ * verifiedAt} per verifier — embedded in the keystore JSON under
+ * "x-fluid" (ethers reads only its known keystore paths, so the
+ * annotation is inert to unlock, and the keystore file IS the
+ * encrypted backup the app downloads, so the record travels with
+ * the backup). The number itself is never stored, logged or
+ * persisted anywhere in the app or the Worker. A stored
+ * confirmation means the screen never repeats for that verifier.
+ * Didit's role: legs that need a check but have no verifier of
+ * their own (a future Lubrica escrow leg) — its data-only country
+ * table follows.
+ *
+ * COUNTRY TABLE — pinned from Didit's own per-service docs
+ * (docs.didit.me, read 2026-12-03). Two traps shaped this table:
+ * (1) Only DATA-ONLY service IDs are pinned — never a variant that
+ *     requires a selfie or a document (Didit's catalogue mixes
+ *     both under the same brand: its BVN check and its Brazil
+ *     Datavalid CPF service demand a selfie; Argentina's headline
+ *     `arg_renaper` service is a selfie face-match. The data-only
+ *     variant `arg_renaper_data` exists (console-confirmed), but
+ *     the SANDBOX proved it is not number-only: the call answers
+ *     400 "Missing required fields: gender" (verified 2026-12-03
+ *     against the sandbox with the issued key) — so AR is pinned
+ *     but NOT wired, like the other extra-field countries, until
+ *     the owner accepts a gender field for AR alone. The wired
+ *     three (MX/CL/EC) were verified end-to-end in the same
+ *     sandbox pass: full_match / Approved on the exact payload
+ *     shape the Worker sends, MX also through the Worker itself).
+ * (2) A pinned service is only WIRED when the number alone is a
+ *     complete call. Several documented services require MORE than
+ *     the number (Nigeria: first + last name; Brazil: date of
+ *     birth; Kenya and South Africa: name + DOB; Colombia: the
+ *     ID's issue date; Spain: name + DOB + home address). The
+ *     owner's design is one box — the number — so those countries
+ *     are NOT wired: the app shows the same plain "isn't available
+ *     yet" state as a country with no route at all (Ghana), and
+ *     the Worker refuses to forward an incomplete call. Wiring
+ *     them means the owner choosing to add those fields — a
+ *     design decision, recorded here, never made silently.
+ * The US has no pinned service: SSA verification is closed by
+ * statute and Didit's US bureau-match datasets have no confirmed
+ * data-only service ID in the public docs — pin it from the Didit
+ * console when the key exists, then flip serviceId here AND in the
+ * Worker (the two tables must agree; the Worker re-pins its own
+ * and never trusts the client's). */
+export const KYC_VERIFIER = "didit";
+export const KYC_VERIFY_URL = "https://fluid-quote.kanugideontownsville.workers.dev/kyc/verify";
+export const KYC_COUNTRIES = Object.freeze([
+  { code: "NG", alpha3: "NGA", name: "Nigeria", idLabel: "NIN (National Identification Number)", serviceId: "nga_national_id", idField: "national_id", extraFields: ["first name", "last name"], shape: /^\d{11}$/ },
+  { code: "BR", alpha3: "BRA", name: "Brazil", idLabel: "CPF", serviceId: "bra_cpf", idField: "tax_number", extraFields: ["date of birth"], shape: /^\d{11}$/ },
+  { code: "AR", alpha3: "ARG", name: "Argentina", idLabel: "DNI", serviceId: "arg_renaper_data", idField: "document_number", extraFields: ["gender"], shape: /^\d{7,8}$/ },
+  { code: "MX", alpha3: "MEX", name: "Mexico", idLabel: "CURP", serviceId: "mex_curp", idField: "personal_number", extraFields: null, shape: /^[A-Z0-9]{18}$/ },
+  { code: "KE", alpha3: "KEN", name: "Kenya", idLabel: "National ID number", serviceId: "ken_national_id", idField: "national_id", extraFields: ["first name", "last name", "date of birth"], shape: /^\d{8,9}$/ },
+  { code: "US", alpha3: "USA", name: "United States", idLabel: "Social Security number (SSN)", serviceId: null, idField: null, extraFields: null, shape: null },
+  { code: "ZA", alpha3: "ZAF", name: "South Africa", idLabel: "National ID number", serviceId: "zaf_africa_national_id", idField: "national_id", extraFields: ["first name", "last name", "date of birth"], shape: /^\d{13}$/ },
+  { code: "ES", alpha3: "ESP", name: "Spain", idLabel: "DNI / NIE", serviceId: "esp_dni", idField: "national_id", extraFields: ["first name", "last name", "date of birth", "home address"], shape: null },
+  { code: "CO", alpha3: "COL", name: "Colombia", idLabel: "Cédula", serviceId: "col_cedula", idField: "personal_number", extraFields: ["the date the ID was issued"], shape: /^\d{6,10}$/ },
+  { code: "CL", alpha3: "CHL", name: "Chile", idLabel: "RUT", serviceId: "chl_rut", idField: "personal_number", extraFields: null, shape: /^\d{7,8}-?[\dK]$/, keepHyphen: true },
+  { code: "EC", alpha3: "ECU", name: "Ecuador", idLabel: "Cédula", serviceId: "ecu_cedula", idField: "personal_number", extraFields: null, shape: /^\d{10}$/ },
+  { code: "GH", alpha3: "GHA", name: "Ghana", idLabel: "Ghana Card number", serviceId: null, idField: null, extraFields: null, shape: null },
+].map((c) => Object.freeze(c)));
+export function kycCountry(code) {
+  const c = String(code || "").trim().toUpperCase();
+  return KYC_COUNTRIES.find((x) => x.code === c) || null;
+}
+/** A country is wired only when a data-only service is pinned AND
+ *  the number alone completes the call (no extra fields). Anything
+ *  else — no service, or a service that demands more than the
+ *  number — is honestly "not available yet". */
+export function kycVerificationAvailable(code) {
+  const c = kycCountry(code);
+  return !!c && !!c.serviceId && !c.extraFields;
+}
+/** Plain-language copy for the verification screen — one source,
+ *  so the screen and the tests can never drift apart. The app
+ *  composes the intro per cell (naming the provider that requires
+ *  the check); `intro` here is the generic fallback. */
+export const KYC_COPY = Object.freeze({
+  title: "One quick identity check",
+  intro: "This route needs to verify you once before you can use it. Enter your government ID number — it goes straight to the provider that requires the check. Fluid never stores it; Fluid keeps only the fact that you were verified.",
+  rejected: "That number couldn't be verified. Check it carefully and try again.",
+  shape: "That doesn't look like the right format for this ID. Check the number and try again.",
+  unreachable: "The verification service couldn't be reached, so this route is unavailable right now. The rest of your wallet works as normal — try this route again later.",
+  unavailable: "Verification isn't available in your country yet, so this route can't be used from your country for now. The rest of your wallet works as normal.",
+  later: "Not now",
+  laterNote: "This route needs verification before it can be used. The rest of your wallet works as normal.",
+});
+/** Per-provider, per-cell verification requirements — the ONLY
+ *  source the just-in-time trigger reads. A cell listed with
+ *  `verifier: null` (or not listed at all) NEVER shows the screen.
+ *  `country` pins the corridor the verifier serves when the cell
+ *  is single-country (Linq is Nigeria-only, and its check is the
+ *  NIN against its own KYC endpoint — verifier "linq"); a null
+ *  country means the user picks theirs (the Didit shape, for legs
+ *  whose check has no verifier of its own). Adding a requiring
+ *  cell is a data change here, never new trigger code. */
+export const RAMP_VERIFICATION_REQUIREMENTS = Object.freeze([
+  { provider: "Linq", mode: "buy", verifier: "linq", country: "NG" },
+  { provider: "Linq", mode: "sell", verifier: null, country: null },
+  { provider: "Mt Pelerin", mode: "buy", verifier: null, country: null },
+  { provider: "Mt Pelerin", mode: "sell", verifier: null, country: null },
+  { provider: "Peer", mode: "buy", verifier: null, country: null },
+  { provider: "Peer", mode: "sell", verifier: null, country: null },
+].map((r) => Object.freeze(r)));
+/** The verification a ramp cell requires, or null when the cell
+ *  needs none (the common case — most of the wallet never asks). */
+export function rampVerificationRequirement(provider, mode) {
+  const row = RAMP_VERIFICATION_REQUIREMENTS.find((r) => r.provider === provider && r.mode === mode);
+  if (!row || !row.verifier) return null;
+  return { verifier: row.verifier, country: row.country || null };
+}
+/** Normalise a typed ID number the way the registries demand:
+ *  uppercase, spaces and punctuation removed (Didit's own input
+ *  rules). Chile's RUT keeps its hyphen before the check digit —
+ *  that is the canonical form its registry documents. */
+export function normalizeIdNumber(countryCode, raw) {
+  const c = kycCountry(countryCode);
+  let s = String(raw || "").toUpperCase().replace(/[\s.]+/g, "");
+  if (!c || !c.keepHyphen) s = s.replace(/-/g, "");
+  return s;
+}
+export function idNumberShapeOk(countryCode, normalized) {
+  const c = kycCountry(countryCode);
+  if (!c || !c.shape) return false;
+  return c.shape.test(String(normalized || ""));
+}
+/** The verdict record — the ONLY KYC artefact Fluid ever persists.
+ *  Sanitising is whitelist-shaped: exactly four fields survive, so
+ *  a record can never smuggle the number (or anything else) into
+ *  storage, whatever a caller hands in. */
+export function sanitizeKycRecord(obj) {
+  if (!obj || typeof obj !== "object") return null;
+  if (obj.kycVerified !== true) return null;
+  const country = kycCountry(obj.country);
+  if (!country) return null;
+  const verifier = typeof obj.verifier === "string" ? obj.verifier.trim().toLowerCase() : "";
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(verifier)) return null;
+  const verifiedAt = Number(obj.verifiedAt);
+  if (!Number.isFinite(verifiedAt) || verifiedAt <= 0) return null;
+  return { kycVerified: true, country: country.code, verifier, verifiedAt };
+}
+function parseKeystoreJson(keystore) {
+  try {
+    const j = typeof keystore === "string" ? JSON.parse(keystore) : keystore;
+    return j && typeof j === "object" ? j : null;
+  } catch { return null; }
+}
+/** Read the most recent verdict record out of a stored keystore
+ *  (string or object). Null when the wallet has never verified. */
+export function readKycRecord(keystore) {
+  const j = parseKeystoreJson(keystore);
+  if (!j) return null;
+  return sanitizeKycRecord(j["x-fluid"] && j["x-fluid"].kyc);
+}
+/** Every stored verdict record, one per verifier — confirmations
+ *  are per-verifier (verified with Linq says nothing about Didit),
+ *  so they are stored side by side under "x-fluid".kycByVerifier,
+ *  with "x-fluid".kyc mirroring the most recent. */
+export function readKycRecords(keystore) {
+  const j = parseKeystoreJson(keystore);
+  if (!j) return [];
+  const xf = j["x-fluid"] && typeof j["x-fluid"] === "object" ? j["x-fluid"] : {};
+  const out = new Map();
+  const latest = sanitizeKycRecord(xf.kyc);
+  if (latest) out.set(latest.verifier, latest);
+  const byVerifier = xf.kycByVerifier && typeof xf.kycByVerifier === "object" ? xf.kycByVerifier : {};
+  for (const rec of Object.values(byVerifier)) {
+    const clean = sanitizeKycRecord(rec);
+    if (clean) out.set(clean.verifier, clean);
+  }
+  return [...out.values()];
+}
+export function walletKycVerified(keystore) {
+  return readKycRecord(keystore) != null;
+}
+/** True when this wallet already holds a confirmation from THIS
+ *  verifier — the just-in-time screen never repeats for it. */
+export function walletVerifiedFor(keystore, verifier) {
+  const v = String(verifier || "").trim().toLowerCase();
+  if (!v) return false;
+  return readKycRecords(keystore).some((r) => r.verifier === v);
+}
+/** Return the keystore JSON with the verdict record embedded under
+ *  "x-fluid" — the record then lives inside the encrypted vault and
+ *  inside every downloaded backup of it. Records are kept per
+ *  verifier; a record that fails sanitising REMOVES that
+ *  verifier's stored record instead of writing junk; an
+ *  unparseable keystore is returned untouched. */
+export function withKycRecord(keystore, record) {
+  const j = parseKeystoreJson(keystore);
+  if (!j) return keystore;
+  const clean = sanitizeKycRecord(record);
+  const xf = j["x-fluid"] && typeof j["x-fluid"] === "object" ? { ...j["x-fluid"] } : {};
+  const byVerifier = xf.kycByVerifier && typeof xf.kycByVerifier === "object" ? { ...xf.kycByVerifier } : {};
+  // Seed the map from any legacy latest-only record so no
+  // confirmation is ever lost in the transition.
+  const prevLatest = sanitizeKycRecord(xf.kyc);
+  if (prevLatest && !byVerifier[prevLatest.verifier]) byVerifier[prevLatest.verifier] = prevLatest;
+  if (clean) {
+    byVerifier[clean.verifier] = clean;
+    xf.kyc = clean;
+  } else if (record && typeof record.verifier === "string") {
+    delete byVerifier[record.verifier.trim().toLowerCase()];
+    if (prevLatest && prevLatest.verifier === record.verifier.trim().toLowerCase()) delete xf.kyc;
+  }
+  xf.kycByVerifier = byVerifier;
+  j["x-fluid"] = xf;
+  return JSON.stringify(j);
+}
+/** Send one number to a verifier through the Worker's pass-through
+ *  and map the answer to a verdict. The number exists only in this
+ *  call's memory and in the request body — it is never logged,
+ *  never returned, never stored. Verifiers:
+ *    "didit" — the number-only registry check (country table
+ *              above) for legs with no verifier of their own;
+ *    "linq"  — Linq's own customer KYC (Nigeria NIN only); the
+ *              caller's customerRef (their Fluid name, or wallet
+ *              address) rides along because Linq keys the
+ *              verified customer by it.
+ *  Verdicts:
+ *    verified    — the verifier matched the number;
+ *    rejected    — the verifier answered and did not match it
+ *                  (or the number's shape is wrong for the country);
+ *    unsupported — no number-only route for this country/verifier;
+ *    unreachable — the service could not be reached or errored:
+ *                  NOT a pass, NOT a verdict — the requiring cell
+ *                  is simply unavailable until it answers; the
+ *                  rest of the wallet is unaffected. */
+export async function verifyIdNumber({ country, idNumber, verifier = KYC_VERIFIER, customerRef, fetchImpl, url, now } = {}) {
+  const v = String(verifier || "").trim().toLowerCase();
+  let entry = null;
+  if (v === KYC_VERIFIER) {
+    entry = kycCountry(country);
+    if (!entry || !kycVerificationAvailable(entry.code)) {
+      return { status: "unsupported", message: KYC_COPY.unavailable };
+    }
+  } else if (v === "linq") {
+    // Linq serves Nigeria only, and its check is the NIN.
+    entry = kycCountry("NG");
+    if (!entry || String(country || "").trim().toUpperCase() !== "NG") {
+      return { status: "unsupported", message: KYC_COPY.unavailable };
+    }
+  } else {
+    return { status: "unsupported", message: KYC_COPY.unavailable };
+  }
+  const normalized = normalizeIdNumber(entry.code, idNumber);
+  if (!idNumberShapeOk(entry.code, normalized)) {
+    return { status: "rejected", message: KYC_COPY.shape };
+  }
+  const doFetch = fetchImpl || (typeof fetch !== "undefined" ? fetch : null);
+  if (!doFetch) return { status: "unreachable", message: KYC_COPY.unreachable };
+  let res, body = null;
+  try {
+    res = await doFetch(url || KYC_VERIFY_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ verifier: v, country: entry.code, idNumber: normalized, ...(customerRef ? { customerRef: String(customerRef) } : {}) }),
+    });
+    body = await res.json().catch(() => null);
+  } catch {
+    return { status: "unreachable", message: KYC_COPY.unreachable };
+  }
+  const verdict = body && typeof body === "object" ? body.verdict : null;
+  if (res && res.ok && verdict === "verified") {
+    return {
+      status: "verified",
+      record: { kycVerified: true, country: entry.code, verifier: v, verifiedAt: Number.isFinite(now) ? now : Date.now() },
+    };
+  }
+  if (res && res.ok && verdict === "not_verified") {
+    return { status: "rejected", message: KYC_COPY.rejected };
+  }
+  if (res && res.ok && verdict === "unsupported") {
+    return { status: "unsupported", message: KYC_COPY.unavailable };
+  }
+  return { status: "unreachable", message: KYC_COPY.unreachable };
+}
+
 export async function getBalances(wallet, networkKey) {
   // Endpoint rotation (2026-11-14, replacing the single retry
   // against one fallback): free public endpoints refuse in

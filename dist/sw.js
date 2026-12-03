@@ -65,7 +65,7 @@ self.addEventListener("activate", (event) => event.waitUntil((async () => {
 
 // The build stamp, substituted by scripts/build.mjs into dist/sw.js
 // (the same stamp that versions the bundle URL in index.html).
-const FLUID_BUILD_STAMP = "bf68b3c5fd";
+const FLUID_BUILD_STAMP = "bf769a901c";
 const BUNDLE_CACHE = "fluid-bundle-" + FLUID_BUILD_STAMP;
 
 // Cache-first for the stamped bundle request ONLY: a GET whose path

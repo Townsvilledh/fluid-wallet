@@ -4143,10 +4143,11 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     idxSrc.includes('id="homeZero"') && idxSrc.includes('id="homeBuy"') && idxSrc.includes('id="homeReceive"')
     && appSrc.includes('hz.classList.toggle("hidden"') && appSrc.includes('famLoaded.has("evm") && !evmLoadFailed && !btcLoadFailed && !ltcLoadFailed && !dogeLoadFailed && !bchLoadFailed && !adaLoadFailed && !zecLoadFailed && !dashLoadFailed && !anyBal')
     && appSrc.includes("hzBuy.onclick") && appSrc.includes("hzRcv.onclick"));
-  ok("brand-kyc: no-KYC claims attach to Fluid itself — unqualified 'no KYC, global' gone from index.html",
-    !idxSrc.includes("no KYC, global") && idxSrc.includes("Fluid never KYCs you")
-    && idxSrc.includes("no KYC on Fluid's side — buy and sell routes run their own quick checks")
-    && appSrc.includes("no KYC on Fluid's side — buy and sell routes run their own quick checks"));
+  ok("brand-kyc: identity claims stay truthful — checks are the route provider's, just-in-time, Fluid never holds the ID (owner directive, 2026-12-03)",
+    !idxSrc.includes("no KYC, global") && !idxSrc.includes("Fluid never KYCs you")
+    && idxSrc.includes("Fluid never holds your keys or your ID")
+    && idxSrc.includes("where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it")
+    && appSrc.includes("where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it"));
   ok("ui-p2: app chrome emoji are gone — Lightning/agent/swap use the icon system",
     !appSrc.includes("⚡ Lightning") && !appSrc.includes("🤖 Agent") && !appSrc.includes("⇅ Flip")
     && !appSrc.includes("⬇ Received") && appSrc.includes('icon("bolt", "ic ic-brand")')
@@ -25232,6 +25233,8 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
       await waitFor158(wA, (d) => (d.body.textContent || "").includes("Across all networks") || d.querySelector("#unlockPw") ? true : null, "phase A home", 90000);
       const dump158 = {};
       for (let i = 0; i < wA.localStorage.length; i++) { const k = wA.localStorage.key(i); dump158[k] = wA.localStorage.getItem(k); }
+      ok("§158 drive: creation completes UNVERIFIED — no verdict record in the created keystore (just-in-time scope, 2026-12-03)",
+        (() => { try { const ks = JSON.parse(dump158["fluid_vault_v1"] || "{}"); return !(ks["x-fluid"] && ks["x-fluid"].kyc); } catch { return false; } })());
       wA.close();
       dump158["fluid_held_tokens_v1"] = JSON.stringify({ "42161": [{ address: LADYS158, symbol: "LADYS", name: "Milady Meme Coin", decimals: 18 }] });
       // Phase B: reboot on the fixture and drive the search.
@@ -28370,6 +28373,236 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     ok("prepfix: Hedera's uncreated-account refusal reaches the user verbatim, not the generic line",
       !!errHbarPF && errHbarPF.userMessage === true && humanizeTxError(errHbarPF).startsWith("Your Hedera account isn't created yet"));
   }
+}
+
+// ---------- just-in-time verification (owner directive, 2026-12-03) ----------
+// THE GOVERNING PRINCIPLE: Fluid is non-KYC. Verification exists
+// only where a third party legally requires it, just-in-time, at
+// the minimum that party demands — no check at creation, no
+// prompt at unlock. The KYC is the third party's, never Fluid's:
+// the number goes from the box through the fluid-quote
+// pass-through to the verifier and Fluid persists ONLY the
+// per-verifier verdict record. These pins lock the scope: the
+// requirement declaration is the only trigger source (Linq buy
+// requires, everything else doesn't); creation completes
+// unverified; a stored confirmation satisfies its verifier
+// forever and no other; the number never lands in stored state
+// or results; and failure / service-error paths degrade honestly
+// (the cell is unavailable — never a silent pass, never a
+// wallet lockout).
+{
+  const {
+    KYC_COUNTRIES, KYC_COPY, KYC_VERIFIER, kycCountry, kycVerificationAvailable,
+    normalizeIdNumber, idNumberShapeOk, sanitizeKycRecord, readKycRecord, readKycRecords,
+    walletKycVerified, walletVerifiedFor, withKycRecord, verifyIdNumber,
+    rampVerificationRequirement,
+  } = await import("../src/wallet-core.js");
+  const appSrcK = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const idxSrcK = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+
+  // Country table: every pinned service is a known DATA-ONLY
+  // service — the selfie variants in Didit's catalogue (arg_renaper,
+  // the BVN check, Datavalid CPF) must never appear here.
+  const DATA_ONLY_SERVICES = new Set(["nga_national_id", "bra_cpf", "arg_renaper_data", "mex_curp", "ken_national_id", "zaf_africa_national_id", "esp_dni", "col_cedula", "chl_rut", "ecu_cedula"]);
+  ok("kyc: every pinned Didit service is a data-only service (no selfie/document variant)",
+    KYC_COUNTRIES.every((c) => !c.serviceId || DATA_ONLY_SERVICES.has(c.serviceId))
+    && !KYC_COUNTRIES.some((c) => c.serviceId === "arg_renaper"));
+  ok("kyc: the picker covers the directive's countries plus Ghana (the no-route example)",
+    ["NG", "BR", "AR", "MX", "KE", "US", "ZA", "ES", "CO", "CL", "EC", "GH"].every((code) => !!kycCountry(code)));
+  // Wired = pinned AND number-only-complete. NG/BR/KE/ZA/CO/ES are
+  // pinned but their services demand more than the number, so they
+  // are honestly unavailable under the one-box design; AR's
+  // data-only variant proved the same in the sandbox (it requires
+  // a gender field — 400, verified 2026-12-03); US/GH have no
+  // pinned route at all. MX/CL/EC are the wired three, each
+  // verified end-to-end in the Didit sandbox.
+  ok("kyc: only number-only-complete countries are wired (MX/CL/EC)",
+    ["MX", "CL", "EC"].every((c) => kycVerificationAvailable(c))
+    && ["NG", "BR", "AR", "KE", "ZA", "ES", "CO", "US", "GH", "XX"].every((c) => !kycVerificationAvailable(c)));
+
+  // Normalisation follows the registries' own input rules.
+  ok("kyc: normalisation strips spaces/punctuation, uppercases, keeps the RUT hyphen",
+    normalizeIdNumber("NG", "1234 5678 901") === "12345678901"
+    && normalizeIdNumber("MX", "abcd900101hdfabc09") === "ABCD900101HDFABC09"
+    && normalizeIdNumber("CL", "12.345.678-5") === "12345678-5"
+    && idNumberShapeOk("MX", "ABCD900101HDFABC09") && !idNumberShapeOk("MX", "SHORT")
+    && idNumberShapeOk("NG", "12345678901") && !idNumberShapeOk("NG", "123"));
+
+  const CURP = "ABCD900101HDFABC09";
+  const NOW = 1733000000000;
+  const fetchReturning = (verdictBody, { okStatus = true, status = 200 } = {}) => {
+    const calls = [];
+    const f = async (url, opts) => { calls.push({ url, opts }); return { ok: okStatus, status, json: async () => verdictBody }; };
+    f.calls = calls;
+    return f;
+  };
+
+  // The requirement declaration is the ONLY trigger source:
+  // Linq's buy requires Linq's own check; its sell, Mt Pelerin and
+  // Peer (both modes) and anything unlisted require none — so the
+  // screen can never fire for them.
+  ok("kyc: only Linq buy requires verification (verifier linq, Nigeria); every other cell requires none",
+    JSON.stringify(rampVerificationRequirement("Linq", "buy")) === JSON.stringify({ verifier: "linq", country: "NG" })
+    && rampVerificationRequirement("Linq", "sell") === null
+    && rampVerificationRequirement("Mt Pelerin", "buy") === null
+    && rampVerificationRequirement("Mt Pelerin", "sell") === null
+    && rampVerificationRequirement("Peer", "buy") === null
+    && rampVerificationRequirement("Peer", "sell") === null
+    && rampVerificationRequirement("Unknown", "buy") === null);
+
+  // Verified verdict: the pass-through is called once, with the
+  // normalised number; the RESULT carries only the verdict record.
+  {
+    const f = fetchReturning({ verdict: "verified" });
+    const r = await verifyIdNumber({ country: "MX", idNumber: "abcd900101hdfabc09", fetchImpl: f, now: NOW });
+    ok("kyc: verified verdict returns exactly the persistable record",
+      r.status === "verified"
+      && JSON.stringify(r.record) === JSON.stringify({ kycVerified: true, country: "MX", verifier: "didit", verifiedAt: NOW })
+      && f.calls.length === 1
+      && JSON.parse(f.calls[0].opts.body).idNumber === CURP
+      && JSON.parse(f.calls[0].opts.body).country === "MX"
+      && JSON.parse(f.calls[0].opts.body).verifier === "didit");
+    ok("kyc: the number never appears in the verify result",
+      !JSON.stringify(r).includes(CURP));
+  }
+  // The Linq verifier: the NIN + customerRef ride to the
+  // pass-through, the record names Linq, and Linq serves Nigeria
+  // only — any other country is unsupported without a call.
+  {
+    const NIN = "12345678901";
+    const f = fetchReturning({ verdict: "verified" });
+    const r = await verifyIdNumber({ verifier: "linq", country: "NG", idNumber: NIN, customerRef: "someuser", fetchImpl: f, now: NOW });
+    const body = f.calls.length === 1 ? JSON.parse(f.calls[0].opts.body) : {};
+    ok("kyc: the Linq check carries verifier + customerRef + NIN, and records verifier linq",
+      r.status === "verified"
+      && JSON.stringify(r.record) === JSON.stringify({ kycVerified: true, country: "NG", verifier: "linq", verifiedAt: NOW })
+      && body.verifier === "linq" && body.customerRef === "someuser" && body.idNumber === NIN
+      && !JSON.stringify(r).includes(NIN));
+    let calls = 0;
+    const fCount = async () => { calls++; return { ok: true, status: 200, json: async () => ({ verdict: "verified" }) }; };
+    const rMx = await verifyIdNumber({ verifier: "linq", country: "MX", idNumber: NIN, customerRef: "someuser", fetchImpl: fCount, now: NOW });
+    const rBogus = await verifyIdNumber({ verifier: "bogus", country: "NG", idNumber: NIN, fetchImpl: fCount, now: NOW });
+    ok("kyc: Linq outside Nigeria, and unknown verifiers, are unsupported without a call",
+      rMx.status === "unsupported" && rBogus.status === "unsupported" && calls === 0);
+  }
+  // Not verified: plain-language rejection, retry allowed by shape
+  // (the result is a message, not a state change).
+  {
+    const f = fetchReturning({ verdict: "not_verified", outcome: "NO_MATCH" });
+    const r = await verifyIdNumber({ country: "MX", idNumber: CURP, fetchImpl: f, now: NOW });
+    ok("kyc: not-verified verdict is a rejection with the plain message, and holds no number",
+      r.status === "rejected" && r.message === KYC_COPY.rejected && !("record" in r) && !JSON.stringify(r).includes(CURP));
+  }
+  // Service error / unreachable: NEVER a pass — status unreachable,
+  // no record, the honest message.
+  {
+    const fErr = fetchReturning({ verdict: "service_error" }, { okStatus: false, status: 502 });
+    const r1 = await verifyIdNumber({ country: "MX", idNumber: CURP, fetchImpl: fErr, now: NOW });
+    const fThrow = async () => { throw new Error("network down"); };
+    const r2 = await verifyIdNumber({ country: "MX", idNumber: CURP, fetchImpl: fThrow, now: NOW });
+    const fGarbage = fetchReturning({});
+    const r3 = await verifyIdNumber({ country: "MX", idNumber: CURP, fetchImpl: fGarbage, now: NOW });
+    ok("kyc: service-error, network failure and garbage answers all degrade to unreachable — never a pass",
+      [r1, r2, r3].every((r) => r.status === "unreachable" && r.message === KYC_COPY.unreachable && !("record" in r)));
+  }
+  // Unsupported + blocked countries never reach the network.
+  {
+    let calls = 0;
+    const f = async () => { calls++; return { ok: true, status: 200, json: async () => ({ verdict: "verified" }) }; };
+    const rGh = await verifyIdNumber({ country: "GH", idNumber: "GHA-123456789-0", fetchImpl: f, now: NOW });
+    const rNg = await verifyIdNumber({ country: "NG", idNumber: "12345678901", fetchImpl: f, now: NOW });
+    ok("kyc: unsupported countries (GH no route, NG needs more than the number) never call the service",
+      rGh.status === "unsupported" && rNg.status === "unsupported" && calls === 0
+      && rGh.message === KYC_COPY.unavailable);
+  }
+  // A malformed number is rejected locally — no paid call is burned.
+  {
+    let calls = 0;
+    const f = async () => { calls++; return { ok: true, status: 200, json: async () => ({ verdict: "verified" }) }; };
+    const r = await verifyIdNumber({ country: "MX", idNumber: "SHORT", fetchImpl: f, now: NOW });
+    ok("kyc: a wrongly-shaped number is rejected before any service call",
+      r.status === "rejected" && r.message === KYC_COPY.shape && calls === 0);
+  }
+
+  // The verdict record: whitelist-sanitised, so it cannot smuggle
+  // the number (or anything else) into storage.
+  ok("kyc: sanitizeKycRecord keeps exactly four fields and drops a smuggled number",
+    JSON.stringify(sanitizeKycRecord({ kycVerified: true, country: "MX", verifier: "didit", verifiedAt: NOW, idNumber: CURP, extra: 1 }))
+      === JSON.stringify({ kycVerified: true, country: "MX", verifier: "didit", verifiedAt: NOW }));
+  ok("kyc: sanitizeKycRecord rejects unverified, malformed-verifier, unknown-country and timeless records",
+    sanitizeKycRecord({ kycVerified: false, country: "MX", verifier: "didit", verifiedAt: NOW }) === null
+    && sanitizeKycRecord({ kycVerified: true, country: "MX", verifier: "!!", verifiedAt: NOW }) === null
+    && sanitizeKycRecord({ kycVerified: true, country: "MX", verifier: "", verifiedAt: NOW }) === null
+    && sanitizeKycRecord({ kycVerified: true, country: "XX", verifier: "didit", verifiedAt: NOW }) === null
+    && sanitizeKycRecord({ kycVerified: true, country: "MX", verifier: "didit", verifiedAt: 0 }) === null
+    && sanitizeKycRecord(null) === null);
+
+  // Keystore embedding: the record rides the encrypted vault (and
+  // therefore the downloaded backup), the annotated keystore still
+  // unlocks, and the stored string contains no ID number.
+  {
+    const v = await createVault("kyc-gate-test-password");
+    ok("kyc: a fresh vault carries no verdict record",
+      readKycRecord(v.keystore) === null && !walletKycVerified(v.keystore));
+    const record = { kycVerified: true, country: "MX", verifier: KYC_VERIFIER, verifiedAt: NOW };
+    const annotated = withKycRecord(v.keystore, record);
+    ok("kyc: the record round-trips through the keystore and the keystore holds no number",
+      JSON.stringify(readKycRecord(annotated)) === JSON.stringify(record)
+      && walletKycVerified(annotated) && !annotated.includes(CURP));
+    const unlockedK = await unlockVault(annotated, "kyc-gate-test-password");
+    ok("kyc: an annotated keystore still unlocks (ethers ignores the x-fluid field)",
+      !!unlockedK && typeof unlockedK.address === "string");
+    // Confirmations are PER VERIFIER: a Linq record joins the
+    // Didit one without displacing it, each satisfies only its own
+    // verifier, and the latest stays readable as the headline.
+    const linqRecord = { kycVerified: true, country: "NG", verifier: "linq", verifiedAt: NOW };
+    const both = withKycRecord(annotated, linqRecord);
+    ok("kyc: records are stored per verifier — each satisfies only its own verifier",
+      walletVerifiedFor(both, "didit") && walletVerifiedFor(both, "linq") && !walletVerifiedFor(both, "other")
+      && readKycRecords(both).length === 2
+      && JSON.stringify(readKycRecord(both)) === JSON.stringify(linqRecord)
+      && !walletVerifiedFor(annotated, "linq") && walletVerifiedFor(annotated, "didit"));
+    ok("kyc: an invalid record write removes that verifier's record instead of persisting junk",
+      readKycRecord(withKycRecord(annotated, { kycVerified: false, verifier: "didit", country: "MX", verifiedAt: NOW })) === null);
+    ok("kyc: an unparseable keystore is returned untouched",
+      withKycRecord("not-json", record) === "not-json" && readKycRecord("not-json") === null);
+  }
+
+  // App wiring pins for the just-in-time scope: NO verification
+  // anywhere in creation, import, unlock or the claim resume; the
+  // ONLY trigger is the ramp sheet consulting the requirement
+  // declaration before a route proceeds; and the screen code
+  // writes nothing but the verdict record (no logging, no other
+  // storage write).
+  const kycBlock = appSrcK.slice(appSrcK.indexOf("// ---------- just-in-time verification"), appSrcK.indexOf('$("kycLaterBtn").onclick'));
+  ok("kyc: app verification block persists only via withKycRecord and never logs",
+    kycBlock.includes("withKycRecord") && !/console\./.test(kycBlock)
+    && (kycBlock.match(/localStorage\.setItem/g) || []).length === 1);
+  const finishCreateSrc = appSrcK.slice(appSrcK.indexOf("const finishCreate = async"), appSrcK.indexOf('$("seedDoneBtn").onclick'));
+  const importSrc = appSrcK.slice(appSrcK.indexOf('$("importBtn").onclick'), appSrcK.indexOf('$("unlockBtn").onclick'));
+  ok("kyc: creation and import complete with NO verification step",
+    !finishCreateSrc.includes("erification") && !importSrc.includes("erification")
+    && !appSrcK.includes("runKycGate") && !appSrcK.includes("kycGateNeeded"));
+  ok("kyc: no unlock prompt exists anywhere",
+    !appSrcK.includes("maybeKycGate") && !appSrcK.includes("kycGateSessionAsked"));
+  const resumeSrc = appSrcK.slice(appSrcK.indexOf("async function resumePendingClaim"), appSrcK.indexOf("async function resumePendingClaim") + 700);
+  ok("kyc: the pending-claim resume carries no verification guard",
+    !resumeSrc.includes("erified"));
+  ok("kyc: the ramp sheet consults the requirement declaration before any route proceeds",
+    appSrcK.includes("const req = rampVerificationRequirement(providerName, mode);")
+    && appSrcK.includes("walletVerifiedFor(localStorage.getItem(VAULT_KEY), req.verifier)")
+    && (appSrcK.match(/ensureRampVerification\(b\.dataset\.rampProvider, b\.dataset\.rampMode\)/g) || []).length === 2
+    && (appSrcK.match(/data-ramp-provider="\$\{esc\(r\.name\)\}"/g) || []).length === 2);
+  const urlHandlerSrc = appSrcK.slice(appSrcK.indexOf('querySelectorAll("[data-ramp-url]")'), appSrcK.indexOf('querySelectorAll("[data-ramp-peer]")'));
+  ok("kyc: a link route opens only after the verification check returns true",
+    urlHandlerSrc.indexOf("ensureRampVerification") > -1
+    && urlHandlerSrc.indexOf("ensureRampVerification") < urlHandlerSrc.indexOf("window.open"));
+  ok("kyc: the screen is one country picker, one box, one button",
+    idxSrcK.includes('id="kycBox"') && idxSrcK.includes('id="kycCountry"')
+    && idxSrcK.includes('id="kycIdNumber"') && idxSrcK.includes('id="kycVerifyBtn"')
+    && idxSrcK.includes('id="kycLaterBtn"'));
+  ok("kyc: the KDF re-encryption carries every verdict record across",
+    appSrcK.includes("for (const rec of readKycRecords(stored)) upgraded = withKycRecord(upgraded, rec);"));
 }
 
 console.log(`\n${passed} checks passed`);

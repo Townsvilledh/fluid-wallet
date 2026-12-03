@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https: wss: wss://relay.walletconnect.com https://relay.walletconnect.com https://verify.walletconnect.com https://verify.walletconnect.org https://explorer-api.walletconnect.com https://pulse.walletconnect.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <title>Fluid — every chain, one wallet</title>
-<meta name="description" content="Fluid is an open-source, non-custodial wallet for every blockchain — EVM chains and L2s, Bitcoin and Lightning, Stacks, Solana, Tron, Sui, Cosmos, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot, Aptos, Litecoin, Dogecoin and Bitcoin Cash. One seed phrase, no account — Fluid never KYCs you. Global on/off-ramps, OGO ERA built in.">
+<meta name="description" content="Fluid is an open-source, non-custodial wallet for every blockchain — EVM chains and L2s, Bitcoin and Lightning, Stacks, Solana, Tron, Sui, Cosmos, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot, Aptos, Litecoin, Dogecoin and Bitcoin Cash. One seed phrase, no account — Fluid never holds your keys or your ID. Global on/off-ramps, OGO ERA built in.">
 <link rel="canonical" href="https://fluidwallet.dpdns.org/">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -14,7 +14,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Fluid">
 <meta property="og:title" content="Fluid — every chain, one wallet">
-<meta property="og:description" content="An open-source, non-custodial wallet for every blockchain. One seed phrase, no account — Fluid never KYCs you and never holds your keys or your funds. Global on/off-ramps.">
+<meta property="og:description" content="An open-source, non-custodial wallet for every blockchain. One seed phrase, no account — Fluid never holds your keys, your funds or your ID. Global on/off-ramps.">
 <meta property="og:url" content="https://fluidwallet.dpdns.org/">
 <meta property="og:image" content="https://fluidwallet.dpdns.org/og-card.png">
 <meta property="og:image:width" content="1200">
@@ -22,7 +22,7 @@
 <meta property="og:image:alt" content="Fluid — one wallet, every blockchain">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Fluid — every chain, one wallet">
-<meta name="twitter:description" content="An open-source, non-custodial wallet for every blockchain. One seed phrase, no account — Fluid never KYCs you. Global on/off-ramps.">
+<meta name="twitter:description" content="An open-source, non-custodial wallet for every blockchain. One seed phrase, no account — Fluid never holds your keys or your ID. Global on/off-ramps.">
 <meta name="twitter:image" content="https://fluidwallet.dpdns.org/og-card.png">
 <meta name="twitter:image:alt" content="Fluid — one wallet, every blockchain">
 <link rel="preload" as="font" type="font/woff2" href="/fonts/inter-var.woff2" crossorigin>
@@ -465,6 +465,31 @@
     <p class="tag" id="agentLine">🤖 <b>For agents:</b> Fluid is an agent wallet — an AI agent can create a wallet for its user, or hold its own inside owner-set limits. <a href="fluid-agent.json" target="_blank" rel="noopener">Agent manifest</a> · <a href="https://github.com/Townsvilledh/fluid-wallet/blob/main/docs/AGENT-KIT.md" target="_blank" rel="noopener">Agent kit</a></p>
   </section>
 
+  <!-- JUST-IN-TIME VERIFICATION (owner directive, 2026-12-03):
+       Fluid is non-KYC — this screen appears ONLY when a route's
+       provider legally requires a verified customer (today: Linq's
+       buy). One box, one button. The number goes straight to that
+       provider via the fluid-quote pass-through; Fluid persists
+       only the verdict, per verifier. -->
+  <section id="kycBox" class="hidden">
+    <div class="brandrow"><span class="brandtile"><svg><use href="#i-drop-w"/></svg></span><h1 class="logo" style="margin:0"><span>Fluid</span></h1></div>
+    <div class="card" style="margin-top:14px">
+      <h3 style="margin-top:0" id="kycTitle">One quick identity check</h3>
+      <p class="tag" id="kycIntro">This route needs to verify you once before you can use it. Enter your government ID number — it goes straight to the provider that requires the check. Fluid never stores it; Fluid keeps only the fact that you were verified.</p>
+      <label class="tag" for="kycCountry">Country</label>
+      <select id="kycCountry"></select>
+      <div id="kycForm">
+        <label class="tag" for="kycIdNumber" id="kycIdLabel">ID number</label>
+        <input id="kycIdNumber" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="characters" placeholder="Your ID number">
+        <button class="btn" id="kycVerifyBtn">Verify</button>
+      </div>
+      <p class="tag hidden" id="kycUnavailable">Verification isn't available in your country yet, so this route can't be used from your country for now. The rest of your wallet works as normal.</p>
+      <p class="msg err" id="kycMsg"></p>
+      <button class="btn ghost hidden" id="kycLaterBtn" style="margin-top:8px">Not now</button>
+      <p class="tag hidden" id="kycLaterNote">This route needs verification before it can be used. The rest of your wallet works as normal.</p>
+    </div>
+  </section>
+
   <!-- APP -->
   <section id="app" class="hidden">
     <!-- WALLET TAB (the Assets tab — home restructure, spec rev5) -->
@@ -773,7 +798,7 @@
   <noscript>
   <section aria-label="About Fluid" style="margin-top:20px">
     <h2 style="font-size:17px;margin:0 0 6px">What is Fluid?</h2>
-    <p class="tag" style="margin:0">Fluid is a free, open-source (MIT), non-custodial wallet for every blockchain. One seed phrase derives your accounts on EVM chains and L2s (15 built in, more auto-discovered), Bitcoin and Lightning, Stacks (the Bitcoin L2), Litecoin, Dogecoin, Bitcoin Cash, Tron, Solana, Sui, seven Cosmos chains, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot Asset Hub and Aptos — and every chain both sends and receives. Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account, no sign-up and no KYC on Fluid's side — buy and sell routes run their own quick checks — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet. Buy and cash out worldwide at the cheapest available route, swap between chains, and send to a simple name — like you.fluid.is-a.dev — instead of a long address. Source code: <a href="https://github.com/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">github.com/Townsvilledh/fluid-wallet</a>.</p>
+    <p class="tag" style="margin:0">Fluid is a free, open-source (MIT), non-custodial wallet for every blockchain. One seed phrase derives your accounts on EVM chains and L2s (15 built in, more auto-discovered), Bitcoin and Lightning, Stacks (the Bitcoin L2), Litecoin, Dogecoin, Bitcoin Cash, Tron, Solana, Sui, seven Cosmos chains, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot Asset Hub and Aptos — and every chain both sends and receives. Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account and no sign-up — where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet. Buy and cash out worldwide at the cheapest available route, swap between chains, and send to a simple name — like you.fluid.is-a.dev — instead of a long address. Source code: <a href="https://github.com/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">github.com/Townsvilledh/fluid-wallet</a>.</p>
     <p class="tag" style="margin:10px 0 0">Fluid is free. If it is useful to you, you can <a href="donate.html">support its development with a donation</a> — any amount helps.</p>
   </section>
   </noscript>
