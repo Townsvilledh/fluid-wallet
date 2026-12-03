@@ -50,6 +50,7 @@ import {
   formatSatoraBtcSourceIntent, executeSatoraBtcSourceRoute, claimSatoraBtcEvmSwap, satoraTaprootClaimKey, checkSatoraEvmBtcClaim, buildSatoraEvmBtcClaim, satoraBtcSourceHtlcAddress, buildSatoraBtcHtlcRefundTx, fetchSatoraSwapStatus, executeSatoraCollabRefundEvmSwap, executeSatoraUnilateralRefundEvmSwap, satoraSwapPhase,
   satoraSwapClaimKey, fetchLnArkadePair, estimateLnArkadeFeeSats, createLnArkadeSwap, fetchLnArkadeSwapStatus, parseArkadeIntentFees, arkadeOffboardFeeSats, composeBridgeQuote, formatBridgeQuoteLines, loadBridgeRecords, saveBridgeRecord, bridgeCreationIndex, bumpBridgeCreationIndex, bridgePhaseLabel, bridgeHistoryLine, BRIDGE_ROUTE_COST_CAP_SATS, isValidBitcoinAddress,
   runArkadeAutoExit, loadArkadeAutoExitRecords, arkadeAutoExitSentence, getSatoraArkadeSourceRoute, getArkadeOffboardRoute, executeArkadeOffboardRoute,
+  acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_HEARTBEAT_MS,
   executeMayanSwapRoute, loadMayanSwapRecords, saveMayanSwapRecord, pollMayanSwapStatuses, mayanSwapHistoryLine, mayanSwapPhase, formatMayanRefundNote,
   movePairForToken, movePairForRoute, estimateMoveGas, executeBridgeMove, moveDisclosureLines, loadBridgeMoveRecords, saveBridgeMoveRecord, bridgeMoveHistoryLine, bridgeMovePhase, moveClaimableAt,
   movePairById, probeBridgeMoveClaim, bridgeMoveChainPhase, estimateMoveClaimGas, executeBridgeMoveClaim,
@@ -59,6 +60,7 @@ import {
   executeAlgoSwapRoute, algoDisclosureLines, ALGORAND_SWAP_TOKENS,
   formatDestGasLine, executeGasFallbackRoute, completeGasFallbackSwap, advanceGasFallbackRecords, loadGasFallbackRecords, gasFallbackHistoryLine, gasFallbackNeedsAction,
   executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck,
+  createIntentJournalEntry, transitionIntentJournalEntry, loadIntentJournal, unfinishedIntentJournalEntries, reconcileIntentJournal, recordLeaseRefusal, intentJournalSentence,
   looksLikePoison, looksLikePoisonText, revokeApproval, revokeTronApproval, scanOnChainAllowances, LEGACY_ROUTER_DIAMOND,
   registerNetworks, fetchEvmChainSources, gateChains, probeChain, fetchStableTokens,
   fetchChainTokenList, chainTokenVerified, fetchJupiterStrictMap, getDexScreenerTokenInfo, dexChainIdForEvmChain,
@@ -1262,6 +1264,18 @@ function refreshGate() {
   if (wallet && gateWasLocked) goTab("wallet");
   gateWasLocked = !wallet;
   if (wallet) renderMain();
+  // Cross-tab lease + intent journal (2026-12-03): entering
+  // the app takes the lease (this tab becomes the active
+  // wallet) and reconciles every unfinished intent against
+  // ground truth — a leg that already landed settles, one
+  // that never broadcast is set aside with a plain record,
+  // and nothing is ever re-broadcast blindly. The lease is
+  // async (claim-then-verify), so it runs unawaited: the
+  // per-intent claim is the guard until the lease lands.
+  if (wallet) {
+    try { reconcileIntentJournal(localStorage); } catch { /* reconcile never blocks entering the app */ }
+    acquireTabLeaseNow().catch(() => {});
+  }
   // Arkade auto-exit (owner directive, 2026-12-01): entering
   // the app — create, import or unlock — starts the exit
   // engine and its while-unlocked tick; sats already sitting
@@ -6424,19 +6438,31 @@ function openEvmSendSheet(prefer = null) {
   $("sConfirm").onclick = async () => {
     if (!pendingSend) return;
     const btn = $("sConfirm");
+    // Cross-tab lease (2026-12-03): the Confirm tap signs —
+    // it refuses in a tab without the lease, before any
+    // executor is called, and the refusal is recorded in the
+    // intent journal so the attempt is visible in Activity.
+    const lease = canSignMoney();
+    if (!lease.ok) {
+      recordLeaseRefusal(localStorage, { kind: "send", dest: pendingSend.to, amount: pendingSend.amount, label: `Send ${pendingSend.symbol || ""}`.trim() || "Send", note: lease.reason });
+      return msg("sMsg", lease.reason);
+    }
     // Cash-out, tier 1: one Permit2 batch transaction settles the
     // provider's full amount and Fluid's fee atomically.
     if (pendingSend.ramp && pendingSend.ramp.quote.tier === 1) {
       const { quote, rampIn } = pendingSend.ramp;
+      let sendEntry = null;
       try {
         setSendBusy(btn, true);
         msg("sMsg", "Composing the sale — the provider's amount and Fluid's fee move together…", true);
         const feeTo = FEE_SPLIT.dripbot.agentWallet.evm;
+        sendEntry = journalSendStart(pendingSend);
         const tx = await executeRampFeeSendEvm(wallet, networkKey, {
           token: pendingSend.token,
           legs: [{ to: pendingSend.to, amountRaw: quote.providerRaw },
                  { to: feeTo, amountRaw: quote.feeRaw }],
         });
+        journalSendBroadcast(sendEntry, tx);
         const dec = pendingSend.token ? pendingSend.token.decimals : 18;
         saveRampOrder(rampFeeOrderTransition(newRampFeeOrder({
           id: rampOrderId(), tier: 1, family: "evm", chainKey: networkKey,
@@ -6454,17 +6480,20 @@ function openEvmSendSheet(prefer = null) {
           feeText: `Fluid fee ${ethers.formatUnits(quote.feeRaw, dec)} ${done.symbol} — settled in the same transaction`,
           explorerUrl: historyTxUrl({ hash: tx.hash, explorer: NETWORKS[networkKey].explorer }), txid: tx.hash, pending: false });
         rescanAfterActivity();
-      } catch (e) { sendFailed(btn, "sMsg", e); }
+      } catch (e) { journalSendFailed(sendEntry, e); sendFailed(btn, "sMsg", e); }
       return;
     }
     // Cash-out, tier 2: the provider's amount goes first, in full;
     // the fee send waits for the provider's confirmation.
     if (pendingSend.ramp && pendingSend.ramp.quote.tier === 2) {
       const { quote, rampIn } = pendingSend.ramp;
+      let sendEntry = null;
       try {
         setSendBusy(btn, true);
         msg("sMsg", "Sending the provider's amount first…", true);
+        sendEntry = journalSendStart(pendingSend);
         const tx = await executeSend(wallet, networkKey, pendingSend);
+        journalSendBroadcast(sendEntry, tx);
         const dec = pendingSend.token ? pendingSend.token.decimals : 18;
         const feeTo = FEE_SPLIT.dripbot.agentWallet.evm;
         let record = newRampFeeOrder({
@@ -6480,13 +6509,16 @@ function openEvmSendSheet(prefer = null) {
         pendingSend = null;
         openRampOrderSheet(record, evmRampSendFee(record));
         rescanAfterActivity();
-      } catch (e) { sendFailed(btn, "sMsg", e); }
+      } catch (e) { journalSendFailed(sendEntry, e); sendFailed(btn, "sMsg", e); }
       return;
     }
+    let sendEntry = null;
     try {
       setSendBusy(btn, true);
       msg("sMsg", "Sending…", true);
+      sendEntry = journalSendStart(pendingSend);
       const tx = await executeSend(wallet, networkKey, pendingSend);
+      journalSendBroadcast(sendEntry, tx);
       const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
       h.unshift({ hash: tx.hash, amount: pendingSend.amount, symbol: pendingSend.symbol, to: pendingSend.to, explorer: NETWORKS[networkKey].explorer, at: Date.now() });
       localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, HISTORY_MAX)));
@@ -6497,7 +6529,7 @@ function openEvmSendSheet(prefer = null) {
         feeText: done.feeNative != null ? `≈ ${fmtFixed(done.feeNative)} ${NETWORKS[networkKey].symbol}` : null,
         explorerUrl: historyTxUrl({ hash: tx.hash, explorer: NETWORKS[networkKey].explorer }), txid: tx.hash, pending: false });
       rescanAfterActivity();
-    } catch (e) { sendFailed(btn, "sMsg", e); }
+    } catch (e) { journalSendFailed(sendEntry, e); sendFailed(btn, "sMsg", e); }
   };
 }
 
@@ -10227,6 +10259,11 @@ function startArkadeAutoExit() {
 async function kickArkadeAutoExit(force = false) {
   if (!wallet || arkAutoExitBusy) return;
   if (!force && Date.now() - arkAutoExitLastRun < 30000) return;
+  // Cross-tab lease (2026-12-03): the auto-exit signs
+  // unattended — only the lease holder runs it. A tab
+  // without the lease stands by; the holding tab's next run
+  // carries the exit.
+  if (!canSignMoney().ok) return;
   arkAutoExitBusy = true;
   const epoch = lockEpoch;
   let aeBtcAddress = null; // the address quoteBitcoin was last asked to quote for — executeBitcoin's route carries no destination field
@@ -10291,6 +10328,7 @@ async function kickArkadeAutoExit(force = false) {
         offboard: milestoneArkadeInjections().arkadeOffboard,
       }),
       shouldStop: () => lockEpoch !== epoch || !wallet,
+      tabId: TAB_ID,
     });
     arkAutoExitLastRun = Date.now();
     if (res && res.record && (res.action === "exited" || res.action === "failed")) {
@@ -12466,7 +12504,7 @@ $("actSwap").onclick = () => {
           b.disabled = true;
           holdSwapRun("gasfallback:" + r.id);
           try {
-            await completeGasFallbackSwap(wallet, r.id, (t) => msg("wMsg", t, true), { storage: localStorage, onApprove: recordEvmApprovalGfb });
+            await completeGasFallbackSwap(wallet, r.id, (t) => msg("wMsg", t, true), { storage: localStorage, onApprove: recordEvmApprovalGfb, tabId: TAB_ID });
             msg("wMsg", "Swap complete ✓");
             rescanAfterActivity();
           } catch (e) { try { console.warn("[fluid] raw failure:", e); } catch { /* never break the sheet */ } msg("wMsg", humanizeTxError(e)); rescanAfterActivity(); }
@@ -12512,7 +12550,7 @@ $("actSwap").onclick = () => {
             const touchesArkade = (r.legs || []).some(l => l.fromChainKey === "arkade" || l.toChainKey === "arkade");
             if (touchesArkade) { try { await arkEnsureSession(); } catch { /* the runner parks the Arkade leg with the reason */ } }
             const epoch = lockEpoch; // pause-on-lock (audit WS2 F6): a lock mid-run parks the composition before its next signature
-            await completeMilestoneSwap(wallet, r.id, (t) => msg("wMsg", t, true), { storage: localStorage, onApprove: recordEvmApprovalGfb, payInvoice: payLnSwapInvoice, ...milestoneArkadeInjections(), arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec), shouldStop: () => lockEpoch !== epoch });
+            await completeMilestoneSwap(wallet, r.id, (t) => msg("wMsg", t, true), { storage: localStorage, onApprove: recordEvmApprovalGfb, payInvoice: payLnSwapInvoice, ...milestoneArkadeInjections(), arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec), shouldStop: () => lockEpoch !== epoch, tabId: TAB_ID });
             msg("wMsg", "Swap complete ✓");
             rescanAfterActivity();
           } catch (e) { try { console.warn("[fluid] raw failure:", e); } catch { /* never break the sheet */ } msg("wMsg", humanizeTxError(e)); rescanAfterActivity(); }
@@ -13260,6 +13298,16 @@ $("actSwap").onclick = () => {
       $("wIntentText").textContent = gate1.line;
       return msg("wMsg", gate1.line);
     }
+    // Cross-tab lease (2026-12-03): the Confirm tap signs —
+    // it refuses in a tab without the lease, before any
+    // executor is called, and the refusal is recorded in the
+    // intent journal so the attempt is visible in Activity.
+    const lease = canSignMoney();
+    if (!lease.ok) {
+      recordLeaseRefusal(localStorage, { kind: "swap", dest: route.toAddress || null, amount: amount || null, label: "Swap", note: lease.reason });
+      $("wDo").disabled = true;
+      return msg("wMsg", lease.reason);
+    }
     // The Confirm gate's own read is fresher than the
     // review's — it becomes the snapshot the executors'
     // Solana affordability gates fall back on when their
@@ -13318,7 +13366,7 @@ $("actSwap").onclick = () => {
           try { await arkEnsureSession(); } catch { /* the runner parks the Arkade leg with the reason */ }
         }
         const epoch = lockEpoch; // pause-on-lock (audit WS2 F6)
-        const out = await executeMilestoneRoute(wallet, route, (t) => msg("wMsg", t, true), { storage: localStorage, balanceSnapshot: solSnapshot, onApprove: recordEvmApproval, payInvoice: payLnSwapInvoice, ...milestoneArkadeInjections(), arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec, { explorer: swapSrcExplorerFor(fromKey) }), shouldStop: () => lockEpoch !== epoch });
+        const out = await executeMilestoneRoute(wallet, route, (t) => msg("wMsg", t, true), { storage: localStorage, balanceSnapshot: solSnapshot, onApprove: recordEvmApproval, payInvoice: payLnSwapInvoice, ...milestoneArkadeInjections(), arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec, { explorer: swapSrcExplorerFor(fromKey) }), shouldStop: () => lockEpoch !== epoch, tabId: TAB_ID });
         hashes = out.hashes;
         srcExplorer = fromKey === "lightning" ? "" : fromKey === "bitcoin" ? "https://mempool.space" : fromKey === "solana" ? SOLANA_EXPLORER : fromKey === "tron" ? TRON_EXPLORER : fromKey === "sui" ? SUI_EXPLORER : NETWORKS[fromKey].explorer;
         if (fromKey === "solana") srcLink = `${SOLANA_EXPLORER}/tx/${hashes[0]}`;
@@ -13845,6 +13893,26 @@ function renderHistory() {
         to: r.dest || "", aeRoute: r.route, aeAmountSats: r.amountSats,
         aeFailure: r.failure || null, aeReason: r.reason || null,
         at: r.createdAt || Date.now(),
+      });
+    }
+    // Intent journal (cross-tab lease, 2026-12-03): every
+    // entry reads here — unfinished attempts, failures, and
+    // lease refusals included. A settled entry whose move
+    // already has a history row (same tx hash, or the same
+    // source record) is skipped, so Activity never doubles
+    // a row; a refused or failed attempt has no other row
+    // and is exactly what must show.
+    for (const e of loadIntentJournal(localStorage)) {
+      if (represented.has("id:" + e.id)) continue;
+      if (e.recordId && represented.has("id:" + e.recordId)) continue;
+      if ((e.txids || []).some(tx => represented.has("hash:" + tx))) continue;
+      synth.push({
+        msId: e.id, msKind: "intent", msState: e.state,
+        hash: (e.txids && e.txids[0]) || e.id,
+        amount: e.amount != null ? String(e.amount) : null, symbol: "",
+        to: e.dest || "", ijKind: e.kind, ijLabel: e.label,
+        ijFailure: e.failure || null, ijNote: e.note || null,
+        at: e.createdAt || Date.now(),
       });
     }
     if (synth.length) h = [...synth, ...h].sort((a, b) => (Number(b?.at) || 0) - (Number(a?.at) || 0));
@@ -14726,6 +14794,13 @@ function driverOwnAddresses() {
 }
 async function drivePendingSwaps() {
   if (!wallet || pendingDriveBusy || swapRunsInFlight > 0 || swapSheetIsOpen()) return;
+  // Cross-tab lease (2026-12-03): the driver signs
+  // unattended — it runs only in the tab that holds the
+  // lease. A tab without it stands by (the home banner says
+  // why); the per-intent claim would refuse a single leg
+  // anyway, but the driver never starts a run it cannot
+  // finish.
+  if (!canSignMoney().ok) return;
   pendingDriveBusy = true;
   let droveAny = false;
   try {
@@ -14801,7 +14876,7 @@ async function drivePendingSwaps() {
         holdSwapRun("gasfallback:" + r.id);
         homeGfbNotes.set(r.id, "Finishing your swap…");
         try {
-          const out = await completeGasFallbackSwap(wallet, r.id, () => {}, { storage: localStorage, onApprove: recordEvmApprovalGfb });
+          const out = await completeGasFallbackSwap(wallet, r.id, () => {}, { storage: localStorage, onApprove: recordEvmApprovalGfb, tabId: TAB_ID });
           if (out?.holdsNative) homeGfbNotes.set(r.id, "Landed as gas money — nothing more to swap.");
           else { homeGfbNotes.delete(r.id); toast("Swap complete ✓"); rescanAfterActivity(); }
         } catch (e) { try { console.warn("[fluid] raw failure:", e); } catch { /* never break the driver */ } homeGfbNotes.set(r.id, humanizeTxError(e)); }
@@ -14860,11 +14935,20 @@ function kickPendingSwapDriver() {
 async function resumeMilestoneRecord(record, status = () => {}) {
   const touchesArkade = (record.legs || []).some(l => l.fromChainKey === "arkade" || l.toChainKey === "arkade");
   if (touchesArkade) { $("actSwap").click(); return { viaSheet: true }; }
+  // Cross-tab lease (2026-12-03): a manual completion is
+  // still a signing run — it refuses in a tab without the
+  // lease, with the refusal recorded in the journal, and the
+  // other tab's driver carries the leg.
+  const lease = canSignMoney();
+  if (!lease.ok) {
+    recordLeaseRefusal(localStorage, { kind: "milestone-leg", dest: record.legs?.[record.currentLeg]?.toAddress || null, amount: record.legs?.[record.currentLeg]?.fromAmount || null, label: record.label || "Multi-step swap", note: lease.reason });
+    throw new Error(lease.reason);
+  }
   // Pause-on-lock (audit WS2 F6): the run captures the lock
   // generation; if the wallet locks mid-composition, the
   // runner parks before its next signature.
   const epoch = lockEpoch;
-  return completeMilestoneSwap(wallet, record.id, status, { storage: localStorage, onApprove: recordEvmApprovalGfb, payInvoice: payLnSwapInvoice, arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec), shouldStop: () => lockEpoch !== epoch });
+  return completeMilestoneSwap(wallet, record.id, status, { storage: localStorage, onApprove: recordEvmApprovalGfb, payInvoice: payLnSwapInvoice, arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec), shouldStop: () => lockEpoch !== epoch, tabId: TAB_ID });
 }
 
 let homeMilestonePaintSeq = 0;
@@ -14971,7 +15055,7 @@ async function paintHomeMilestoneSwaps() {
         homeMilestoneBusy = true;
         st.textContent = "Finishing your swap…";
         try {
-          const out = await completeGasFallbackSwap(wallet, r.id, (t) => { st.textContent = t; }, { storage: localStorage, onApprove: recordEvmApprovalGfb });
+          const out = await completeGasFallbackSwap(wallet, r.id, (t) => { st.textContent = t; }, { storage: localStorage, onApprove: recordEvmApprovalGfb, tabId: TAB_ID });
           if (out?.holdsNative) { homeGfbNotes.set(r.id, "Landed as gas money — nothing more to swap."); st.textContent = homeGfbNotes.get(r.id); }
           else { homeGfbNotes.delete(r.id); toast("Swap complete ✓"); rescanAfterActivity(); }
         } catch (e) { try { console.warn("[fluid] raw failure:", e); } catch { /* never break the home screen */ } homeGfbNotes.set(r.id, humanizeTxError(e)); st.textContent = homeGfbNotes.get(r.id); }
@@ -15752,6 +15836,7 @@ function clearSensitiveFields() {
 let lockEpoch = 0;
 function lockWallet() {
   lockEpoch++;
+  releaseTabLeaseNow(); // the lease dies with the session: another tab may take it, and this tab re-acquires on unlock
   // A lock must never leave a composed sheet painted over the
   // lock screen (audit P1-14): the sheet overlay outlives the
   // gate paint, so a recipient + amount stayed legible above the
@@ -15777,6 +15862,127 @@ $("lockBtn").onclick = lockWallet;
 $("gameModeBtn").onclick = () => gameSetMode(!gameModeOn);
 const hdrLockBtn = $("hdrLockBtn"); // §4.1 header lock — same handler as More's lock row
 if (hdrLockBtn) hdrLockBtn.onclick = lockWallet;
+
+// ---------- cross-tab lease (Manasseh audit, 2026-11-23) ----------
+// Exactly ONE tab holds "the active wallet" at a time. The id is
+// minted once per page load — every tab gets its own, so two tabs
+// can never share an owner. The lease is acquired on entering the
+// app (refreshGate), heartbeated while unlocked, and released on
+// lock and on page hide. A tab that does NOT hold it does not
+// sign or broadcast: the drivers and the confirm handlers refuse
+// before signing (canSignMoney), and the refusal is recorded in
+// the intent journal. The lease is a coarse gate — the per-intent
+// journal claim in wallet-core is the hard guard — so a lease
+// that cannot be read (degraded storage) falls back to
+// single-tab behaviour with the reason shown, never to a
+// locked-out wallet. A lone tab always holds the lease.
+const TAB_ID = (() => {
+  try { if (typeof crypto?.randomUUID === "function") return crypto.randomUUID(); } catch { /* fall through */ }
+  return "tab-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e9).toString(36);
+})();
+let tabLeaseHeld = false, tabLeaseDegraded = false, tabLeaseHolder = null, tabLeaseAcquirePending = false, tabLeaseTimer = null;
+function tabLeaseNoteText() {
+  if (tabLeaseDegraded) return tabLeaseSentence({ degraded: true });
+  if (tabLeaseHolder && tabLeaseHolder !== TAB_ID) return tabLeaseSentence({ heldByOther: true });
+  return "";
+}
+function paintTabLeaseNote() {
+  const el = $("tabLeaseNote");
+  if (!el) return;
+  const text = tabLeaseNoteText();
+  el.textContent = text;
+  show("tabLeaseNote", !!text);
+  // Money-moving controls present as disabled while another
+  // tab is active — the note above says why, and the click
+  // handlers refuse anyway (defence in depth, not the gate).
+  const held = canSignMoney().ok;
+  for (const id of ["actSend", "actSwap", "actBuy", "actCash"]) {
+    const b = $(id);
+    if (b) { b.disabled = !held; b.title = held ? "" : "Another Fluid tab is active — money moves happen there."; }
+  }
+}
+/** Whether this tab may sign or broadcast right now. False
+ *  ONLY when another live tab is known to hold the lease.
+ *  A lease still being acquired, a degraded store, and a lone
+ *  tab all read as allowed — the per-intent journal claim is
+ *  the guard that catches the race the lease cannot see. */
+function canSignMoney() {
+  if (tabLeaseDegraded) return { ok: true, degraded: true };
+  if (tabLeaseHolder && tabLeaseHolder !== TAB_ID) return { ok: false, reason: "Another Fluid tab is active — money moves happen there. Close it or finish the move there." };
+  return { ok: true };
+}
+async function acquireTabLeaseNow() {
+  if (tabLeaseHeld || tabLeaseAcquirePending || !wallet) return;
+  tabLeaseAcquirePending = true;
+  try {
+    const res = await acquireTabLease(localStorage, TAB_ID);
+    tabLeaseDegraded = !!res.degraded;
+    tabLeaseHeld = !!res.held;
+    tabLeaseHolder = res.held ? TAB_ID : (res.holder || tabLeaseHolder);
+    if (res.degraded) {
+      // Recorded, not just shown: a degraded lease means this
+      // tab is acting alone on a guess, and the user should be
+      // able to see that it happened.
+      try {
+        const entry = createIntentJournalEntry(localStorage, {
+          kind: "system", label: "Tab lease check",
+          note: "Fluid couldn't check whether another tab is active (" + (res.reason || "storage unavailable") + ") — this tab is acting alone.",
+        });
+        transitionIntentJournalEntry(localStorage, entry.id, "fail", { failure: "The tab-lease store was unavailable — this tab acted alone." });
+      } catch { /* the journal is a record, never a blocker */ }
+    }
+  } catch { tabLeaseDegraded = true; }
+  finally { tabLeaseAcquirePending = false; }
+  if (!tabLeaseTimer) {
+    tabLeaseTimer = setInterval(() => {
+      if (!wallet) return;
+      if (tabLeaseHeld && !heartbeatTabLease(localStorage, TAB_ID)) { tabLeaseHeld = false; tabLeaseHolder = null; acquireTabLeaseNow().catch(() => {}); }
+      // A tab without the lease retries on the same tick:
+      // when the holder closes, locks, or goes idle, the
+      // lease frees and an open tab takes it within ~10s —
+      // otherwise a tab that opened second would stay a
+      // bystander forever. The acquire refuses while a live
+      // lease exists, so the retry never steals.
+      else if (!tabLeaseHeld) acquireTabLeaseNow().catch(() => {});
+      paintTabLeaseNote();
+    }, TAB_LEASE_HEARTBEAT_MS);
+  }
+  paintTabLeaseNote();
+}
+function releaseTabLeaseNow() {
+  try { releaseTabLease(localStorage, TAB_ID); } catch { /* release is best-effort */ }
+  tabLeaseHeld = false; tabLeaseHolder = null;
+  paintTabLeaseNote();
+}
+addEventListener("pagehide", () => releaseTabLeaseNow());
+
+/** Journal a send attempt: the entry is written BEFORE the
+ *  executor runs (the reviewed amount and destination),
+ *  claimed under this tab, and settled by the caller with the
+ *  broadcast hash — or failed with the plain reason. A
+ *  journal failure never blocks a send (the history entry
+ *  remains the fallback record); it only means the attempt
+ *  is invisible in the journal. */
+function journalSendStart(pending) {
+  try {
+    const entry = createIntentJournalEntry(localStorage, {
+      kind: "send", sourceId: null,
+      dest: pending?.to || null, amount: pending?.amount || null,
+      route: pending?.ramp ? "ramp" : "send",
+      label: `Send ${pending?.symbol || ""}`.trim() || "Send",
+    });
+    transitionIntentJournalEntry(localStorage, entry.id, "claim");
+    return entry;
+  } catch { return null; }
+}
+function journalSendBroadcast(entry, tx) {
+  if (!entry) return;
+  try { transitionIntentJournalEntry(localStorage, entry.id, "broadcast", { txids: tx?.hash ? [tx.hash] : [] }); } catch { /* the journal never blocks a send */ }
+}
+function journalSendFailed(entry, e) {
+  if (!entry) return;
+  try { transitionIntentJournalEntry(localStorage, entry.id, "fail", { failure: humanizeTxError(e) }); } catch { /* as above */ }
+}
 
 // ---------- auto-lock ----------
 // Keys live only in memory while unlocked. After 5 minutes without

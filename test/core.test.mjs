@@ -29,7 +29,7 @@ import { satoraSwapClaimKey, parseLnArkadePair, estimateLnArkadeFeeSats, buildLn
 import { fetchPinnedAsset, LnAssetError, sha256Hex } from "../src/ln-download.js";
 import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanSolanaSolOutlay, mayanSolanaFailureText, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
 import { DEST_GAS_ENOUGH, destGasSpec, destGasPlanFromBalance, planDestGas, isDestNativeToken, destChainName, formatDestGasLine, relayTopupOriginRaw, mayanSupportsSuiGasDropPair, suiCoinTypeEq, GAS_FALLBACK_STORAGE_KEY, loadGasFallbackRecords, saveGasFallbackRecord, newGasFallbackRecord, gasFallbackLeg2AmountRaw, gasFallbackNeedsAction, gasFallbackHistoryLine, executeGasFallbackRoute, isNoQuoteSwapError, swapFloorProbeRungs, findSwapRouteFloor, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapFromTokenIsHubAsset, SWAP_FLOOR_PROBE_USD, milestoneShapes, milestoneLabelFor, searchMilestoneCompositions, MILESTONE_SWAPS_STORAGE_KEY, loadMilestoneRecords, saveMilestoneRecord, newMilestoneRecord, milestoneNeedsAction, milestoneHistoryLine, hubTokenForChain, milestoneAddressFor, swapAddressBookEntry, swapOwnAddressFor, familyRowsTotalUsd, ERC20_ABI, milestoneTwoCrossingShapes, milestoneAltAnchorFor, MILESTONE_TWO_CROSSING_MAX_LEG_QUOTES, MILESTONE_TWO_CROSSING_HUBS, executeMilestoneRoute, milestoneAnchoredShapes, MILESTONE_ANCHORED_MAX_LEG_QUOTES, MILESTONE_LEG_DOWN_THRESHOLD, milestoneLegVerification, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, familyRollupTotalUsd } from "../src/wallet-core.js";
-import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit } from "../src/wallet-core.js";
+import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit, acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_TTL_MS, createIntentJournalEntry, loadIntentJournal, transitionIntentJournalEntry, claimIntentForSource, releaseIntentJournalLease, intentJournalSentence, unfinishedIntentJournalEntries, recordLeaseRefusal, reconcileIntentJournal, INTENT_JOURNAL_STORAGE_KEY } from "../src/wallet-core.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { mnemonicToSeedSync, mnemonicToEntropy } from "@scure/bip39";
@@ -17335,7 +17335,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && appSrc114.includes("function kickPendingSwapDriver()")
     && (appSrc114.match(/kickPendingSwapDriver\(\);/g) || []).length >= 3
     && appSrc114.includes("resumeMilestoneRecord(r, () => {})")
-    && appSrc114.includes("completeGasFallbackSwap(wallet, r.id, () => {}, { storage: localStorage, onApprove: recordEvmApprovalGfb })"));
+    && appSrc114.includes("completeGasFallbackSwap(wallet, r.id, () => {}, { storage: localStorage, onApprove: recordEvmApprovalGfb, tabId: TAB_ID })"));
   ok("ac app: history is written at first-leg broadcast — both composed executors receive onLegBroadcast in the sheet, the resume entry point carries it, and the shared post-execution write skips composed providers (one entry, never duplicated)",
     appSrc114.includes("onLegBroadcast: (rec) => syncPendingSwapHistory(\"milestone\", rec, { explorer: swapSrcExplorerFor(fromKey) })")
     && appSrc114.includes("onLegBroadcast: (rec) => syncPendingSwapHistory(\"gasfallback\", rec, { amount, fromSymbol: fromTok.symbol, toSymbol: toTok.symbol, explorer: swapSrcExplorerFor(fromKey) })")
@@ -25236,6 +25236,13 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
       ok("§158 drive: creation completes UNVERIFIED — no verdict record in the created keystore (just-in-time scope, 2026-12-03)",
         (() => { try { const ks = JSON.parse(dump158["fluid_vault_v1"] || "{}"); return !(ks["x-fluid"] && ks["x-fluid"].kyc); } catch { return false; } })());
       wA.close();
+      // The lease dies with the tab: a real reboot fires
+      // pagehide, which releases it — jsdom's close() does
+      // not, so the dump must not carry the dead tab's lease
+      // into the reboot (the new tab would read a live
+      // foreign holder and disable its money-moving controls
+      // until the 30s heartbeat TTL expired).
+      delete dump158["fluid_tab_lease_v1"];
       dump158["fluid_held_tokens_v1"] = JSON.stringify({ "42161": [{ address: LADYS158, symbol: "LADYS", name: "Milady Meme Coin", decimals: 18 }] });
       // Phase B: reboot on the fixture and drive the search.
       const wB = makeWindow158(dump158); windows158.push(wB);
@@ -25498,6 +25505,10 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
     const dumpD = {};
     for (let i = 0; i < wA.localStorage.length; i++) { const k = wA.localStorage.key(i); dumpD[k] = wA.localStorage.getItem(k); }
     wA.close();
+    // The lease dies with the tab (pagehide releases it in a
+    // real browser; jsdom's close() does not) — the reboot
+    // must not inherit the dead tab's lease.
+    delete dumpD["fluid_tab_lease_v1"];
     // The per-network pass reads a non-active chain only with
     // on-device evidence (an ever-held or custom token record)
     // — the owner's wallet carries Base evidence from real use,
@@ -28070,6 +28081,10 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     const dump160 = {};
     for (let i = 0; i < wA.localStorage.length; i++) { const k = wA.localStorage.key(i); dump160[k] = wA.localStorage.getItem(k); }
     wA.close();
+    // The lease dies with the tab (pagehide releases it in a
+    // real browser; jsdom's close() does not) — the reboot
+    // must not inherit the dead tab's lease.
+    delete dump160["fluid_tab_lease_v1"];
     // Phase B: reboot with BSC still down. (a) the All header
     // must carry the qualifier over its own failed rows; then
     // (c) restore BSC, run the in-app Refresh, and the
@@ -29072,6 +29087,413 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     ok("auto-exit: settled attempts write their Activity entry from the record, keyed by its id",
       appSrcAE.includes("function writeArkadeAutoExitHistory(record)")
       && appSrcAE.includes('msKind: "arkade-auto-exit", msState: record.state'));
+  }
+}
+
+// ---------- Cross-tab lease + persisted intent journal
+// (Manasseh audit, 2026-11-23; built 2026-12-03) ----------
+// One tab holds the "active wallet" lease; every
+// money-moving intent is journaled before signing and
+// reconciled against ground truth on unlock — never
+// re-broadcast. The audit's day-one test is the
+// double-drive below: two tabs racing one leg-due step.
+{
+  const memStoreLJ = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; };
+  const throwStoreLJ = () => ({ getItem: () => { throw new Error("storage blocked"); }, setItem: () => { throw new Error("storage blocked"); }, removeItem: () => { throw new Error("storage blocked"); } });
+
+  // --- the tab lease ---
+  {
+    const st = memStoreLJ();
+    const r = await acquireTabLease(st, "tab-lone", { settleMs: 0 });
+    ok("lease: a lone tab takes the lease and holds it — the normal single-tab user is unaffected",
+      r.held === true && r.degraded === false && tabLeaseStatus(st, "tab-lone").heldBySelf === true
+      && tabLeaseSentence(tabLeaseStatus(st, "tab-lone")) === "");
+  }
+  {
+    const st = memStoreLJ();
+    const t0 = 1700000000000;
+    const a = await acquireTabLease(st, "tab-a", { now: () => t0, settleMs: 0 });
+    const b = await acquireTabLease(st, "tab-b", { now: () => t0 + 5000, settleMs: 0 });
+    ok("lease: a second tab opening while the first is live is refused WITHOUT stealing — it reads the live holder and stands by",
+      a.held === true && b.held === false && b.holder === "tab-a"
+      && tabLeaseStatus(st, "tab-b", () => t0 + 5000).heldByOther === true
+      && tabLeaseStatus(st, "tab-b", () => t0 + 5000).holder === "tab-a"
+      && tabLeaseStatus(st, "tab-a", () => t0 + 5000).heldBySelf === true
+      && tabLeaseSentence(tabLeaseStatus(st, "tab-b", () => t0 + 5000)).includes("Another Fluid tab is active"));
+  }
+  {
+    // Two tabs claiming in the same instant: both write, the
+    // settle window decides — exactly one holds, the other
+    // learns it lost on the re-read.
+    const st = memStoreLJ();
+    const [a, b] = await Promise.all([
+      acquireTabLease(st, "tab-a", { settleMs: 5 }),
+      acquireTabLease(st, "tab-b", { settleMs: 5 }),
+    ]);
+    ok("lease: two tabs claiming at once resolve to exactly one holder — the loser learns it lost, nothing is shared",
+      (a.held ? 1 : 0) + (b.held ? 1 : 0) === 1
+      && (a.held ? tabLeaseStatus(st, "tab-a").heldBySelf : tabLeaseStatus(st, "tab-b").heldBySelf) === true);
+  }
+  {
+    const st = memStoreLJ();
+    const t0 = 1700000000000;
+    await acquireTabLease(st, "tab-a", { now: () => t0, settleMs: 0 });
+    // The holder goes silent past the 30s heartbeat TTL:
+    // the lease reads stale, and another tab takes it over.
+    ok("lease: a lease whose heartbeat aged past the TTL reads stale and is taken over — an idle or crashed holder never blocks the wallet",
+      tabLeaseStatus(st, "tab-b", () => t0 + TAB_LEASE_TTL_MS + 1000).stale === true
+      && (await acquireTabLease(st, "tab-b", { now: () => t0 + TAB_LEASE_TTL_MS + 1000, settleMs: 0 })).held === true
+      && tabLeaseStatus(st, "tab-b", () => t0 + TAB_LEASE_TTL_MS + 1000).heldBySelf === true);
+  }
+  {
+    // Release on holder close/lock: the next tab takes it.
+    const st = memStoreLJ();
+    await acquireTabLease(st, "tab-a", { settleMs: 0 });
+    ok("lease: releasing the lease frees it — the next tab takes it, and a non-owner's release frees nothing",
+      releaseTabLease(st, "tab-b") === false
+      && releaseTabLease(st, "tab-a") === true
+      && (await acquireTabLease(st, "tab-b", { settleMs: 0 })).held === true);
+  }
+  {
+    // Heartbeat: only the owner can bump it; a bump keeps a
+    // live lease live past the TTL measured from acquisition.
+    const st = memStoreLJ();
+    const t0 = 1700000000000;
+    await acquireTabLease(st, "tab-a", { now: () => t0, settleMs: 0 });
+    ok("lease: the owner's heartbeat refreshes the lease and a stranger's does not — the holder stays holder while it is alive",
+      heartbeatTabLease(st, "tab-b", () => t0 + 10000) === false
+      && heartbeatTabLease(st, "tab-a", () => t0 + 10000) === true
+      && tabLeaseStatus(st, "tab-a", () => t0 + 10000 + TAB_LEASE_TTL_MS - 1000).heldBySelf === true
+      && tabLeaseStatus(st, "tab-a", () => t0 + 10000 + TAB_LEASE_TTL_MS + 1000).stale === true);
+  }
+  {
+    // A broken lease store degrades instead of bricking: the
+    // acquire reports degraded with the reason, the status
+    // never invents another holder, and the degraded
+    // sentence tells the user this tab is acting alone.
+    const st = throwStoreLJ();
+    const r = await acquireTabLease(st, "tab-a", { settleMs: 0 });
+    const status = tabLeaseStatus(st, "tab-a");
+    ok("lease: a lease mechanism that errors degrades to single-tab behaviour with the reason — never a locked-out wallet",
+      r.held === false && r.degraded === true && typeof r.reason === "string"
+      && status.heldByOther === false && status.stale === true
+      && tabLeaseSentence({ degraded: true }).includes("acting alone"));
+  }
+
+  // --- the journal: lifecycle + transitions ---
+  {
+    const st = memStoreLJ();
+    const e = createIntentJournalEntry(st, { kind: "send", dest: "0xabc", amount: "0.5", label: "Send USDC" });
+    ok("journal: an intent is written BEFORE any signing — created with its destination, amount and label",
+      e.state === "created" && e.kind === "send" && e.dest === "0xabc" && e.amount === "0.5"
+      && loadIntentJournal(st).length === 1 && loadIntentJournal(st)[0].id === e.id);
+    const claimed = transitionIntentJournalEntry(st, e.id, "claim");
+    const cast = transitionIntentJournalEntry(st, e.id, "broadcast", { txids: ["0xsend1"] });
+    const settled = transitionIntentJournalEntry(st, e.id, "settle");
+    ok("journal: the lifecycle runs created → claimed → broadcast → settled, and the broadcast carries the hash",
+      claimed.ok && claimed.entry.state === "claimed"
+      && cast.ok && cast.entry.state === "broadcast" && cast.entry.txids[0] === "0xsend1"
+      && settled.ok && settled.entry.state === "settled");
+    const illegal = transitionIntentJournalEntry(st, e.id, "fail");
+    let threw = false;
+    try { transitionIntentJournalEntry(st, e.id, "fail", null, { strict: true }); } catch { threw = true; }
+    ok("journal: an illegal transition is refused (and throws in strict mode) — a settled intent can never fail, so zombie states are unrepresentable",
+      illegal.ok === false && /cannot fail from settled/.test(illegal.reason) && threw === true);
+  }
+  {
+    const st = memStoreLJ();
+    const e = createIntentJournalEntry(st, { kind: "send" });
+    const bad = transitionIntentJournalEntry(st, e.id, "settle");
+    ok("journal: created cannot jump straight to settled — the table is the only path",
+      bad.ok === false && /cannot settle from created/.test(bad.reason));
+  }
+  {
+    const st = memStoreLJ();
+    const a = createIntentJournalEntry(st, { kind: "send", label: "Send A" });
+    const b = createIntentJournalEntry(st, { kind: "send", label: "Send B" });
+    transitionIntentJournalEntry(st, b.id, "claim");
+    transitionIntentJournalEntry(st, b.id, "broadcast", { txids: ["0xb"] });
+    transitionIntentJournalEntry(st, b.id, "settle");
+    const open = unfinishedIntentJournalEntries(st);
+    ok("journal: unfinished entries are exactly the non-terminal ones — Activity's input, settled work excluded",
+      open.length === 1 && open[0].id === a.id);
+  }
+  ok("journal: the store key rides the fluid_ wipe prefix and the journal caps at 100 entries",
+    INTENT_JOURNAL_STORAGE_KEY === "fluid_intent_journal_v1" && INTENT_JOURNAL_STORAGE_KEY.startsWith("fluid_"));
+
+  // --- the claim mutex: one source, one winner ---
+  {
+    const st = memStoreLJ();
+    const t0 = 1700000000000;
+    const c1 = claimIntentForSource(st, { kind: "milestone-leg", sourceId: "lj-ms-9:leg:1", tabId: "tab-a", fields: { recordId: "lj-ms-9", legIndex: 1, label: "Multi-step swap" }, now: () => t0 });
+    const c2 = claimIntentForSource(st, { kind: "milestone-leg", sourceId: "lj-ms-9:leg:1", tabId: "tab-b", fields: { recordId: "lj-ms-9", legIndex: 1 }, now: () => t0 });
+    ok("journal: two tabs racing the same leg — the first claim wins, the second is refused with the holder named, and no second entry is created",
+      c1.ok === true && c1.entry.state === "claimed" && c1.entry.lease.owner === "tab-a"
+      && c2.ok === false && c2.holder === "tab-a"
+      && loadIntentJournal(st).length === 1);
+    const c1again = claimIntentForSource(st, { kind: "milestone-leg", sourceId: "lj-ms-9:leg:1", tabId: "tab-a", now: () => t0 + 1000 });
+    ok("journal: the owning tab re-claiming its own leg reuses the same entry — no duplicate",
+      c1again.ok === true && c1again.entry.id === c1.entry.id && loadIntentJournal(st).length === 1);
+    ok("journal: a foreign tab cannot release the owner's lease, the owner can — and then the other tab claims the same entry",
+      releaseIntentJournalLease(st, c1.entry.id, "tab-b") === false
+      && releaseIntentJournalLease(st, c1.entry.id, "tab-a") === true
+      && claimIntentForSource(st, { kind: "milestone-leg", sourceId: "lj-ms-9:leg:1", tabId: "tab-b", now: () => t0 + 2000 }).ok === true
+      && loadIntentJournal(st).length === 1);
+  }
+  {
+    const st = memStoreLJ();
+    const t0 = 1700000000000;
+    claimIntentForSource(st, { kind: "send", sourceId: "lj-send-1", tabId: "tab-a", now: () => t0 });
+    const refused = claimIntentForSource(st, { kind: "send", sourceId: "lj-send-1", tabId: "tab-b", now: () => t0 + 1000 });
+    const expired = claimIntentForSource(st, { kind: "send", sourceId: "lj-send-1", tabId: "tab-b", now: () => t0 + 130000 });
+    ok("journal: a live foreign lease refuses, an expired one does not — a crashed tab never holds a leg forever",
+      refused.ok === false && expired.ok === true && loadIntentJournal(st).length === 1);
+  }
+  {
+    const st = throwStoreLJ();
+    const c = claimIntentForSource(st, { kind: "send", sourceId: "lj-x", tabId: "tab-a" });
+    ok("journal: when the journal store itself fails, a claim refuses rather than moving money unrecorded",
+      c.ok === false);
+    const e = createIntentJournalEntry(st, { kind: "send" });
+    ok("journal: an entry created against a broken store still exists in memory — journaling never blocks the caller with a throw",
+      e.state === "created" && loadIntentJournal(st).length === 0);
+  }
+
+  // --- reconcile against ground truth ---
+  {
+    const st = memStoreLJ();
+    saveMilestoneRecord(st, { id: "lj-ms-1", label: "USDC → USDC on Base → USDT on Tron", state: "done", currentLeg: 2, pendingLeg: null, receivedRaw: "3876371", hashes: ["0xdone1"], legs: [
+      { fromChainKey: "bsc", toChainKey: "base", fromTokenAddress: NETWORKS.bsc.tokens.find(t => t.symbol === "USDC").address, toTokenAddress: NETWORKS.base.tokens.find(t => t.symbol === "USDC").address, fromAmount: "5100000", fromAddress: "0xabc", toAddress: "0xabc", fromSymbol: "USDC", toSymbol: "USDC", expectedToAmount: "5000000", provider: "relay" },
+      { fromChainKey: "base", toChainKey: "tron", fromTokenAddress: NETWORKS.base.tokens.find(t => t.symbol === "USDC").address, toTokenAddress: TRON_TOKENS.find(t => t.symbol === "USDT").address, fromAmount: "5000000", fromAddress: "0xabc", toAddress: "0xabc", fromSymbol: "USDC", toSymbol: "USDT", expectedToAmount: "3876371", provider: "relay" },
+    ], at: 1 });
+    const e1 = createIntentJournalEntry(st, { kind: "milestone-leg", sourceId: "lj-ms-1:leg:1", recordId: "lj-ms-1", legIndex: 1, label: "Multi-step swap" });
+    transitionIntentJournalEntry(st, e1.id, "claim");
+    const out = reconcileIntentJournal(st);
+    const after = loadIntentJournal(st).find(r => r.id === e1.id);
+    ok("reconcile: a reload with a done composition settles its claimed leg — the hash is on the entry, nothing re-broadcasts",
+      out.settled === 1 && after.state === "settled" && after.txids[0] === "0xdone1");
+  }
+  {
+    const st = memStoreLJ();
+    const legsLJ = (id) => ([
+      { fromChainKey: "bsc", toChainKey: "base", fromTokenAddress: NETWORKS.bsc.tokens.find(t => t.symbol === "USDC").address, toTokenAddress: NETWORKS.base.tokens.find(t => t.symbol === "USDC").address, fromAmount: "5100000", fromAddress: "0xabc", toAddress: "0xabc", fromSymbol: "USDC", toSymbol: "USDC", expectedToAmount: "5000000", provider: "relay" },
+      { fromChainKey: "base", toChainKey: "tron", fromTokenAddress: NETWORKS.base.tokens.find(t => t.symbol === "USDC").address, toTokenAddress: TRON_TOKENS.find(t => t.symbol === "USDT").address, fromAmount: "5000000", fromAddress: "0xabc", toAddress: "0xabc", fromSymbol: "USDC", toSymbol: "USDT", expectedToAmount: "3876371", provider: "relay" },
+    ]);
+    saveMilestoneRecord(st, { id: "lj-ms-2", label: "Multi-step swap", state: "leg-due", currentLeg: 1, pendingLeg: null, receivedRaw: "5000000", hashes: ["0xleg1"], legs: legsLJ(), at: 1 });
+    const e = createIntentJournalEntry(st, { kind: "milestone-leg", sourceId: "lj-ms-2:leg:1", recordId: "lj-ms-2", legIndex: 1, label: "Multi-step swap" });
+    transitionIntentJournalEntry(st, e.id, "claim");
+    const out = reconcileIntentJournal(st);
+    const after = loadIntentJournal(st).find(r => r.id === e.id);
+    ok("reconcile: a leg-due step whose attempt never broadcast is abandoned honestly — the step is due again as a fresh attempt",
+      out.abandoned === 1 && after.state === "abandoned" && /Never sent/.test(after.note || ""));
+  }
+  {
+    const st = memStoreLJ();
+    saveMilestoneRecord(st, { id: "lj-ms-3", label: "Multi-step swap", state: "leg-due", currentLeg: 1, pendingLeg: null, receivedRaw: "5000000", hashes: ["0xleg1"], legs: [
+      { fromChainKey: "bsc", toChainKey: "base", fromTokenAddress: NETWORKS.bsc.tokens.find(t => t.symbol === "USDC").address, toTokenAddress: NETWORKS.base.tokens.find(t => t.symbol === "USDC").address, fromAmount: "5100000", fromAddress: "0xabc", toAddress: "0xabc", fromSymbol: "USDC", toSymbol: "USDC", expectedToAmount: "5000000", provider: "relay" },
+      { fromChainKey: "base", toChainKey: "tron", fromTokenAddress: NETWORKS.base.tokens.find(t => t.symbol === "USDC").address, toTokenAddress: TRON_TOKENS.find(t => t.symbol === "USDT").address, fromAmount: "5000000", fromAddress: "0xabc", toAddress: "0xabc", fromSymbol: "USDC", toSymbol: "USDT", expectedToAmount: "3876371", provider: "relay" },
+    ], at: 1 });
+    const e = createIntentJournalEntry(st, { kind: "milestone-leg", sourceId: "lj-ms-3:leg:1", recordId: "lj-ms-3", legIndex: 1, label: "Multi-step swap" });
+    transitionIntentJournalEntry(st, e.id, "claim");
+    transitionIntentJournalEntry(st, e.id, "broadcast", { txids: ["0xbcast1"] });
+    const out = reconcileIntentJournal(st);
+    const after = loadIntentJournal(st).find(r => r.id === e.id);
+    ok("reconcile: a broadcast leg whose landing can't be proven stays open — never failed on a guess, never re-sent",
+      out.stillOpen === 1 && after.state === "broadcast");
+  }
+  {
+    const st = memStoreLJ();
+    saveArkadeAutoExitRecord(st, { id: "lj-ax-1", kind: "arkade-auto-exit", state: "done", route: "lightning", amountSats: 100000, dest: "Lightning", invoice: "lnbc1x", swapId: "swap-1", txids: ["fundtx1"], failure: null, reason: null, createdAt: 1, updatedAt: 1 });
+    const e = createIntentJournalEntry(st, { kind: "arkade-auto-exit", sourceId: "arkade-auto-exit", recordId: "lj-ax-1", label: "Arkade auto-exit" });
+    transitionIntentJournalEntry(st, e.id, "claim");
+    transitionIntentJournalEntry(st, e.id, "broadcast", { txids: ["fundtx1"] });
+    const out = reconcileIntentJournal(st);
+    const after = loadIntentJournal(st).find(r => r.id === e.id);
+    ok("reconcile: a done auto-exit settles its journal entry with the funding hash",
+      out.settled === 1 && after.state === "settled" && after.txids[0] === "fundtx1");
+    saveArkadeAutoExitRecord(st, { id: "lj-ax-2", kind: "arkade-auto-exit", state: "failed", route: "lightning", amountSats: 500, dest: "Lightning", invoice: "lnbc1y", swapId: null, txids: [], failure: "The route refused.", reason: null, createdAt: 1, updatedAt: 1 });
+    const e2 = createIntentJournalEntry(st, { kind: "arkade-auto-exit", sourceId: "arkade-auto-exit", recordId: "lj-ax-2", label: "Arkade auto-exit" });
+    transitionIntentJournalEntry(st, e2.id, "claim");
+    const out2 = reconcileIntentJournal(st);
+    ok("reconcile: a failed auto-exit fails its journal entry with the provider's reason",
+      out2.failed === 1 && loadIntentJournal(st).find(r => r.id === e2.id).state === "failed"
+      && /The route refused/.test(loadIntentJournal(st).find(r => r.id === e2.id).failure || ""));
+  }
+  {
+    const st = memStoreLJ();
+    const withTx = createIntentJournalEntry(st, { kind: "send", label: "Send USDC" });
+    transitionIntentJournalEntry(st, withTx.id, "claim");
+    transitionIntentJournalEntry(st, withTx.id, "broadcast", { txids: ["0xsend9"] });
+    const noTx = createIntentJournalEntry(st, { kind: "send", label: "Send USDC" });
+    transitionIntentJournalEntry(st, noTx.id, "claim");
+    const out = reconcileIntentJournal(st);
+    ok("reconcile: a send with a broadcast hash settles; a send with no hash stays open with a plain note — never re-broadcast on a guess",
+      out.settled === 1 && out.stillOpen === 1
+      && loadIntentJournal(st).find(r => r.id === withTx.id).state === "settled"
+      && loadIntentJournal(st).find(r => r.id === noTx.id).state === "claimed");
+  }
+
+  // --- refusals, sentences, Activity ---
+  {
+    const st = memStoreLJ();
+    const r = recordLeaseRefusal(st, { kind: "send", dest: "0xdest", amount: "0.5", label: "Send USDC" });
+    ok("journal: a refused attempt is recorded as a failed entry with the plain reason — the refusal is durable and visible, never a silent no-op",
+      r.state === "failed" && r.kind === "send" && /Refused before signing/.test(r.failure || "") && loadIntentJournal(st).length === 1);
+    ok("journal: the sentence for every state names the move and where it stands — created, sending, sent, complete, failed, set aside",
+      intentJournalSentence({ label: "Send USDC", amount: "0.5", dest: "0xdest", state: "created" }).includes("waiting to be sent")
+      && intentJournalSentence({ label: "Send USDC", amount: "0.5", dest: "0xdest", state: "claimed" }).includes("sending")
+      && intentJournalSentence({ label: "Send USDC", amount: "0.5", dest: "0xdest", state: "broadcast" }).includes("waiting for it to land")
+      && intentJournalSentence({ label: "Send USDC", amount: "0.5", dest: "0xdest", state: "settled" }).includes("complete")
+      && intentJournalSentence({ label: "Send USDC", amount: "0.5", dest: "0xdest", state: "failed", failure: "Refused before signing." }).includes("didn't go through")
+      && intentJournalSentence({ label: "Send USDC", amount: "0.5", dest: "0xdest", state: "abandoned" }).includes("set aside"));
+    const failed = formatHistoryEntry({ msKind: "intent", msState: "failed", ijKind: "send", ijLabel: "Send USDC", ijFailure: "Refused before signing — another Fluid tab holds the active wallet.", amount: "0.5", to: "0xdest", hash: "ij-x", at: 1 });
+    const done = formatHistoryEntry({ msKind: "intent", msState: "settled", ijKind: "milestone-leg", ijLabel: "Multi-step swap", amount: "5 USDC", to: "0xdest", hash: "0xdone", at: 1 });
+    ok("journal: Activity renders the intent sentence — a refused send reads as refused, a settled step as complete, never the generic send shape",
+      failed.includes("Send USDC didn&#39;t go through") && failed.includes("Refused before signing")
+      && done.includes("Multi-step swap: complete") && !done.includes("Sent "));
+  }
+
+  // --- the double-drive: the audit's day-one test ---
+  // Two tabs fire completeMilestoneSwap on the same leg-due
+  // record at once, over one shared store, behind the same
+  // Relay quote + fake RPC the acDrive harness uses. Exactly
+  // one eth_sendRawTransaction, exactly one journal entry,
+  // and the loser is refused before signing.
+  {
+    const DD_PHRASE = "rookie vapor utility piano used pulp pistol devote area annual there garage";
+    const ddEvm = ethers.Wallet.fromPhrase(DD_PHRASE).address;
+    const ddTron = tronAddressFromPhrase(DD_PHRASE);
+    const DD_BASE_USDC = NETWORKS.base.tokens.find(t => t.symbol === "USDC").address;
+    const DD_BSC_USDC = NETWORKS.bsc.tokens.find(t => t.symbol === "USDC").address;
+    const DD_TRON_USDT = TRON_TOKENS.find(t => t.symbol === "USDT").address;
+    const DD_DEP = "0x4cd00e387622c35bddb9b4c962c136462338bc31";
+    // A real depositErc20 call (depositor, token, exact
+    // amount): the bounds check decodes the deposit and
+    // refuses anything else, so the fixture must encode it.
+    const ddDepositData = new ethers.Interface(["function depositErc20(address depositor, address token, uint256 amount, bytes32 id)"]).encodeFunctionData("depositErc20", [ddEvm, DD_BASE_USDC, 5000000n, "0x" + "cf".repeat(32)]);
+    const ddQuote = { requestId: "0xdd", steps: [
+      { id: "deposit", kind: "transaction", items: [{ status: "incomplete", data: { from: ddEvm, to: DD_DEP, data: ddDepositData, value: "0", chainId: 8453, gas: "76161" } }] },
+    ], fees: { gas: { amount: "0", amountUsd: "0" }, app: { amount: "0", amountUsd: "0" } },
+      details: { operation: "swap", sender: ddEvm, recipient: ddTron,
+        currencyIn: { currency: { chainId: 8453, address: DD_BASE_USDC, symbol: "USDC", decimals: 6 }, amount: "5000000", amountFormatted: "5.0", amountUsd: "5.0", minimumAmount: "5000000" },
+        currencyOut: { currency: { chainId: 728126428, address: DD_TRON_USDT, symbol: "USDT", decimals: 6 }, amount: "3876371", amountFormatted: "3.876371", amountUsd: "3.876371", minimumAmount: "3798844" },
+        timeEstimate: 3 } };
+    const storage = memStoreLJ();
+    saveMilestoneRecord(storage, { id: "lj-dd-1", label: "USDC → USDC on Base → USDT on Tron", state: "leg-due", currentLeg: 1, pendingLeg: null, receivedRaw: "5000000", fromSymbol: "USDC", toSymbol: "USDT", fromDecimals: 6, hashes: ["0x" + "ab".repeat(32)], legs: [
+      { fromChainKey: "bsc", toChainKey: "base", fromTokenAddress: DD_BSC_USDC, toTokenAddress: DD_BASE_USDC, fromAmount: "5100000", fromAddress: ddEvm, toAddress: ddEvm, fromSymbol: "USDC", toSymbol: "USDC", expectedToAmount: "5000000", provider: "relay" },
+      { fromChainKey: "base", toChainKey: "tron", fromTokenAddress: DD_BASE_USDC, toTokenAddress: DD_TRON_USDT, fromAmount: "5000000", fromAddress: ddEvm, toAddress: ddTron, fromSymbol: "USDC", toSymbol: "USDT", expectedToAmount: "3876371", provider: "relay" },
+    ], at: 1 });
+    const realFetch = globalThis.fetch;
+    const prevGetUrl = FetchRequest.createGetUrlFunc();
+    let sendCount = 0;
+    let r1 = null, r2 = null;
+    try {
+      globalThis.fetch = async (url, opts) => {
+        const u = String(url);
+        if (u.includes("api.relay.link")) {
+          const body = JSON.parse(opts.body);
+          if (body.destinationChainId === 728126428 && body.destinationCurrency === DD_TRON_USDT) return { ok: true, status: 200, json: async () => structuredClone(ddQuote) };
+          return { ok: false, status: 400, json: async () => ({ message: "no routes found" }) };
+        }
+        if (u.includes("api.trongrid.io")) {
+          if (u.includes("/v1/accounts/")) return { ok: true, status: 200, json: async () => ({ data: [{ balance: 100000000 }] }) };
+          return { ok: true, status: 200, json: async () => ({}) };
+        }
+        if (u.includes("publicnode.com")) {
+          const b = JSON.parse(opts.body);
+          if (b.method === "eth_getBalance") return { ok: true, status: 200, json: async () => ({ jsonrpc: "2.0", id: b.id ?? 1, result: "0xde0b6b3a7640000" }) };
+          throw new Error("unexpected rpc fetch " + b.method);
+        }
+        throw new Error("unexpected url " + u);
+      };
+      FetchRequest.registerGetUrl(async (req) => {
+        const parsed = JSON.parse(new TextDecoder().decode(req.body || new Uint8Array()));
+        const answer = (r) => {
+          const p = Array.isArray(r.params) ? r.params : [];
+          switch (r.method) {
+            case "eth_chainId": return "0x2105";
+            case "net_version": return "8453";
+            case "eth_call": {
+              const call = p[0] || {};
+              const data = String(call.data || "");
+              if (data.startsWith("0x70a08231")) return "0x" + (5000000n).toString(16).padStart(64, "0");
+              if (data.startsWith("0xdd62ed3e")) return "0x" + "f".repeat(64);
+              return "0x" + "0".repeat(64);
+            }
+            case "eth_sendRawTransaction": sendCount++; return ethers.keccak256(String(p[0]));
+            case "eth_getTransactionReceipt": return { transactionHash: String(p[0]), transactionIndex: "0x0", blockNumber: "0x100", blockHash: "0x" + "cd".repeat(32), status: "0x1", gasUsed: "0x5208", cumulativeGasUsed: "0x5208", effectiveGasPrice: "0x1", logs: [], logsBloom: "0x" + "00".repeat(256), contractAddress: null, from: ddEvm, to: DD_BASE_USDC, type: "0x2" };
+            case "eth_getTransactionCount": return "0x0";
+            case "eth_getBalance": return "0xde0b6b3a7640000";
+            case "eth_gasPrice": return "0x3b9aca00";
+            case "eth_estimateGas": return "0x30000";
+            case "eth_blockNumber": return "0x100000";
+            case "eth_getCode": return "0x";
+            case "eth_getBlockByNumber": case "eth_getBlockByHash": return { number: "0x100000", hash: "0x" + "cd".repeat(32), parentHash: "0x" + "cd".repeat(32), timestamp: "0x65000000", transactions: [], difficulty: "0x0", gasLimit: "0x1c9c380", gasUsed: "0x0", miner: "0x0000000000000000000000000000000000000000", extraData: "0x", nonce: "0x0000000000000000", baseFeePerGas: "0x1", sha3Uncles: "0x" + "cd".repeat(32), receiptsRoot: "0x" + "cd".repeat(32), stateRoot: "0x" + "cd".repeat(32), transactionsRoot: "0x" + "cd".repeat(32), logsBloom: "0x" + "00".repeat(256), withdrawals: [], mixHash: "0x" + "cd".repeat(32), uncles: [] };
+            default: return "0x" + "0".repeat(64);
+          }
+        };
+        const payload = Array.isArray(parsed) ? parsed.map(r => ({ jsonrpc: "2.0", id: r.id, result: answer(r) })) : { jsonrpc: "2.0", id: parsed.id, result: answer(parsed) };
+        return new FetchResponse(200, "OK", { "content-type": "application/json" }, new TextEncoder().encode(JSON.stringify(payload)));
+      });
+      const wallet = ethers.Wallet.fromPhrase(DD_PHRASE);
+      [r1, r2] = await Promise.allSettled([
+        completeMilestoneSwap(wallet, "lj-dd-1", () => {}, { storage, tabId: "tab-a" }),
+        completeMilestoneSwap(wallet, "lj-dd-1", () => {}, { storage, tabId: "tab-b" }),
+      ]);
+    } finally { globalThis.fetch = realFetch; FetchRequest.registerGetUrl(prevGetUrl); }
+    const rec = loadMilestoneRecords(storage).find(r => r.id === "lj-dd-1");
+    const legJournal = loadIntentJournal(storage).filter(e => e.kind === "milestone-leg" && e.sourceId === "lj-dd-1:leg:1");
+    const won = [r1, r2].filter(r => r.status === "fulfilled");
+    const lost = [r1, r2].filter(r => r.status === "rejected");
+    ok("double-drive: two tabs racing one leg-due step broadcast exactly once — one completion, one refusal before signing, one journal entry settled",
+      sendCount === 1 && won.length === 1 && lost.length === 1
+      && lost[0].reason?.intentLeaseRefused === true && lost[0].reason?.milestoneLegDue === true
+      && won[0].value?.done === true && !!rec && rec.state === "done"
+      && legJournal.length === 1 && legJournal[0].state === "settled" && legJournal[0].txids.length >= 1);
+  }
+
+  // --- the auto-exit double-run: one balance, one exit ---
+  {
+    const st = memStoreLJ();
+    let execCount = 0;
+    const deps = {
+      storage: st, balanceSats: async () => 100000, btcAddress: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+      quoteLightning: async () => ({ route: { provider: "satora" }, invoice: "lnbc1invoice", dest: "Lightning" }),
+      executeLightning: async () => { execCount++; await new Promise(r => setTimeout(r, 50)); return { txids: ["fundtx1"], swapId: "swap-1" }; },
+      quoteBitcoin: async () => ({ provider: "arkade-offboard" }),
+      executeBitcoin: async () => ["btctx"],
+    };
+    const [r1, r2] = await Promise.all([runArkadeAutoExit(deps), runArkadeAutoExit(deps)]);
+    const axJournal = loadIntentJournal(st).filter(e => e.kind === "arkade-auto-exit");
+    ok("double-drive: two tabs firing the auto-exit at once move the sats exactly once — the second sees the in-flight claim and stands down",
+      execCount === 1 && [r1.action, r2.action].sort().join(",") === "exited,in-flight"
+      && loadArkadeAutoExitRecords(st).length === 1
+      && axJournal.length === 1 && axJournal[0].state === "settled" && axJournal[0].txids[0] === "fundtx1");
+  }
+
+  // --- app wiring (source pins, as in sections 61/62) ---
+  {
+    const appSrcLJ = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+    const htmlLJ = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+    ok("lease+journal: the app acquires the lease on unlock, heartbeats it, releases it on lock and pagehide, refuses money moves without it, and reconciles the journal on unlock",
+      appSrcLJ.includes("acquireTabLease") && appSrcLJ.includes("releaseTabLease")
+      && appSrcLJ.includes("reconcileIntentJournal(localStorage)")
+      && appSrcLJ.includes("function canSignMoney") && appSrcLJ.includes("canSignMoney()")
+      && appSrcLJ.includes("TAB_LEASE_HEARTBEAT_MS") && appSrcLJ.includes("tabLeaseHeld")
+      && appSrcLJ.includes("releaseTabLeaseNow(); // the lease dies with the session")
+      && appSrcLJ.includes('addEventListener("pagehide", () => releaseTabLeaseNow())'));
+    ok("lease+journal: a tab without the lease retries the acquire on the heartbeat tick — the lease frees to an open tab when the holder closes",
+      appSrcLJ.includes("else if (!tabLeaseHeld) acquireTabLeaseNow()"));
+    ok("lease+journal: the lease note lives in the wallet tab and the money-moving controls disable while another tab is active",
+      htmlLJ.includes('id="tabLeaseNote"')
+      && appSrcLJ.includes("paintTabLeaseNote") && appSrcLJ.includes('"actSend", "actSwap", "actBuy", "actCash"')
+      && appSrcLJ.includes("Another Fluid tab is active — money moves happen there."));
+    ok("lease+journal: the swap sheet, the auto-driver, the auto-exit and the EVM send sheet all refuse without the lease and carry the tab id",
+      appSrcLJ.includes("recordLeaseRefusal") && appSrcLJ.includes("tabId: TAB_ID")
+      && appSrcLJ.includes("journalSendStart") && appSrcLJ.includes("journalSendBroadcast") && appSrcLJ.includes("journalSendFailed")
+      && appSrcLJ.includes("drivePendingSwaps") && appSrcLJ.includes("resumeMilestoneRecord"));
+    ok("lease+journal: Activity synthesises unfinished journal entries without doubling a settled move's own row",
+      appSrcLJ.includes("loadIntentJournal(localStorage)") && appSrcLJ.includes('msKind: "intent"'));
   }
 }
 

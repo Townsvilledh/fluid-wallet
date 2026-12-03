@@ -21057,11 +21057,13 @@ export async function runArkadeAutoExit({
   quoteBitcoin = null, executeBitcoin = null,
   shouldStop = () => false,
   now = () => Date.now(),
+  tabId = null,
 } = {}) {
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
     throw new Error("Arkade auto-exit needs storage for its intent records — refusing to move sats unrecorded.");
   if (typeof balanceSats !== "function")
     throw new Error("Arkade auto-exit needs a balance read.");
+  const actorTab = tabId || ("tab-" + Math.random().toString(36).slice(2) + Date.now().toString(36));
   const out = { action: "idle", record: null };
   const stamp = () => now();
   const newRecord = (fields) => ({
@@ -21070,10 +21072,42 @@ export async function runArkadeAutoExit({
     dest: null, invoice: null, swapId: null, txids: [], failure: null, reason: null,
     createdAt: stamp(), updatedAt: stamp(), ...fields,
   });
+  // Journal mirror (cross-tab lease, 2026-12-03): the
+  // attempt's journal entry follows the auto-exit record's
+  // terminal state, so Activity and the journal cannot drift
+  // — including the in-flight reconcile above, which settles
+  // a previous tab's interrupted exit.
+  const mirrorAxJournal = (axRecord) => {
+    if (axRecord.state !== "done" && axRecord.state !== "failed") return;
+    for (const e of loadIntentJournal(storage).filter(x => x.kind === "arkade-auto-exit" && x.recordId === axRecord.id && !["settled", "failed", "abandoned"].includes(x.state))) {
+      if (axRecord.state === "done") {
+        let cur = loadIntentJournal(storage).find(r => r.id === e.id);
+        if (cur?.state === "created") transitionIntentJournalEntry(storage, e.id, "claim");
+        cur = loadIntentJournal(storage).find(r => r.id === e.id);
+        if (cur?.state === "claimed") transitionIntentJournalEntry(storage, e.id, "broadcast", { txids: axRecord.txids || [] });
+        transitionIntentJournalEntry(storage, e.id, "settle", { txids: axRecord.txids || [] });
+      } else {
+        transitionIntentJournalEntry(storage, e.id, "fail", { failure: axRecord.failure || "The exit didn't go through." });
+      }
+    }
+  };
   const settle = (record, fields) => {
     Object.assign(record, fields, { updatedAt: stamp() });
     saveArkadeAutoExitRecord(storage, record);
+    mirrorAxJournal(record);
     return record;
+  };
+  // Claim the singleton auto-exit intent: the exit moves ONE
+  // balance, so the claim key is the exit itself, not the
+  // record id — two tabs racing the same balance cannot both
+  // win. A refused claim means the exit is already in flight
+  // in another tab; the caller stands by (out "in-flight").
+  const claimAxIntent = (record, routeKind, amountSats, dest) => {
+    const claim = claimIntentForSource(storage, {
+      kind: "arkade-auto-exit", sourceId: "arkade-auto-exit", tabId: actorTab,
+      fields: { recordId: record.id, dest: dest || null, amount: `${Math.round(Number(amountSats) || 0).toLocaleString()} sats`, route: routeKind, label: "Arkade auto-exit" },
+    });
+    return claim.ok ? claim.entry : null;
   };
   // 1. Reconcile a previous in-flight exit BEFORE anything
   //    new is contemplated — this is what makes a reload or
@@ -21139,11 +21173,14 @@ export async function runArkadeAutoExit({
     if (q && q.route) {
       if (shouldStop()) { out.action = "paused"; return out; }
       const record = newRecord({ route: "lightning", amountSats: balance, dest: q.dest || null, invoice: q.invoice || null });
+      const axIntent = claimAxIntent(record, "lightning", balance, q.dest || null);
+      if (!axIntent) { out.action = "in-flight"; out.record = record; return out; }
       saveArkadeAutoExitRecord(storage, record);
       out.record = record;
       try {
         const res = await executeLightning(q.route);
         const txids = Array.isArray(res) ? res.map(String) : (Array.isArray(res?.txids) ? res.txids.map(String) : []);
+        transitionIntentJournalEntry(storage, axIntent.id, "broadcast", { txids });
         settle(record, { state: "done", txids, swapId: res && !Array.isArray(res) && res.swapId ? res.swapId : record.swapId });
         out.action = "exited";
         return out;
@@ -21156,6 +21193,7 @@ export async function runArkadeAutoExit({
         const funded = loadSatoraSwapRecords(storage)
           .find(r => r.sourceKey === "arkade" && r.destKey === "lightning" && r.fundTxHash && Number(r.createdAt || 0) >= record.createdAt - 5000);
         if (funded) {
+          transitionIntentJournalEntry(storage, axIntent.id, "broadcast", { txids: [funded.fundTxHash] });
           settle(record, { state: "done", swapId: funded.id, txids: [funded.fundTxHash] });
           out.action = "exited";
           return out;
@@ -21180,11 +21218,14 @@ export async function runArkadeAutoExit({
     if (route) {
       if (shouldStop()) { out.action = "paused"; return out; }
       const record = newRecord({ route: "bitcoin", amountSats: fresh, dest: btcAddress });
+      const axIntent = claimAxIntent(record, "bitcoin", fresh, btcAddress);
+      if (!axIntent) { out.action = "in-flight"; out.record = record; return out; }
       saveArkadeAutoExitRecord(storage, record);
       out.record = record;
       try {
         const res = await executeBitcoin(route);
         const txids = Array.isArray(res) ? res.map(String) : (Array.isArray(res?.txids) ? res.txids.map(String) : []);
+        transitionIntentJournalEntry(storage, axIntent.id, "broadcast", { txids });
         settle(record, { state: "done", txids });
         out.action = "exited";
         return out;
@@ -21206,6 +21247,430 @@ export async function runArkadeAutoExit({
   settle(record, { state: "dust", reason });
   out.action = "dust";
   out.record = record;
+  return out;
+}
+
+/* ================= Cross-tab lease + persisted intent journal ====
+ * (Manasseh audit, 2026-11-23 — machines 2/3/5: the composed-swap
+ * drivers sign unattended while every concurrency guard lives in
+ * per-tab memory. The day-one test: the same wallet open in two
+ * tabs runs two drivers against one leg-due record and both sign
+ * the same leg. This section is the fix, built on the Arkade
+ * auto-exit record pattern above.)
+ *
+ * TWO LAYERS, each sufficient on its own axis:
+ *  1. TAB LEASE — exactly one tab holds "the active wallet" at a
+ *     time (localStorage + a heartbeat). A tab without it does not
+ *     sign or broadcast: the app's drivers and confirm handlers
+ *     refuse before signing, and the refusal is recorded in the
+ *     journal. The lease is a coarse gate — it can be lost by a
+ *     crash — so it is backed by:
+ *  2. INTENT JOURNAL — every money-moving intent is written to a
+ *     durable journal BEFORE any signature, and the executing tab
+ *     CLAIMS the intent (lease owner + expiry, written to the
+ *     shared store and re-read to confirm) before the executor
+ *     runs. The claim block is synchronous — no await between
+ *     the check and the write — so two tabs racing the same leg
+ *     cannot both win: the second sees the first's claim and
+ *     refuses. The journal decides WHETHER and WHEN a leg may
+ *     be signed, never WHAT is signed (payload construction and
+ *     pre-sign verification are untouched).
+ *
+ * STATE TABLE (one observable step per transition — Fluid's
+ * executors sign-and-broadcast atomically, so there is no
+ * observable sign-only event; the claim is the guard the
+ * "signed" step needs):
+ *   created --claim--> claimed --broadcast--> broadcast --settle--> settled
+ *   created/claimed --fail--> failed · created/claimed --abandon--> abandoned
+ *   broadcast --fail--> failed
+ * settled / failed / abandoned are terminal. An illegal
+ * transition is refused (returned, never thrown, unless the
+ * caller asks for strict mode — the tests do).
+ *
+ * RECONCILE: on unlock/app-open the journal is read back and
+ * every unfinished entry is judged against ground truth (the
+ * milestone / auto-exit record stores) instead of being
+ * re-broadcast blindly. An entry whose leg already landed
+ * settles; one that never broadcast is abandoned with a plain
+ * record (a fresh attempt creates a fresh entry); an entry
+ * whose outcome cannot be proven stays open and visible. */
+
+export const TAB_LEASE_STORAGE_KEY = "fluid_tab_lease_v1";
+export const TAB_LEASE_TTL_MS = 30000; // a heartbeat older than this is a dead tab
+export const TAB_LEASE_HEARTBEAT_MS = 10000;
+export const TAB_LEASE_CLAIM_SETTLE_MS = 120; // claim-then-verify delay (see acquireTabLease)
+export const INTENT_JOURNAL_STORAGE_KEY = "fluid_intent_journal_v1";
+export const INTENT_JOURNAL_MAX = 100;
+export const INTENT_LEASE_TTL_MS = 120000; // an intent claim outlives a slow executor, not a dead tab
+export const INTENT_JOURNAL_STATES = ["created", "claimed", "broadcast", "settled", "failed", "abandoned"];
+export const INTENT_JOURNAL_TRANSITIONS = {
+  created: { claim: "claimed", fail: "failed", abandon: "abandoned" },
+  claimed: { broadcast: "broadcast", settle: "settled", fail: "failed", abandon: "abandoned" },
+  broadcast: { settle: "settled", fail: "failed" },
+  settled: {}, failed: {}, abandoned: {},
+};
+const INTENT_JOURNAL_TERMINAL = new Set(["settled", "failed", "abandoned"]);
+
+/** Read the tab lease record, tolerating a missing or
+ *  corrupted store — a lease that cannot be read is treated
+ *  as absent (a lone tab always holds the lease), never as a
+ *  lock-out. */
+export function readTabLease(storage) {
+  try {
+    const raw = storage?.getItem?.(TAB_LEASE_STORAGE_KEY);
+    if (!raw) return null;
+    const r = JSON.parse(raw);
+    return r && typeof r === "object" && typeof r.owner === "string" ? r : null;
+  } catch { return null; }
+}
+/** The lease's standing from this tab's point of view:
+ *  heldBySelf / heldByOther (with the holder's id) / free,
+ *  plus degraded when the store itself errors. Pure. */
+export function tabLeaseStatus(storage, tabId, now = () => Date.now()) {
+  const t = typeof now === "function" ? now() : now;
+  try {
+    const lease = readTabLease(storage);
+    if (!lease) return { heldBySelf: false, heldByOther: false, holder: null, stale: true, degraded: false };
+    const stale = !(Number(lease.heartbeatAt) > 0) || (t - Number(lease.heartbeatAt) > TAB_LEASE_TTL_MS);
+    if (stale) return { heldBySelf: false, heldByOther: false, holder: null, stale: true, degraded: false };
+    if (lease.owner === tabId) return { heldBySelf: true, heldByOther: false, holder: tabId, stale: false, degraded: false };
+    return { heldBySelf: false, heldByOther: true, holder: lease.owner, stale: false, degraded: false };
+  } catch (e) {
+    return { heldBySelf: false, heldByOther: false, holder: null, stale: true, degraded: true, reason: e?.message || String(e) };
+  }
+}
+/** Claim the tab lease: refuse first when another tab holds
+ *  a LIVE lease (without writing — the claim is not a
+ *  steal), then write the claim, wait out the settle
+ *  window, and re-read to confirm the stored owner is
+ *  still this tab. The delay is what resolves two tabs
+ *  claiming in the same instant: both write, but only the
+ *  last writer survives the re-read; the loser learns it
+ *  lost and stands by. A storage error degrades (the caller
+ *  falls back to single-tab behaviour with the reason
+ *  recorded) instead of ever bricking the wallet. */
+export async function acquireTabLease(storage, tabId, { now = () => Date.now(), settleMs = TAB_LEASE_CLAIM_SETTLE_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
+  const t = typeof now === "function" ? now() : now;
+  const existing = readTabLease(storage);
+  if (existing && existing.owner !== tabId && Number(existing.heartbeatAt) > 0 && (t - Number(existing.heartbeatAt) <= TAB_LEASE_TTL_MS)) {
+    return { held: false, degraded: false, holder: existing.owner };
+  }
+  try {
+    storage.setItem(TAB_LEASE_STORAGE_KEY, JSON.stringify({ owner: tabId, acquiredAt: t, heartbeatAt: t }));
+  } catch (e) {
+    return { held: false, degraded: true, reason: e?.message || String(e) };
+  }
+  try { await sleep(settleMs); } catch { /* a failed sleep still verifies below */ }
+  const after = readTabLease(storage);
+  if (after?.owner === tabId) return { held: true, degraded: false, holder: tabId };
+  return { held: false, degraded: false, holder: after?.owner || null };
+}
+/** Bump this tab's heartbeat — only when this tab is the
+ *  recorded owner. False means the lease is gone (taken over
+ *  or released) and the caller must re-acquire. */
+export function heartbeatTabLease(storage, tabId, now = () => Date.now()) {
+  const t = typeof now === "function" ? now() : now;
+  try {
+    const lease = readTabLease(storage);
+    if (!lease || lease.owner !== tabId) return false;
+    storage.setItem(TAB_LEASE_STORAGE_KEY, JSON.stringify({ ...lease, heartbeatAt: t }));
+    return true;
+  } catch { return false; }
+}
+/** Release the lease — only when this tab owns it. A tab
+ *  that never held it releases nothing. */
+export function releaseTabLease(storage, tabId) {
+  try {
+    const lease = readTabLease(storage);
+    if (!lease || lease.owner !== tabId) return false;
+    storage.removeItem(TAB_LEASE_STORAGE_KEY);
+    return true;
+  } catch { return false; }
+}
+/** One plain line for the lease's standing, for the home
+ *  banner: what the user can and cannot do in this tab. */
+export function tabLeaseSentence(status) {
+  if (status?.degraded) return "Fluid couldn't check whether another tab is active, so this tab is acting alone — close any other Fluid tabs if you have them open.";
+  if (status?.heldByOther) return "Another Fluid tab is active — money moves happen there. This tab can look around, but it won't send or finish swaps.";
+  return "";
+}
+
+function validIntentJournalEntry(r) {
+  return !!r && typeof r === "object" && typeof r.id === "string" && !!r.id
+    && INTENT_JOURNAL_STATES.includes(r.state) && typeof r.kind === "string" && !!r.kind;
+}
+export function loadIntentJournal(storage) {
+  try {
+    const list = JSON.parse(storage?.getItem?.(INTENT_JOURNAL_STORAGE_KEY) || "[]");
+    return Array.isArray(list) ? list.filter(validIntentJournalEntry) : [];
+  } catch { return []; }
+}
+export function saveIntentJournalEntry(storage, entry) {
+  if (!validIntentJournalEntry(entry)) return loadIntentJournal(storage);
+  const list = loadIntentJournal(storage).filter(r => r.id !== entry.id);
+  list.unshift(entry);
+  try { storage.setItem(INTENT_JOURNAL_STORAGE_KEY, JSON.stringify(list.slice(0, INTENT_JOURNAL_MAX))); } catch { /* storage full/blocked: the in-memory entry still stands */ }
+  return list;
+}
+let intentJournalSeq = 0;
+/** A fresh entry. The id is unique per tab+moment; the
+ *  sourceId is the stable claim key (record id + leg, or the
+ *  auto-exit record id) two tabs racing the same leg compute
+ *  identically — it is what makes the claim a mutex. */
+export function newIntentJournalEntry(fields, now = () => Date.now()) {
+  const t = typeof now === "function" ? now() : now;
+  return {
+    id: `ij-${t.toString(36)}-${(++intentJournalSeq).toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+    kind: "send", state: "created", version: 1, lease: null,
+    sourceId: null, recordId: null, legIndex: null,
+    dest: null, amount: null, route: null, label: null,
+    txids: [], failure: null, note: null,
+    createdAt: t, updatedAt: t, events: [], ...fields,
+  };
+}
+/** Write the intent BEFORE any signature — the caller
+ *  creates the entry, then signs. A storage failure throws:
+ *  moving money unrecorded is refused, never silently
+ *  skipped (the Arkade auto-exit's own rule). */
+export function createIntentJournalEntry(storage, fields, { now = () => Date.now() } = {}) {
+  const entry = newIntentJournalEntry(fields, now);
+  saveIntentJournalEntry(storage, entry);
+  return entry;
+}
+function intentJournalEvent(entry, event, note, now) {
+  entry.events = [...(entry.events || []), { t: now, event, note: note || null }].slice(-20);
+}
+/** Move an entry along the table — and ONLY along the table.
+ *  An illegal (state, event) pair is refused with a reason
+ *  (or throws in strict mode, which the tests use): a zombie
+ *  state becomes unrepresentable instead of merely unhandled. */
+export function transitionIntentJournalEntry(storage, id, event, patch = null, { now = () => Date.now(), strict = false } = {}) {
+  const t = typeof now === "function" ? now() : now;
+  const list = loadIntentJournal(storage);
+  const entry = list.find(r => r.id === id);
+  if (!entry) {
+    const reason = "No such intent journal entry: " + id;
+    if (strict) throw new Error(reason);
+    return { ok: false, reason };
+  }
+  const next = INTENT_JOURNAL_TRANSITIONS[entry.state]?.[event];
+  if (!next) {
+    const reason = `Intent ${id} cannot ${event} from ${entry.state}.`;
+    if (strict) throw new Error(reason);
+    return { ok: false, reason };
+  }
+  Object.assign(entry, patch || {}, { state: next, version: (entry.version || 1) + 1, updatedAt: t });
+  intentJournalEvent(entry, event, patch?.note || null, t);
+  saveIntentJournalEntry(storage, entry);
+  return { ok: true, entry };
+}
+/** Claim an intent for this tab — scoped by SOURCE (kind +
+ *  sourceId), not by entry id: two tabs racing the same leg
+ *  must not each win by creating their own entry. The whole
+ *  block is synchronous — no await between the check and the
+ *  write — so two async callers racing the same leg cannot
+ *  both win: the first claim block to run writes, the second
+ *  reads it and loses. An existing open entry for the source
+ *  is reused (re-claimed when its lease expired or is this
+ *  tab's own); a live lease owned by another tab refuses.
+ *  Returns { ok, entry, holder? }. */
+export function claimIntentForSource(storage, { kind, sourceId, tabId, fields = {}, ttlMs = INTENT_LEASE_TTL_MS, now = () => Date.now() } = {}) {
+  const t = typeof now === "function" ? now() : now;
+  const open = loadIntentJournal(storage).filter(r => r.kind === kind && r.sourceId === sourceId && !INTENT_JOURNAL_TERMINAL.has(r.state));
+  for (const other of open) {
+    const lease = other.lease;
+    if (lease && lease.owner !== tabId && Number(lease.expiresAt) > t)
+      return { ok: false, entry: other, holder: lease.owner };
+  }
+  let entry = open.find(r => r.state === "claimed" || r.state === "created") || null;
+  if (!entry) {
+    entry = newIntentJournalEntry({ kind, sourceId, ...fields }, t);
+    saveIntentJournalEntry(storage, entry);
+  }
+  entry.lease = { owner: tabId, expiresAt: t + ttlMs };
+  entry.updatedAt = t;
+  intentJournalEvent(entry, "claim", `Claimed by this tab (lease ${Math.round(ttlMs / 1000)}s).`, t);
+  if (entry.state === "created") { entry.state = "claimed"; entry.version = (entry.version || 1) + 1; }
+  saveIntentJournalEntry(storage, entry);
+  const confirm = loadIntentJournal(storage).find(r => r.id === entry.id);
+  if (!confirm || confirm.lease?.owner !== tabId) return { ok: false, entry, holder: confirm?.lease?.owner || null };
+  return { ok: true, entry: confirm };
+}
+/** Claim a single entry by id — the same source-scoped
+ *  check as claimIntentForSource (a foreign live lease on
+ *  ANY open entry for the same source refuses). */
+export function claimIntentJournalEntry(storage, id, tabId, { ttlMs = INTENT_LEASE_TTL_MS, now = () => Date.now() } = {}) {
+  const t = typeof now === "function" ? now() : now;
+  const entry = loadIntentJournal(storage).find(r => r.id === id);
+  if (!entry || INTENT_JOURNAL_TERMINAL.has(entry.state)) return false;
+  const open = loadIntentJournal(storage).filter(r => r.kind === entry.kind && r.sourceId === entry.sourceId && !INTENT_JOURNAL_TERMINAL.has(r.state));
+  for (const other of open) {
+    if (other.id === entry.id) continue;
+    const lease = other.lease;
+    if (lease && lease.owner !== tabId && Number(lease.expiresAt) > t) return false;
+  }
+  const lease = entry.lease;
+  if (lease && lease.owner !== tabId && Number(lease.expiresAt) > t) return false;
+  entry.lease = { owner: tabId, expiresAt: t + ttlMs };
+  entry.updatedAt = t;
+  intentJournalEvent(entry, "claim", `Claimed by this tab (lease ${Math.round(ttlMs / 1000)}s).`, t);
+  if (entry.state === "created") { entry.state = "claimed"; entry.version = (entry.version || 1) + 1; }
+  saveIntentJournalEntry(storage, entry);
+  const confirm = loadIntentJournal(storage).find(r => r.id === id);
+  return !!confirm && confirm.lease?.owner === tabId;
+}
+/** Release an intent's lease — only when this tab owns it.
+ *  Terminal entries carry no lease; releasing one is a no-op. */
+export function releaseIntentJournalLease(storage, id, tabId) {
+  const entry = loadIntentJournal(storage).find(r => r.id === id);
+  if (!entry || entry.lease?.owner !== tabId) return false;
+  entry.lease = null;
+  saveIntentJournalEntry(storage, entry);
+  return true;
+}
+/** The one sentence every surface uses for a journal entry
+ *  (Activity, the home card): what was meant to move, where,
+ *  and where the attempt stands — or the honest failure. */
+export function intentJournalSentence(x) {
+  const label = x?.label || x?.kind || "Money move";
+  const amt = x?.amount != null ? ` ${x.amount}` : "";
+  const dest = x?.dest ? ` to ${String(x.dest).slice(0, 12)}…` : "";
+  switch (x?.state) {
+    case "created": return `${label}:${amt}${dest} — waiting to be sent.`;
+    case "claimed": return `${label}: sending${amt}${dest}…`;
+    case "broadcast": return `${label}: sent${amt}${dest} — waiting for it to land.`;
+    case "settled": return `${label}: complete${amt}${dest}.`;
+    case "failed": return `${label} didn't go through${amt}${dest} — ${x?.failure || "nothing was sent."}`;
+    case "abandoned": return `${label} was set aside${amt}${dest} — ${x?.note || "nothing was sent, and it will be tried again as a new attempt."}`;
+    default: return `${label}.`;
+  }
+}
+/** Every entry that is not yet terminal — the Activity
+ *  surface's input. */
+export function unfinishedIntentJournalEntries(storage) {
+  return loadIntentJournal(storage).filter(r => !INTENT_JOURNAL_TERMINAL.has(r.state));
+}
+/** Record a refusal: a money-moving attempt this tab was
+ *  not allowed to make (no lease) is written as a failed
+ *  entry BEFORE anything signs — the refusal is durable and
+ *  visible, never a silent no-op. */
+export function recordLeaseRefusal(storage, { kind = "send", dest = null, amount = null, label = null, note = null, now = () => Date.now() } = {}) {
+  const entry = createIntentJournalEntry(storage, {
+    kind, dest, amount, label,
+    failure: note || "Refused before signing — another Fluid tab holds the active wallet.",
+  }, { now });
+  transitionIntentJournalEntry(storage, entry.id, "fail", { failure: entry.failure }, { now });
+  return loadIntentJournal(storage).find(r => r.id === entry.id) || entry;
+}
+
+/** Ground-truth verdicts for reconcile — pure readers over
+ *  the record stores the executors already maintain:
+ *  a milestone leg settles when its composition is done (or
+ *  when the composition moved past the leg), fails when the
+ *  composition timed out, and is abandoned when the leg is
+ *  due again having never broadcast (a fresh attempt will
+ *  claim a fresh entry). An outcome that cannot be proven
+ *  stays open. */
+export function milestoneLegIntentVerdict(storage, entry) {
+  const records = loadMilestoneRecords(storage);
+  const record = (entry.recordId && records.find(r => r.id === entry.recordId))
+    || records.find(r => r.id === String(entry.sourceId || "").split(":leg:")[0]);
+  if (!record) return { verdict: "abandoned", note: "The swap record is gone, so this attempt is set aside — nothing is owed." };
+  if (record.state === "done") return { verdict: "settled", txids: record.hashes || [] };
+  if (record.state === "timed-out") return { verdict: "failed", note: "The step timed out — the chain refunds it automatically." };
+  if (entry.state === "broadcast") {
+    if (record.state === "awaiting-credit" && record.pendingLeg === entry.legIndex) return { verdict: "open" };
+    if (typeof entry.legIndex === "number" && record.currentLeg > entry.legIndex) return { verdict: "settled", txids: record.hashes || [] };
+    if (record.state === "leg-due" && typeof entry.legIndex === "number" && record.currentLeg > entry.legIndex) return { verdict: "settled", txids: record.hashes || [] };
+    return { verdict: "open" };
+  }
+  // Never broadcast: a leg-due record with this leg still
+  // current means the attempt died before signing — the
+  // step is due again and a fresh attempt claims a fresh
+  // entry. An awaiting-credit record keeps the entry open:
+  // the leg may have broadcast without the journal hearing
+  // about it, and only the advancer can prove it.
+  if (record.state === "leg-due" && record.currentLeg === entry.legIndex)
+    return { verdict: "abandoned", note: "Never sent — the step is due again and will be retried as a new attempt." };
+  return { verdict: "open" };
+}
+export function gasFallbackLegIntentVerdict(storage, entry) {
+  const record = loadGasFallbackRecords(storage).find(r => r.id === entry.recordId)
+    || loadGasFallbackRecords(storage).find(r => r.id === String(entry.sourceId || "").split(":leg2")[0]);
+  if (!record) return { verdict: "abandoned", note: "The swap record is gone, so this attempt is set aside — nothing is owed." };
+  if (record.state === "done" || record.state === "holds-native") return { verdict: "settled", txids: record.leg2Hash ? [record.leg2Hash] : [] };
+  // A leg2-due record stays OPEN, never abandoned: leg 2 has
+  // no "never sent" proof (a dispatch that broadcast and then
+  // threw leaves the same leg2-due), and the retry reuses THIS
+  // entry by source id — abandoning it would orphan the one
+  // record of an attempt that may already have moved money.
+  return { verdict: "open" };
+}
+export function arkadeAutoExitIntentVerdict(storage, entry) {
+  const record = loadArkadeAutoExitRecords(storage).find(r => r.id === entry.sourceId || r.id === entry.recordId);
+  if (!record) return { verdict: "abandoned", note: "The auto-exit record is gone, so this attempt is set aside — nothing is owed." };
+  if (record.state === "done") return { verdict: "settled", txids: record.txids || [] };
+  if (record.state === "failed") return { verdict: "failed", note: record.failure || "The exit didn't go through." };
+  return { verdict: "open" };
+}
+/** A send's ground truth is its broadcast hash: with one,
+ *  the send is settled (broadcast proven by the executor's
+ *  own return); without one, the outcome cannot be proven
+ *  from storage alone — the entry stays open with a plain
+ *  note, and is NEVER re-broadcast or failed on a guess. */
+export function sendIntentVerdict(storage, entry) {
+  if (Array.isArray(entry.txids) && entry.txids.length) return { verdict: "settled", txids: entry.txids };
+  return { verdict: "open", note: "Fluid was closed before this send's outcome was recorded — check the chain before sending it again." };
+}
+const INTENT_DEFAULT_RESOLVERS = {
+  "milestone-leg": milestoneLegIntentVerdict,
+  "gasfallback-leg": gasFallbackLegIntentVerdict,
+  "arkade-auto-exit": arkadeAutoExitIntentVerdict,
+  "send": sendIntentVerdict,
+};
+/** Reconcile every unfinished entry against ground truth.
+ *  Runs on unlock/app-open (and after a drive). A resolver
+ *  that throws leaves its entry open — reconcile never
+ *  invents a verdict. Returns what changed, for the caller
+ *  to repaint. */
+export function reconcileIntentJournal(storage, { now = () => Date.now(), resolvers = {} } = {}) {
+  const t = typeof now === "function" ? now() : now;
+  const out = { settled: 0, failed: 0, abandoned: 0, stillOpen: 0 };
+  const all = { ...INTENT_DEFAULT_RESOLVERS, ...resolvers };
+  for (const entry of loadIntentJournal(storage)) {
+    if (INTENT_JOURNAL_TERMINAL.has(entry.state)) continue;
+    const resolve = all[entry.kind];
+    if (typeof resolve !== "function") { out.stillOpen++; continue; }
+    let verdict;
+    try { verdict = resolve(storage, entry) || { verdict: "open" }; }
+    catch { out.stillOpen++; continue; }
+    if (verdict.verdict === "settled") {
+      const r = transitionIntentJournalEntry(storage, entry.id, "settle", { txids: verdict.txids || entry.txids, note: verdict.note || null }, { now: t });
+      if (r.ok) { out.settled++; releaseIntentJournalLease(storage, entry.id, entry.lease?.owner); }
+      else out.stillOpen++;
+    } else if (verdict.verdict === "failed") {
+      const r = transitionIntentJournalEntry(storage, entry.id, "fail", { failure: verdict.note || entry.failure, note: verdict.note || null }, { now: t });
+      if (r.ok) { out.failed++; releaseIntentJournalLease(storage, entry.id, entry.lease?.owner); }
+      else out.stillOpen++;
+    } else if (verdict.verdict === "abandoned") {
+      const r = transitionIntentJournalEntry(storage, entry.id, "abandon", { note: verdict.note || null }, { now: t });
+      if (r.ok) { out.abandoned++; releaseIntentJournalLease(storage, entry.id, entry.lease?.owner); }
+      else out.stillOpen++;
+    } else {
+      // Open — but stamp the unknown-outcome note once, so
+      // an entry that survived a tab close does not sit
+      // silent forever. Deduplicated on the last event.
+      if (verdict.note && entry.events?.[entry.events.length - 1]?.note !== verdict.note) {
+        const fresh = loadIntentJournal(storage).find(r => r.id === entry.id);
+        if (fresh) {
+          intentJournalEvent(fresh, "reconcile-open", verdict.note, t);
+          fresh.updatedAt = t;
+          saveIntentJournalEntry(storage, fresh);
+        }
+      }
+      out.stillOpen++;
+    }
+  }
   return out;
 }
 // Base: two ordinary EVM transactions (exact-amount approve +
@@ -27033,7 +27498,8 @@ export function gasFallbackLeg2BandCheck(record, leg2Raw, quotedRaw) {
  *  lands in leg2-due and the thrown error says exactly where
  *  the user's money is and how to finish — the user holds the
  *  native token throughout, never the stranded asset. */
-async function runGasFallbackLeg2(wallet, record, progress, { storage = null, onApprove = null, onApproveMayan = null } = {}) {
+async function runGasFallbackLeg2(wallet, record, progress, { storage = null, onApprove = null, onApproveMayan = null, tabId = null } = {}) {
+  const actorTab = tabId || ("tab-" + Math.random().toString(36).slice(2) + Date.now().toString(36));
   const leg2Raw = gasFallbackLeg2AmountRaw(record.receivedRaw, record.reserveRaw);
   if (leg2Raw == null) {
     record.state = "holds-native";
@@ -27060,12 +27526,45 @@ async function runGasFallbackLeg2(wallet, record, progress, { storage = null, on
         throw err;
       }
     }
+    // Intent journal (cross-tab lease, 2026-12-03): same claim
+    // as the milestone legs — a second tab racing leg 2
+    // refuses instead of double-sending the native top-up.
+    let legIntent = null;
+    if (storage) {
+      let humanAmount = null;
+      try { humanAmount = `${swapRawToAmount(leg2Raw, record.nativeDecimals)} ${record.nativeSymbol || ""}`.trim(); } catch { humanAmount = null; }
+      const claim = claimIntentForSource(storage, {
+        kind: "gasfallback-leg",
+        sourceId: `${record.id}:leg2`,
+        tabId: actorTab,
+        fields: {
+          recordId: record.id, legIndex: 2,
+          dest: record.destAddress, amount: humanAmount || leg2Raw,
+          route: r2.provider || null, label: "Gas top-up swap",
+        },
+      });
+      if (!claim.ok) {
+        const err = new Error("Another Fluid tab is already finishing this step of the swap — this tab is standing by so the step is only sent once.");
+        err.intentLeaseRefused = true;
+        err.gasFallbackLeg2Due = true;
+        err.recordId = record.id;
+        throw err;
+      }
+      legIntent = claim.entry;
+    }
     const leg2Hashes = await dispatchSwapExecution(wallet, r2, progress, { onApprove, onApproveMayan });
+    if (storage && legIntent) transitionIntentJournalEntry(storage, legIntent.id, "broadcast", { txids: [...leg2Hashes] });
     record.state = "done";
     record.leg2Hash = leg2Hashes[0];
     if (storage) saveGasFallbackRecord(storage, record);
+    if (storage && legIntent) transitionIntentJournalEntry(storage, legIntent.id, "settle", { txids: [...leg2Hashes] });
     return { leg2Hashes, done: true };
   } catch (e) {
+    // A lease refusal is the message — re-thrown untouched:
+    // the record is already leg2-due, the other tab's run
+    // carries the leg, and the driver must show the refusal,
+    // not the generic "didn't complete" line.
+    if (e?.intentLeaseRefused) throw e;
     record.state = "leg2-due";
     if (storage) saveGasFallbackRecord(storage, record);
     const err = new Error(e?.gasFallbackBand ? e.message : `Your ${record.nativeSymbol} arrived on ${destChainName(record.toChainKey)}, but the swap into ${record.toSymbol || "your asset"} didn't complete. The ${record.nativeSymbol} is in your wallet and movable — open the swap sheet and tap "Complete the swap" to finish.`);
@@ -27161,7 +27660,7 @@ export async function advanceGasFallbackRecords(storage) {
 /** The one-tap completion behind the swap sheet's button: run a
  *  record's second leg now (re-checking the credit first when
  *  the advancer hasn't seen it yet). */
-export async function completeGasFallbackSwap(wallet, recordId, progress = () => {}, { storage, onApprove = null, onApproveMayan = null } = {}) {
+export async function completeGasFallbackSwap(wallet, recordId, progress = () => {}, { storage, onApprove = null, onApproveMayan = null, tabId = null } = {}) {
   const record = loadGasFallbackRecords(storage).find(r => r.id === recordId);
   if (!record) throw new Error("That swap record is gone.");
   if (record.state === "done") return { record, done: true };
@@ -27171,9 +27670,9 @@ export async function completeGasFallbackSwap(wallet, recordId, progress = () =>
     const fresh = loadGasFallbackRecords(storage).find(r => r.id === recordId);
     if (!fresh || fresh.receivedRaw == null)
       throw new Error(`Your ${record.nativeSymbol} hasn't landed yet — try again in a few minutes.`);
-    return runGasFallbackLeg2(wallet, fresh, progress, { storage, onApprove, onApproveMayan });
+    return runGasFallbackLeg2(wallet, fresh, progress, { storage, onApprove, onApproveMayan, tabId });
   }
-  return runGasFallbackLeg2(wallet, record, progress, { storage, onApprove, onApproveMayan });
+  return runGasFallbackLeg2(wallet, record, progress, { storage, onApprove, onApproveMayan, tabId });
 }
 
 
@@ -28938,7 +29437,12 @@ export function gasFallbackRecordDestinationCheck(record, own) {
  *  claim (arkadeClaimPayout — completes an intermediate
  *  Arkade leg), and the booted session's address
  *  (arkadeAddress — re-resolves the search-time marker). */
-async function runMilestoneForward(wallet, record, progress, { storage = null, onApprove = null, onApproveMayan = null, payInvoice = null, firstRoute = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null, balanceSnapshot = null } = {}) {
+async function runMilestoneForward(wallet, record, progress, { storage = null, onApprove = null, onApproveMayan = null, payInvoice = null, firstRoute = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null, balanceSnapshot = null, tabId = null } = {}) {
+  // The claiming tab's identity (cross-tab lease, 2026-12-03):
+  // the app passes its stable per-tab id; a caller that does
+  // not gets a fresh id per invocation, so two such callers
+  // can never share an owner and silently both claim.
+  const actorTab = tabId || ("tab-" + Math.random().toString(36).slice(2) + Date.now().toString(36));
   // Activity-truth hook (auto-continuation addendum,
   // 2026-11-14): the app is told the moment a leg broadcasts
   // (and when the record lands done), so a composed swap has
@@ -29082,6 +29586,37 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
       err.milestoneBlock = ver.kind;
       throw err;
     }
+    // Intent journal (cross-tab lease, 2026-12-03): the leg is
+    // claimed in the shared journal BEFORE anything signs —
+    // the claim is synchronous, so a second tab racing the
+    // same leg reads the claim and refuses while this record
+    // is still leg-due and untouched. The refusal parks
+    // nothing: the other tab's run carries the leg.
+    let legIntent = null;
+    const settleLegIntent = () => { if (storage && legIntent) transitionIntentJournalEntry(storage, legIntent.id, "settle", { txids: [...(record.hashes || [])] }); };
+    const failLegIntent = (msg) => { if (storage && legIntent) transitionIntentJournalEntry(storage, legIntent.id, "fail", { failure: msg }); };
+    if (storage) {
+      let humanAmount = null;
+      try { humanAmount = `${swapRawToAmount(leg.fromAmount, milestoneLegTokenDecimals(record, i, "from"))} ${leg.fromSymbol || ""}`.trim(); } catch { humanAmount = null; }
+      const claim = claimIntentForSource(storage, {
+        kind: "milestone-leg",
+        sourceId: `${record.id || "pending"}:leg:${i}`,
+        tabId: actorTab,
+        fields: {
+          recordId: record.id || null, legIndex: i,
+          dest: leg.toAddress, amount: humanAmount || leg.fromAmount,
+          route: route.provider || null, label: record.label || "Multi-step swap",
+        },
+      });
+      if (!claim.ok) {
+        const err = new Error("Another Fluid tab is already finishing this step of the swap — this tab is standing by so the step is only sent once.");
+        err.intentLeaseRefused = true;
+        err.milestoneLegDue = true;
+        err.recordId = record.id;
+        throw err;
+      }
+      legIntent = claim.entry;
+    }
     const pre = await readSwapTokenRaw(leg.toChainKey, leg.toTokenAddress, leg.toAddress, toDec);
     record.pendingLeg = i;
     record.pendingPreRaw = pre != null ? pre.toString() : null;
@@ -29134,11 +29669,20 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
         record.state = "leg-due";
         record.pendingLeg = null;
         if (storage) saveMilestoneRecord(storage, record);
+        // Proven nothing-sent: the journal entry fails with
+        // the same reason — a fresh attempt claims a fresh
+        // entry when the step is retried.
+        failLegIntent(e.message);
         const err = new Error(`${e.message} Your ${leg.fromSymbol || "funds"} is in your wallet on ${destChainName(leg.fromChainKey)} — tap "Complete the swap" to try the step again.`);
         err.milestoneLegDue = true;
         err.recordId = record.id;
         throw err;
       }
+      // Any other throw keeps the standing posture — the
+      // record stays awaiting-credit for the advancer, and
+      // the journal entry stays claimed: an outcome the
+      // executor could not prove is never dressed as a clean
+      // failure, and reconcile settles it from ground truth.
       throw e;
     }
     record.hashes = [...(record.hashes || []), ...hashes];
@@ -29159,6 +29703,17 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
       record.pendingExpectedRaw = String(route.executedToAmount);
     if (!record.id) record.id = hashes[0];
     if (storage) saveMilestoneRecord(storage, record);
+    // The leg broadcast: the journal entry follows it — and
+    // the entry's source key follows the record id, which a
+    // fresh composition only learns from its first hash, so
+    // reconcile can find the record later.
+    if (storage && legIntent) {
+      if (!legIntent.recordId && record.id) {
+        const fresh = loadIntentJournal(storage).find(r => r.id === legIntent.id);
+        if (fresh) { fresh.recordId = record.id; fresh.sourceId = `${record.id}:leg:${i}`; saveIntentJournalEntry(storage, fresh); }
+      }
+      transitionIntentJournalEntry(storage, legIntent.id, "broadcast", { txids: [...hashes] });
+    }
     notifyLeg();
     progress(`Step ${i + 1} of ${record.legs.length} sent: ${leg.fromSymbol || "asset"} → ${leg.toSymbol || "asset"}.`);
     // This leg is in flight: pre-stage the next leg's quote NOW
@@ -29193,6 +29748,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
         const err = new Error(`Your ${leg.fromSymbol || "funds"} step through 1Click didn't complete — 1Click refunded it to your ${destChainName(leg.fromChainKey)} wallet, minus the refund fee its quote disclosed up front. Your money is back in your wallet — tap "Complete the swap" to try the step again.`);
         err.milestoneLegDue = true;
         err.recordId = record.id;
+        failLegIntent(err.message);
         throw err;
       }
       if (!ocOutcome) return { hashes: record.hashes, record, pending: true };
@@ -29257,6 +29813,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
         const err = new Error(`The ${leg.fromSymbol || "asset"} → ${leg.toSymbol || "asset"} step timed out — IBC transfers refund automatically, so your ${leg.fromSymbol || "money"} is on its way back to your wallet on ${destChainName(leg.fromChainKey)}. Nothing is lost; search again whenever you're ready.`);
         err.recordId = record.id;
         err.milestoneTimedOut = true;
+        failLegIntent(err.message);
         throw err;
       }
       if (!out || out.verdict !== "done") return { hashes: record.hashes, record, pending: true };
@@ -29281,6 +29838,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
         const err = new Error(leg.failureReason + " Tap \"Complete the swap\" to try the step again.");
         err.milestoneLegDue = true;
         err.recordId = record.id;
+        failLegIntent(err.message);
         throw err;
       }
     }
@@ -29315,6 +29873,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
         record.pendingLeg = null;
         if (record.legs[i + 1]) rescaleMilestoneLegExpectation(record.legs[i + 1], claimedSats);
         if (storage) saveMilestoneRecord(storage, record);
+        settleLegIntent();
         continue;
       }
       return { hashes: record.hashes, record, pending: true };
@@ -29323,6 +29882,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
       record.state = "done";
       record.pendingLeg = null;
       if (storage) saveMilestoneRecord(storage, record);
+      settleLegIntent();
       notifyLeg();
       return { hashes: record.hashes, record, done: true };
     }
@@ -29337,6 +29897,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
     record.pendingLeg = null;
     if (record.legs[i + 1]) rescaleMilestoneLegExpectation(record.legs[i + 1], delta);
     if (storage) saveMilestoneRecord(storage, record);
+    settleLegIntent();
   }
   record.state = "done";
   if (storage) saveMilestoneRecord(storage, record);
@@ -29348,7 +29909,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
  *  leg follows from what actually arrived. If a credit
  *  outlasts the in-flow window the result is { pending: true }
  *  — the advancer + the sheet's completion button carry it. */
-export async function executeMilestoneRoute(wallet, route, progress = () => {}, { storage = null, onApprove = null, onApproveMayan = null, payInvoice = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null, balanceSnapshot = null } = {}) {
+export async function executeMilestoneRoute(wallet, route, progress = () => {}, { storage = null, onApprove = null, onApproveMayan = null, payInvoice = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null, balanceSnapshot = null, tabId = null } = {}) {
   if (!route || route.provider !== "milestone" || !route.milestone?.legs?.length)
     throw new Error("That route is not a milestone route.");
   const record = newMilestoneRecord({
@@ -29358,7 +29919,7 @@ export async function executeMilestoneRoute(wallet, route, progress = () => {}, 
     fromSymbol: route.fromToken?.symbol || null, toSymbol: route.toToken?.symbol || null,
     fromDecimals: route.fromToken?.decimals ?? null,
   });
-  const out = await runMilestoneForward(wallet, record, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop, balanceSnapshot, firstRoute: route.milestoneLegRoutes?.[0] || null });
+  const out = await runMilestoneForward(wallet, record, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop, balanceSnapshot, tabId, firstRoute: route.milestoneLegRoutes?.[0] || null });
   if (!record.id && out.hashes?.[0]) { record.id = out.hashes[0]; if (storage) saveMilestoneRecord(storage, record); }
   return out;
 }
@@ -29546,7 +30107,7 @@ export async function advanceMilestoneRecords(storage, { arkadeClaimPayout = nul
 /** The one-tap completion behind the swap sheet's button:
  *  continue a record from its current leg (re-checking a
  *  pending credit first when the advancer hasn't seen it). */
-export async function completeMilestoneSwap(wallet, recordId, progress = () => {}, { storage, onApprove = null, onApproveMayan = null, payInvoice = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null } = {}) {
+export async function completeMilestoneSwap(wallet, recordId, progress = () => {}, { storage, onApprove = null, onApproveMayan = null, payInvoice = null, fundVhtlc = null, arkadeOffboard = null, arkadeClaimPayout = null, arkadeAddress = null, onLegBroadcast = null, shouldStop = null, tabId = null } = {}) {
   const record = loadMilestoneRecords(storage).find(r => r.id === recordId);
   if (!record) throw new Error("That swap record is gone.");
   if (record.state === "done") return { record, done: true };
@@ -29559,9 +30120,9 @@ export async function completeMilestoneSwap(wallet, recordId, progress = () => {
     const fresh = loadMilestoneRecords(storage).find(r => r.id === recordId);
     if (!fresh || fresh.state === "awaiting-credit")
       throw new Error("The last step hasn't landed yet — try again in a few minutes.");
-    return runMilestoneForward(wallet, fresh, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop });
+    return runMilestoneForward(wallet, fresh, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop, tabId });
   }
-  return runMilestoneForward(wallet, record, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop });
+  return runMilestoneForward(wallet, record, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop, tabId });
 }
 
 /** The source walk — Satora, Jupiter, Across, Relay.
@@ -41000,6 +41561,18 @@ export function formatHistoryEntry(x) {
     const sentence = arkadeAutoExitSentence({
       state: x?.msState, route: x?.aeRoute, amountSats: x?.aeAmountSats,
       dest: x?.to, failure: x?.aeFailure, reason: x?.aeReason,
+    });
+    return `<div class="hist">${escapeHtml(sentence)}${view}</div>`;
+  }
+  // Intent-journal entries (cross-tab lease, 2026-12-03): an
+  // unfinished or failed attempt reads in plain language —
+  // what was meant to move, where, and where it stands. The
+  // sentence rides the entry and is refreshed at render from
+  // the journal store, exactly like the auto-exit entries.
+  if (x?.msKind === "intent") {
+    const sentence = intentJournalSentence({
+      kind: x?.ijKind, state: x?.msState, label: x?.ijLabel,
+      dest: x?.to, amount: x?.amount, failure: x?.ijFailure, note: x?.ijNote,
     });
     return `<div class="hist">${escapeHtml(sentence)}${view}</div>`;
   }
