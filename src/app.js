@@ -49,6 +49,7 @@ import {
   formatSatoraLnSourceIntent, executeSatoraLnSourceRoute, claimSatoraLnEvmSwap, buildSatoraBtcHtlcClaimTx, satoraBtcHtlcAddress, fetchBtcUtxos, getBtcFeeRateInfo,
   formatSatoraBtcSourceIntent, executeSatoraBtcSourceRoute, claimSatoraBtcEvmSwap, satoraTaprootClaimKey, checkSatoraEvmBtcClaim, buildSatoraEvmBtcClaim, satoraBtcSourceHtlcAddress, buildSatoraBtcHtlcRefundTx, fetchSatoraSwapStatus, executeSatoraCollabRefundEvmSwap, executeSatoraUnilateralRefundEvmSwap, satoraSwapPhase,
   satoraSwapClaimKey, fetchLnArkadePair, estimateLnArkadeFeeSats, createLnArkadeSwap, fetchLnArkadeSwapStatus, parseArkadeIntentFees, arkadeOffboardFeeSats, composeBridgeQuote, formatBridgeQuoteLines, loadBridgeRecords, saveBridgeRecord, bridgeCreationIndex, bumpBridgeCreationIndex, bridgePhaseLabel, bridgeHistoryLine, BRIDGE_ROUTE_COST_CAP_SATS, isValidBitcoinAddress,
+  runArkadeAutoExit, loadArkadeAutoExitRecords, arkadeAutoExitSentence, getSatoraArkadeSourceRoute, getArkadeOffboardRoute, executeArkadeOffboardRoute,
   executeMayanSwapRoute, loadMayanSwapRecords, saveMayanSwapRecord, pollMayanSwapStatuses, mayanSwapHistoryLine, mayanSwapPhase, formatMayanRefundNote,
   movePairForToken, movePairForRoute, estimateMoveGas, executeBridgeMove, moveDisclosureLines, loadBridgeMoveRecords, saveBridgeMoveRecord, bridgeMoveHistoryLine, bridgeMovePhase, moveClaimableAt,
   movePairById, probeBridgeMoveClaim, bridgeMoveChainPhase, estimateMoveClaimGas, executeBridgeMoveClaim,
@@ -1261,6 +1262,11 @@ function refreshGate() {
   if (wallet && gateWasLocked) goTab("wallet");
   gateWasLocked = !wallet;
   if (wallet) renderMain();
+  // Arkade auto-exit (owner directive, 2026-12-01): entering
+  // the app — create, import or unlock — starts the exit
+  // engine and its while-unlocked tick; sats already sitting
+  // in Arkade (or landing later) move out on their own.
+  if (wallet) startArkadeAutoExit();
   if (wallet && lockClosedSheet) { lockClosedSheet = false; toast("The sheet that was open when the wallet locked was closed."); }
   // Wake-up deep link: a Lightning push notification lands on
   // /#lightning — open the node panel once per arrival so held
@@ -10079,6 +10085,9 @@ async function bridgeClaim(id) {
   paintBridgeRecords();
   await paintBridgeArkadeLive();
   toast(`Claimed ${Number(res.claimAmount).toLocaleString()} sats into your Arkade wallet ✓`);
+  // The claim just landed sats in Arkade — the auto-exit's
+  // credit trigger fires now rather than at the next tick.
+  kickArkadeAutoExit(true);
 }
 
 async function bridgeExit(id) {
@@ -10121,6 +10130,16 @@ async function paintBridgeArkadeLive() {
     const earliest = vtxos.reduce((m, v) => (v.expirySecs && (!m || v.expirySecs < m) ? v.expirySecs : m), null);
     const soon = earliest && earliest * 1000 - Date.now() < 7 * 24 * 3600 * 1000;
     const rows = vtxos.slice(0, 12).map((v) => `<p class="tag" style="margin:0 0 2px">${Number(v.valueSats).toLocaleString()} sats${v.expirySecs ? ` · expires ${esc(new Date(v.expirySecs * 1000).toLocaleString())}` : ""}</p>`).join("");
+    // Auto-exit standing state (owner directive, 2026-12-01):
+    // the explainer always stands; a dust verdict for THIS
+    // balance and the latest settled attempt render their
+    // core sentences — a small balance is never a silent skip.
+    const aeRecords = loadArkadeAutoExitRecords(localStorage);
+    const aeDust = aeRecords.find((r) => r.state === "dust" && r.amountSats === balance);
+    const aeLatest = aeRecords.find((r) => r.state === "done" || r.state === "failed");
+    const aeHtml = `<p class="tag" style="margin:6px 0 0">Auto-exit is on: sats that land here move out by themselves while Fluid is unlocked — to your Lightning wallet first, or to Bitcoin mainnet if Lightning can't take them.</p>`
+      + (aeDust ? `<p class="tag" style="margin:6px 0 0">${esc(arkadeAutoExitSentence(aeDust))}</p>` : "")
+      + (aeLatest ? `<p class="tag" style="margin:6px 0 0">${esc(arkadeAutoExitSentence(aeLatest))}</p>` : "");
     // Same destination rule as the bridge form: the user's own
     // Fluid Bitcoin address by default; another wallet only via
     // the explicit "Change destination" choice.
@@ -10138,6 +10157,7 @@ async function paintBridgeArkadeLive() {
     paintBridgeArkade(`
       <p style="margin:0 0 4px"><b>${Number(balance).toLocaleString()} sats</b> in Arkade</p>
       <p class="tag" style="margin:0 0 6px">Your Arkade address: <span class="mono">${esc(session.address)}</span></p>
+      ${aeHtml}
       ${rows}
       ${earliest ? `<p class="tag" style="margin:6px 0 0${soon ? ";color:#e5484d" : ""}">Earliest expiry: ${esc(new Date(earliest * 1000).toLocaleString())}${soon ? " — renew or exit soon; past expiry the operator can sweep unspent coins." : ""}</p>` : ""}
       ${balance > 0 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn ghost" id="bridgeRenewBtn" style="width:auto">Renew my Arkade balance</button></div>
@@ -10179,6 +10199,127 @@ async function paintBridgeArkadeLive() {
   } catch (e) {
     paintBridgeArkadeError(e.message || String(e));
   }
+}
+
+// ---------- Arkade auto-exit (owner directive, 2026-12-01) ----------
+// Sats that land in Arkade move out by themselves while the
+// wallet is unlocked — Lightning first, Bitcoin mainnet as
+// the fallback — with no tap and no confirm: the confirm
+// model belongs to the manual bridge above; this is the
+// owner's standing instruction, and every move it makes is
+// written to Activity with its amount, destination and
+// reason. The engine (records, reconciliation, dust) lives
+// in wallet-core's runArkadeAutoExit; this section is only
+// the live hands it injects, on the same lazy-chunk boundary
+// as every other Arkade execution. Triggers: entering the
+// app (refreshGate), a 60-second tick while unlocked (the
+// credit detector — a balance that grew gets its exit), and
+// a bridge claim landing sats in Arkade. A lock stops it
+// cold: lockWallet nulls the wallet and the Arkade session,
+// the tick checks `wallet` before running, and the lock
+// epoch is re-checked by the engine before every signing
+// step — the exit resumes on the next unlock's run.
+let arkAutoExitTimer = null, arkAutoExitBusy = false, arkAutoExitLastRun = 0;
+function startArkadeAutoExit() {
+  if (!arkAutoExitTimer) arkAutoExitTimer = setInterval(() => { if (wallet) kickArkadeAutoExit(); }, 60000);
+  kickArkadeAutoExit();
+}
+async function kickArkadeAutoExit(force = false) {
+  if (!wallet || arkAutoExitBusy) return;
+  if (!force && Date.now() - arkAutoExitLastRun < 30000) return;
+  arkAutoExitBusy = true;
+  const epoch = lockEpoch;
+  let aeBtcAddress = null; // the address quoteBitcoin was last asked to quote for — executeBitcoin's route carries no destination field
+  try {
+    const res = await runArkadeAutoExit({
+      storage: localStorage,
+      balanceSats: async () => {
+        const session = await arkEnsureSession();
+        return session.balanceSats();
+      },
+      btcAddress: bridgeOwnBtcAddress(),
+      quoteLightning: async (amountSats) => {
+        // The quote doesn't depend on the destination string
+        // (the creation binds it), so quote first, then mint
+        // the destination invoice on the user's OWN node for
+        // exactly the quote's net — the creation's checker
+        // then reconciles the server's lock amount against
+        // the reviewed balance before a single VTXO moves.
+        // A throw here is a refusal the engine classifies
+        // itself (pair-limit refusals included).
+        const route = await getSatoraArkadeSourceRoute({
+          fromChainKey: "arkade", toChainKey: "lightning", fromTokenAddress: "btc", toTokenAddress: "btc",
+          fromAmount: String(amountSats), toAddress: "",
+        });
+        if (!route) return { refusal: { kind: "unavailable", message: "Satora offered no Arkade -> Lightning route." } };
+        const netSats = Math.floor(Number(route.satora?.netTargetRaw) || 0);
+        if (!(netSats > 0)) return { refusal: { kind: "unavailable", message: "The Lightning route's quote carried no payable amount." } };
+        let invoice = null;
+        try {
+          if (!lnSession) await lnEnsureSession("bitcoin");
+          if (!lnSession) throw new Error("the Lightning node isn't running");
+          invoice = lnSession.createInvoice(netSats * 1000, "Fluid: Arkade auto-exit");
+        } catch (e) {
+          return { refusal: { kind: "unavailable", message: "Your Lightning wallet couldn't take an invoice right now (" + (e?.message || String(e)) + ")." } };
+        }
+        if (!invoice || typeof invoice !== "string")
+          return { refusal: { kind: "unavailable", message: "Your Lightning wallet couldn't take an invoice right now." } };
+        return { route: { ...route, satora: { ...route.satora, destInput: invoice } }, invoice, dest: "Lightning" };
+      },
+      executeLightning: async (route) => {
+        const beforeIds = new Set(loadSatoraSwapRecords(localStorage).map((r) => r.id));
+        const mod = await arkLoadChunk();
+        const session = await arkEnsureSession();
+        const txids = await executeSatoraArkadeSourceRoute({
+          phrase: wallet.mnemonic.phrase, route, storage: localStorage,
+          fundVhtlc: ({ vhtlc, hashLock, amountSats }) => mod.fundArkadeVhtlc({
+            session, record: { ...vhtlc, vhtlcAddress: vhtlc.address }, hashLock, amountSats,
+          }),
+        });
+        const created = loadSatoraSwapRecords(localStorage).find((r) => !beforeIds.has(r.id));
+        return { txids, swapId: created?.id || null };
+      },
+      quoteBitcoin: async (amountSats, btcAddress) => {
+        aeBtcAddress = btcAddress;
+        return getArkadeOffboardRoute({
+          fromChainKey: "arkade", toChainKey: "bitcoin", fromTokenAddress: "btc", toTokenAddress: "btc",
+          fromAmount: String(amountSats), toAddress: btcAddress,
+        });
+      },
+      executeBitcoin: async (route) => executeArkadeOffboardRoute({
+        route, btcAddress: aeBtcAddress, amountSats: route.fromAmount,
+        offboard: milestoneArkadeInjections().arkadeOffboard,
+      }),
+      shouldStop: () => lockEpoch !== epoch || !wallet,
+    });
+    arkAutoExitLastRun = Date.now();
+    if (res && res.record && (res.action === "exited" || res.action === "failed")) {
+      writeArkadeAutoExitHistory(res.record);
+      if ($("tab-bridge") && !$("tab-bridge").classList.contains("hidden")) paintBridgeArkadeLive().catch(() => {});
+    }
+  } catch { /* the auto-exit never breaks the wallet: a failed pass is retried by the next trigger */ }
+  finally { arkAutoExitBusy = false; }
+}
+/** The Activity entry for an auto-exit, written when an
+ *  attempt settles (moved or failed), keyed by the record
+ *  id; renderHistory refreshes its state from the record
+ *  store and synthesises entries for records whose write
+ *  was interrupted, so Activity and the store can't drift. */
+function writeArkadeAutoExitHistory(record) {
+  try {
+    const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    if (h.some((x) => x && x.msId === record.id)) return;
+    h.unshift({
+      msId: record.id, msKind: "arkade-auto-exit", msState: record.state,
+      hash: (record.txids && record.txids[0]) || record.id,
+      amount: record.amountSats != null ? String(record.amountSats / 1e8) : null, symbol: "BTC",
+      to: record.dest || "", aeRoute: record.route, aeAmountSats: record.amountSats,
+      aeFailure: record.failure || null, aeReason: record.reason || null,
+      at: record.createdAt || Date.now(),
+    });
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, HISTORY_MAX)));
+    markActivityDot();
+  } catch { /* history is a record, never a blocker */ }
 }
 
 // ---------- WalletConnect ----------
@@ -13675,6 +13816,35 @@ function renderHistory() {
         symbol: sanitizePersistedSymbol(r.symbol || ""),
         to: r.to || "", explorer: NETWORKS[r.fromChainKey]?.explorer || NETWORKS.arbitrum.explorer,
         at: r.initiatedAt || Date.now(),
+      });
+    }
+    // Arkade auto-exits (2026-12-01 directive): the stored
+    // entry's state is refreshed HERE from the auto-exit
+    // record store — an exit that settled after its entry was
+    // written (or was reconciled after a reload) reads
+    // correctly without the entry being rewritten — and a
+    // settled record whose entry was never written (the app
+    // died between the record and the write) is synthesised
+    // like the other stores. Dust records earn no Activity
+    // row: their surface is the Arkade view, per the dust
+    // rule — Activity is for moves and failures.
+    const aeById = new Map(loadArkadeAutoExitRecords(localStorage).map(r => [r.id, r]));
+    for (const x of h) {
+      if (x?.msKind === "arkade-auto-exit" && aeById.has(x.msId)) {
+        const r = aeById.get(x.msId);
+        x.msState = r.state; x.aeFailure = r.failure || null; x.aeReason = r.reason || null;
+      }
+    }
+    for (const r of aeById.values()) {
+      if (r.state === "dust" || represented.has("id:" + r.id)) continue;
+      if (r.txids?.[0] && represented.has("hash:" + r.txids[0])) continue;
+      synth.push({
+        msId: r.id, msKind: "arkade-auto-exit", msState: r.state,
+        hash: (r.txids && r.txids[0]) || r.id,
+        amount: r.amountSats != null ? String(r.amountSats / 1e8) : null, symbol: "BTC",
+        to: r.dest || "", aeRoute: r.route, aeAmountSats: r.amountSats,
+        aeFailure: r.failure || null, aeReason: r.reason || null,
+        at: r.createdAt || Date.now(),
       });
     }
     if (synth.length) h = [...synth, ...h].sort((a, b) => (Number(b?.at) || 0) - (Number(a?.at) || 0));

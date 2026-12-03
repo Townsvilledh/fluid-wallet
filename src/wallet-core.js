@@ -20937,6 +20937,277 @@ export function bridgeHistoryLine(record) {
   const n = (s) => `${Math.round(Number(s) || 0).toLocaleString()} sats`;
   return `Lightning -> Bitcoin bridge: ${n(record?.sourceSats)} from Lightning → ${n(record?.receiveSats)} to ${record?.btcAddress || "your Bitcoin address"} — ${bridgePhaseLabel(record)}.`;
 }
+// --- Arkade auto-exit (owner directive, 2026-12-01) ---
+// Sats that LAND in the user's Arkade wallet do not stay
+// there: while the wallet is unlocked they move out by
+// themselves — to the user's own Lightning wallet first (the
+// Satora Arkade -> Lightning lane), and to Bitcoin mainnet
+// (the operator offboard) when the Lightning route cannot
+// serve. Arkade is a crossing, not a vault (the bridge tab's
+// own warning), and an unattended balance is also an EXPIRY
+// risk — the auto-exit is the standing answer to both. The
+// manual bridge paths above are untouched; this engine only
+// automates their trigger.
+//
+// Safety shape, same as every other Fluid automation:
+// - The intent record is persisted BEFORE anything is signed
+//   or broadcast (state "in-flight"), so a reload or a lock
+//   mid-exit can never re-broadcast: the next run reconciles
+//   the in-flight record against the ground-truth stores
+//   (the Satora swap records for the Lightning leg, the live
+//   Arkade balance for the offboard) before it even thinks
+//   about starting a new exit.
+// - An exit only ever moves the CURRENT Arkade balance, read
+//   fresh at the moment of the attempt — a partial earlier
+//   move can never be double-spent, because the second
+//   attempt sees only what is actually still there, and both
+//   destinations are the user's own wallets.
+// - A locked or closed wallet signs nothing: the app stops
+//   calling while locked, and shouldStop is re-checked
+//   before every signing step; the exit resumes on the next
+//   unlock's run.
+// - Dust is honest: an amount neither route can move stays
+//   put with the reason recorded on a "dust" record (the
+//   Arkade view shows it), and every later credit re-runs
+//   the engine — a top-up that lifts the balance over a
+//   route's floor exits as one combined amount.
+export const ARKADE_AUTO_EXIT_STORAGE_KEY = "fluid_arkade_auto_exit_v1";
+function validArkadeAutoExitRecord(r) {
+  return !!r && typeof r === "object" && typeof r.id === "string" && !!r.id
+    && ["in-flight", "done", "failed", "dust"].includes(r.state)
+    && Number.isFinite(Number(r.amountSats));
+}
+export function loadArkadeAutoExitRecords(storage) {
+  try {
+    const list = JSON.parse(storage.getItem(ARKADE_AUTO_EXIT_STORAGE_KEY) || "[]");
+    return Array.isArray(list) ? list.filter(validArkadeAutoExitRecord) : [];
+  } catch { return []; }
+}
+export function saveArkadeAutoExitRecord(storage, record) {
+  if (!validArkadeAutoExitRecord(record)) return loadArkadeAutoExitRecords(storage);
+  const list = loadArkadeAutoExitRecords(storage).filter(r => r.id !== record.id);
+  list.unshift(record);
+  try { storage.setItem(ARKADE_AUTO_EXIT_STORAGE_KEY, JSON.stringify(list.slice(0, 50))); } catch { /* storage full/blocked: the in-memory record still stands */ }
+  return list;
+}
+/** Parse the pair-limit refusal in Satora's own route copy
+ *  (the route's "below Satora's minimum of N sats" and
+ *  "above Satora's maximum of N sats" refusals, as worded by
+ *  getSatoraArkadeSourceRoute) into a structured refusal,
+ *  or null when the message is some other refusal. Core
+ *  parsing core's own route copy, pinned by tests so the
+ *  two cannot drift apart silently. */
+export function parseSatoraRouteLimitSats(message) {
+  const m = String(message || "").match(/(below|above) Satora's (minimum|maximum) of ([\d,]+) sats/); // the route-limit lines of getSatoraArkadeSourceRoute
+  if (!m) return null;
+  const sats = Math.floor(Number(m[3].replace(/,/g, "")) || 0);
+  if (!(sats > 0)) return null;
+  return { kind: m[1] === "below" ? "below-min" : "above-max", sats };
+}
+/** The dust verdict's sentence: why this balance is staying
+ *  in Arkade for now. Pure; the Arkade view and Activity
+ *  render it verbatim, so the user is never left guessing
+ *  whether a small balance was forgotten. */
+export function arkadeAutoExitDustReason({ balanceSats, lnRefusal = null, btcRefusal = null } = {}) {
+  const n = (s) => `${Math.round(Number(s) || 0).toLocaleString()} sats`;
+  const parts = [];
+  if (lnRefusal?.kind === "below-min" && lnRefusal.minSats)
+    parts.push(`the Lightning route needs at least ${n(lnRefusal.minSats)}`);
+  else if (lnRefusal?.kind === "above-max" && lnRefusal.maxSats)
+    parts.push(`the Lightning route takes at most ${n(lnRefusal.maxSats)} at a time`);
+  else if (lnRefusal)
+    parts.push("the Lightning route can't take it right now");
+  if (btcRefusal) parts.push("the Bitcoin exit would leave nothing above its fee and the operator's dust floor");
+  const why = parts.length ? parts.join(", and ") : "neither exit route can move it right now";
+  return `${n(balanceSats)} is below what either exit route can move: ${why}. It stays in Arkade and moves out automatically once more sats land on top of it.`;
+}
+/** The one sentence every surface uses for an auto-exit
+ *  record (Activity, the Arkade view): what moved, where it
+ *  went, and why — or, for a failure, the honest reason and
+ *  the fact that the sats never left. Accepts the record
+ *  itself or any object carrying the same fields (the
+ *  Activity entry mirrors them). */
+export function arkadeAutoExitSentence(x) {
+  const n = (s) => `${Math.round(Number(s) || 0).toLocaleString()} sats`;
+  const amt = n(x?.amountSats);
+  const dest = x?.route === "lightning" ? "your Lightning wallet"
+    : x?.route === "bitcoin" ? `Bitcoin mainnet${x?.dest ? ` (${String(x.dest)})` : ""}`
+    : "out of Arkade";
+  if (x?.state === "done") return `Auto-exit: moved ${amt} from Arkade to ${dest} — sats that land in Arkade move out automatically.`;
+  if (x?.state === "in-flight") return `Auto-exit in progress: moving ${amt} from Arkade to ${dest}…`;
+  if (x?.state === "failed") return `Auto-exit couldn't move ${amt} out of Arkade — ${x?.failure || "the exit didn't go through."} Your sats are still in Arkade; Fluid will try again automatically.`;
+  if (x?.state === "dust") return `Auto-exit waiting: ${x?.reason || `${amt} is below what either exit route can move right now.`}`;
+  return `Auto-exit: ${amt} in Arkade.`;
+}
+let arkadeAutoExitSeq = 0;
+/** Run ONE auto-exit pass. All live hands are injected by
+ *  the app (the same boundary as the milestone runner):
+ *  balanceSats reads the Arkade session, quoteLightning
+ *  resolves { route, invoice?, dest? } or { refusal } for the
+ *  Satora Arkade -> Lightning lane (it mints the destination
+ *  invoice on the user's own node), executeLightning runs
+ *  executeSatoraArkadeSourceRoute, quoteBitcoin /
+ *  executeBitcoin wrap getArkadeOffboardRoute /
+ *  executeArkadeOffboardRoute. Returns a summary:
+ *  { action: "idle" | "paused" | "in-flight" | "exited" |
+ *    "failed" | "dust", record, lnError?, btcError? }. */
+export async function runArkadeAutoExit({
+  storage, balanceSats, btcAddress = null,
+  quoteLightning = null, executeLightning = null,
+  quoteBitcoin = null, executeBitcoin = null,
+  shouldStop = () => false,
+  now = () => Date.now(),
+} = {}) {
+  if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
+    throw new Error("Arkade auto-exit needs storage for its intent records — refusing to move sats unrecorded.");
+  if (typeof balanceSats !== "function")
+    throw new Error("Arkade auto-exit needs a balance read.");
+  const out = { action: "idle", record: null };
+  const stamp = () => now();
+  const newRecord = (fields) => ({
+    id: `ax-${stamp().toString(36)}-${(++arkadeAutoExitSeq).toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+    kind: "arkade-auto-exit", state: "in-flight", route: null, amountSats: 0,
+    dest: null, invoice: null, swapId: null, txids: [], failure: null, reason: null,
+    createdAt: stamp(), updatedAt: stamp(), ...fields,
+  });
+  const settle = (record, fields) => {
+    Object.assign(record, fields, { updatedAt: stamp() });
+    saveArkadeAutoExitRecord(storage, record);
+    return record;
+  };
+  // 1. Reconcile a previous in-flight exit BEFORE anything
+  //    new is contemplated — this is what makes a reload or
+  //    a lock mid-exit safe: the same funds are never exited
+  //    twice, because the new attempt only starts once the
+  //    old one is settled against the ground truth.
+  const inFlight = loadArkadeAutoExitRecords(storage).find(r => r.state === "in-flight");
+  if (inFlight) {
+    let settled = false;
+    if (inFlight.route === "lightning") {
+      const swaps = loadSatoraSwapRecords(storage);
+      const swap = (inFlight.swapId && swaps.find(r => r.id === inFlight.swapId))
+        || swaps.find(r => r.sourceKey === "arkade" && r.destKey === "lightning" && Number(r.createdAt || 0) >= inFlight.createdAt - 5000);
+      if (swap && swap.fundTxHash) {
+        settle(inFlight, { state: "done", swapId: swap.id, txids: [swap.fundTxHash] });
+        settled = true;
+      } else {
+        // The creation never funded (or never persisted):
+        // no VTXO moved, so nothing is owed to anyone — the
+        // attempt is honestly dead and a fresh one may run.
+        settle(inFlight, { state: "failed", failure: "Fluid was closed or locked before the exit could be sent — nothing was sent." });
+        settled = true;
+      }
+    } else if (inFlight.route === "bitcoin") {
+      if (Array.isArray(inFlight.txids) && inFlight.txids.length) {
+        settle(inFlight, { state: "done" });
+        settled = true;
+      } else {
+        let bal = NaN;
+        try { bal = Math.floor(Number(await balanceSats())); } catch { bal = NaN; }
+        if (Number.isFinite(bal) && bal < inFlight.amountSats) {
+          // The balance dropped by (at least) the exited
+          // amount: the submission landed before the
+          // interruption, even though its txid never made
+          // it into the record.
+          settle(inFlight, { state: "done" });
+          settled = true;
+        } else if (Number.isFinite(bal)) {
+          settle(inFlight, { state: "failed", failure: "Fluid was closed or locked before the exit was submitted — nothing was sent." });
+          settled = true;
+        }
+      }
+    } else {
+      settle(inFlight, { state: "failed", failure: "Fluid was closed or locked mid-exit — nothing was sent." });
+      settled = true;
+    }
+    if (!settled) { out.action = "in-flight"; out.record = inFlight; return out; }
+    out.record = inFlight;
+  }
+  if (shouldStop()) { out.action = "paused"; return out; }
+  const balance = Math.floor(Number(await balanceSats().catch(() => 0)) || 0);
+  if (!(balance > 0)) { out.action = "idle"; return out; }
+  // 2. Lightning first.
+  let lnRefusal = null;
+  if (quoteLightning && executeLightning) {
+    let q = null;
+    try { q = await quoteLightning(balance); }
+    catch (e) {
+      const lim = parseSatoraRouteLimitSats(e?.message);
+      lnRefusal = { kind: lim?.kind || "unavailable", minSats: lim?.kind === "below-min" ? lim.sats : null, maxSats: lim?.kind === "above-max" ? lim.sats : null, message: e?.message || String(e) };
+    }
+    if (q && q.refusal) lnRefusal = q.refusal;
+    if (q && q.route) {
+      if (shouldStop()) { out.action = "paused"; return out; }
+      const record = newRecord({ route: "lightning", amountSats: balance, dest: q.dest || null, invoice: q.invoice || null });
+      saveArkadeAutoExitRecord(storage, record);
+      out.record = record;
+      try {
+        const res = await executeLightning(q.route);
+        const txids = Array.isArray(res) ? res.map(String) : (Array.isArray(res?.txids) ? res.txids.map(String) : []);
+        settle(record, { state: "done", txids, swapId: res && !Array.isArray(res) && res.swapId ? res.swapId : record.swapId });
+        out.action = "exited";
+        return out;
+      } catch (e) {
+        // A throw after the funding send landed must NOT fall
+        // through to a second exit of the same sats: the
+        // Satora record store is the ground truth — a funded
+        // record means the exit is real and Satora completes
+        // it server-side.
+        const funded = loadSatoraSwapRecords(storage)
+          .find(r => r.sourceKey === "arkade" && r.destKey === "lightning" && r.fundTxHash && Number(r.createdAt || 0) >= record.createdAt - 5000);
+        if (funded) {
+          settle(record, { state: "done", swapId: funded.id, txids: [funded.fundTxHash] });
+          out.action = "exited";
+          return out;
+        }
+        settle(record, { state: "failed", failure: e?.message || String(e) });
+        out.lnError = e;
+        // Fall through to the Bitcoin exit with a FRESH
+        // balance read: only what is actually still in
+        // Arkade can be exited, never the same sats twice.
+      }
+    }
+  }
+  // 3. Bitcoin mainnet fallback.
+  if (shouldStop()) { out.action = "paused"; return out; }
+  const fresh = Math.floor(Number(await balanceSats().catch(() => 0)) || 0);
+  if (!(fresh > 0)) { out.action = out.record?.state === "failed" ? "failed" : "idle"; return out; }
+  let btcRefusal = null;
+  if (quoteBitcoin && executeBitcoin && btcAddress) {
+    let route = null;
+    try { route = await quoteBitcoin(fresh, btcAddress); }
+    catch (e) { btcRefusal = { message: e?.message || String(e) }; }
+    if (route) {
+      if (shouldStop()) { out.action = "paused"; return out; }
+      const record = newRecord({ route: "bitcoin", amountSats: fresh, dest: btcAddress });
+      saveArkadeAutoExitRecord(storage, record);
+      out.record = record;
+      try {
+        const res = await executeBitcoin(route);
+        const txids = Array.isArray(res) ? res.map(String) : (Array.isArray(res?.txids) ? res.txids.map(String) : []);
+        settle(record, { state: "done", txids });
+        out.action = "exited";
+        return out;
+      } catch (e) {
+        settle(record, { state: "failed", failure: e?.message || String(e) });
+        out.action = "failed";
+        out.btcError = e;
+        return out;
+      }
+    } else if (!btcRefusal) btcRefusal = { message: "the offboard couldn't be quoted for this amount" };
+  }
+  // 4. Dust: neither route can serve this balance. Record
+  //    the reason (one standing record per amount — a repeat
+  //    pass refreshes it instead of piling up copies) and
+  //    leave the sats exactly where they are.
+  const reason = arkadeAutoExitDustReason({ balanceSats: fresh, lnRefusal, btcRefusal });
+  const existing = loadArkadeAutoExitRecords(storage).find(r => r.state === "dust" && r.amountSats === fresh);
+  const record = existing || newRecord({ state: "dust", route: null, amountSats: fresh });
+  settle(record, { state: "dust", reason });
+  out.action = "dust";
+  out.record = record;
+  return out;
+}
 // Base: two ordinary EVM transactions (exact-amount approve +
 // depositForBurn on Circle's canonical TokenMessengerV2 — the
 // same address on every EVM chain). Solana: one hand-rolled
@@ -40718,6 +40989,20 @@ export function formatHistoryEntry(x) {
   // state rides the entry and is refreshed at render from
   // the move record store, so a matured wait reads as ready
   // without any stored entry being rewritten.
+  // Arkade auto-exits carry their own sentence too (the
+  // generic shape would call an automatic move a "send" and
+  // slice the destination into nonsense): what moved, where
+  // it went, and why — or the honest failure. The state and
+  // the failure/reason text ride the entry and are refreshed
+  // at render from the auto-exit record store, exactly like
+  // the move entries below.
+  if (x?.msKind === "arkade-auto-exit") {
+    const sentence = arkadeAutoExitSentence({
+      state: x?.msState, route: x?.aeRoute, amountSats: x?.aeAmountSats,
+      dest: x?.to, failure: x?.aeFailure, reason: x?.aeReason,
+    });
+    return `<div class="hist">${escapeHtml(sentence)}${view}</div>`;
+  }
   if (x?.msKind === "move") {
     const amt = `${escapeHtml(x?.amount)} ${escapeHtml(x?.symbol)}`;
     if (x?.msState === "claimed") return `<div class="hist">Move complete — ${amt} claimed on Ethereum${view}</div>`;

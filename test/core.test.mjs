@@ -29,7 +29,7 @@ import { satoraSwapClaimKey, parseLnArkadePair, estimateLnArkadeFeeSats, buildLn
 import { fetchPinnedAsset, LnAssetError, sha256Hex } from "../src/ln-download.js";
 import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanSolanaSolOutlay, mayanSolanaFailureText, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
 import { DEST_GAS_ENOUGH, destGasSpec, destGasPlanFromBalance, planDestGas, isDestNativeToken, destChainName, formatDestGasLine, relayTopupOriginRaw, mayanSupportsSuiGasDropPair, suiCoinTypeEq, GAS_FALLBACK_STORAGE_KEY, loadGasFallbackRecords, saveGasFallbackRecord, newGasFallbackRecord, gasFallbackLeg2AmountRaw, gasFallbackNeedsAction, gasFallbackHistoryLine, executeGasFallbackRoute, isNoQuoteSwapError, swapFloorProbeRungs, findSwapRouteFloor, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapFromTokenIsHubAsset, SWAP_FLOOR_PROBE_USD, milestoneShapes, milestoneLabelFor, searchMilestoneCompositions, MILESTONE_SWAPS_STORAGE_KEY, loadMilestoneRecords, saveMilestoneRecord, newMilestoneRecord, milestoneNeedsAction, milestoneHistoryLine, hubTokenForChain, milestoneAddressFor, swapAddressBookEntry, swapOwnAddressFor, familyRowsTotalUsd, ERC20_ABI, milestoneTwoCrossingShapes, milestoneAltAnchorFor, MILESTONE_TWO_CROSSING_MAX_LEG_QUOTES, MILESTONE_TWO_CROSSING_HUBS, executeMilestoneRoute, milestoneAnchoredShapes, MILESTONE_ANCHORED_MAX_LEG_QUOTES, MILESTONE_LEG_DOWN_THRESHOLD, milestoneLegVerification, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, familyRollupTotalUsd } from "../src/wallet-core.js";
-import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute } from "../src/wallet-core.js";
+import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit } from "../src/wallet-core.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { mnemonicToSeedSync, mnemonicToEntropy } from "@scure/bip39";
@@ -28814,6 +28814,264 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   } finally {
     process.removeListener("unhandledRejection", swallowKD);
     for (const win of windowsKD) { try { win.close(); } catch { /* already closed */ } }
+  }
+}
+
+// ---------- Arkade auto-exit (owner directive, 2026-12-01) ----------
+// Funds landing on Arkade move out by themselves while the
+// wallet is unlocked: Lightning first, Bitcoin mainnet as
+// the fallback, dust recorded with its reason, and an
+// in-flight exit reconciled — never re-broadcast — after a
+// reload. The engine is core's runArkadeAutoExit with every
+// live hand injected, so the whole behaviour pins here.
+{
+  const memStorageAE = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } }; };
+  const BTC_AE = "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh";
+  const belowMinLn = () => { const e = new Error("That swap is below Satora's minimum of 1,000 sats for swaps out of Arkade on this route. Swap a little more."); e.satoraTerminal = true; return e; };
+
+  ok("auto-exit: Satora's pair-limit refusals parse into structured limits (core parsing core's own copy)",
+    parseSatoraRouteLimitSats("That swap is below Satora's minimum of 1,000 sats for swaps out of Arkade on this route.")?.kind === "below-min"
+    && parseSatoraRouteLimitSats("That swap is below Satora's minimum of 1,000 sats for swaps out of Arkade on this route.")?.sats === 1000
+    && parseSatoraRouteLimitSats("That swap is above Satora's maximum of 1,000,000 sats for this Arkade pair.")?.kind === "above-max"
+    && parseSatoraRouteLimitSats("That swap is above Satora's maximum of 1,000,000 sats for this Arkade pair.")?.sats === 1000000
+    && parseSatoraRouteLimitSats("some other refusal entirely") === null);
+
+  // Trigger: a balance while unlocked exits Lightning-first,
+  // and the intent record exists BEFORE the exit runs.
+  {
+    const st = memStorageAE();
+    const calls = [];
+    let inFlightAtExecute = null;
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 100000, btcAddress: BTC_AE,
+      quoteLightning: async (amt) => { calls.push("quoteLn:" + amt); return { route: { provider: "satora" }, invoice: "lnbc1invoice", dest: "Lightning" }; },
+      executeLightning: async () => { calls.push("execLn"); inFlightAtExecute = loadArkadeAutoExitRecords(st).find((r) => r.state === "in-flight"); return { txids: ["fundtx1"], swapId: "swap-1" }; },
+      quoteBitcoin: async () => { calls.push("quoteBtc"); return { provider: "arkade-offboard" }; },
+      executeBitcoin: async () => { calls.push("execBtc"); return ["btctx"]; },
+    });
+    ok("auto-exit: a credit while unlocked exits on the Lightning route first — Bitcoin is never even quoted",
+      res.action === "exited" && res.record.state === "done" && res.record.route === "lightning"
+      && res.record.txids[0] === "fundtx1" && res.record.swapId === "swap-1" && res.record.amountSats === 100000
+      && calls.join() === "quoteLn:100000,execLn");
+    ok("auto-exit: the intent record is persisted BEFORE the exit is signed or broadcast (reload-safe by construction)",
+      !!inFlightAtExecute && inFlightAtExecute.amountSats === 100000 && inFlightAtExecute.route === "lightning");
+  }
+
+  // Fallback 1: the Lightning route refuses (below its floor).
+  {
+    const st = memStorageAE();
+    const calls = [];
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 500, btcAddress: BTC_AE,
+      quoteLightning: async () => { calls.push("quoteLn"); throw belowMinLn(); },
+      executeLightning: async () => { calls.push("execLn"); return ["x"]; },
+      quoteBitcoin: async (amt, addr) => { calls.push(`quoteBtc:${amt}:${addr}`); return { provider: "arkade-offboard", fromAmount: String(amt) }; },
+      executeBitcoin: async () => { calls.push("execBtc"); return ["btctx2"]; },
+    });
+    ok("auto-exit: when the Lightning route can't serve (below its floor), the Bitcoin exit takes the same balance",
+      res.action === "exited" && res.record.route === "bitcoin" && res.record.amountSats === 500 && res.record.dest === BTC_AE
+      && res.record.txids[0] === "btctx2" && calls.join() === `quoteLn,quoteBtc:500:${BTC_AE},execBtc`);
+  }
+
+  // Fallback 2: the Lightning execution fails before funding.
+  {
+    const st = memStorageAE();
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 8000, btcAddress: BTC_AE,
+      quoteLightning: async () => ({ route: { provider: "satora" }, invoice: "lnbc1x", dest: "Lightning" }),
+      executeLightning: async () => { throw new Error("The Arkade send returned no transaction id."); },
+      quoteBitcoin: async (amt) => ({ provider: "arkade-offboard", fromAmount: String(amt) }),
+      executeBitcoin: async () => ["btctx3"],
+    });
+    const recs = loadArkadeAutoExitRecords(st);
+    ok("auto-exit: a Lightning execution failing before funding falls back to Bitcoin, and the failure is recorded honestly on its own record",
+      res.action === "exited" && res.record.route === "bitcoin" && res.record.txids[0] === "btctx3"
+      && recs.some((r) => r.route === "lightning" && r.state === "failed" && /no transaction id/.test(r.failure)));
+  }
+
+  // Fallback guard: a Lightning execution that throws AFTER
+  // funding must not fall through to a second exit.
+  {
+    const st = memStorageAE();
+    let btcQuoted = false;
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 8000, btcAddress: BTC_AE,
+      quoteLightning: async () => ({ route: { provider: "satora" }, invoice: "lnbc1x", dest: "Lightning" }),
+      executeLightning: async () => {
+        // The funding landed and the record persisted; the
+        // throw is a post-funding surface error.
+        saveSatoraSwapRecord(st, { id: "swap-funded", status: "pending", sourceKey: "arkade", destKey: "lightning", fundTxHash: "fundtxF", createdAt: Date.now(), updatedAt: Date.now() });
+        throw new Error("status read failed after funding");
+      },
+      quoteBitcoin: async () => { btcQuoted = true; return { provider: "arkade-offboard" }; },
+      executeBitcoin: async () => ["btctx"],
+    });
+    ok("auto-exit: a throw after the Lightning funding landed settles as that exit — never a second exit of the same sats",
+      res.action === "exited" && res.record.state === "done" && res.record.route === "lightning"
+      && res.record.swapId === "swap-funded" && res.record.txids[0] === "fundtxF" && btcQuoted === false);
+  }
+
+  // Pause: locked from the start, and a lock landing mid-pass.
+  {
+    const st = memStorageAE();
+    let quoted = 0;
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 5000, btcAddress: BTC_AE,
+      quoteLightning: async () => { quoted++; return { route: {} }; },
+      executeLightning: async () => ["x"],
+      quoteBitcoin: async () => { quoted++; return {}; },
+      executeBitcoin: async () => ["y"],
+      shouldStop: () => true,
+    });
+    ok("auto-exit: locked or closed signs nothing — a stopped pass quotes nothing and writes no intent",
+      res.action === "paused" && quoted === 0 && loadArkadeAutoExitRecords(st).length === 0);
+  }
+  {
+    const st = memStorageAE();
+    let stop = false, execCalled = false;
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 5000, btcAddress: BTC_AE,
+      quoteLightning: async () => { stop = true; return { route: { provider: "satora" }, invoice: "lnbc1y", dest: "Lightning" }; },
+      executeLightning: async () => { execCalled = true; return ["x"]; },
+      quoteBitcoin: async () => null,
+      executeBitcoin: async () => ["y"],
+      shouldStop: () => stop,
+    });
+    ok("auto-exit: a lock landing after the quote parks the pass BEFORE any signing — it resumes on the next unlock's run",
+      res.action === "paused" && !execCalled && !loadArkadeAutoExitRecords(st).some((r) => r.state === "in-flight"));
+  }
+
+  // Dust: below both routes, recorded with the reason; a
+  // later top-up credit exits the combined amount.
+  {
+    const st = memStorageAE();
+    let bal = 300, execs = 0;
+    const deps = {
+      storage: st, balanceSats: async () => bal, btcAddress: BTC_AE,
+      quoteLightning: async () => { throw belowMinLn(); },
+      executeLightning: async () => { execs++; return ["ln"]; },
+      quoteBitcoin: async () => null,
+      executeBitcoin: async () => { execs++; return ["btc"]; },
+    };
+    const dust1 = await runArkadeAutoExit(deps);
+    const dust2 = await runArkadeAutoExit(deps);
+    ok("auto-exit: a balance neither route can move stays put as recorded dust — the reason names the Lightning floor, and repeats refresh one standing record",
+      dust1.action === "dust" && dust1.record.state === "dust" && /1,000 sats/.test(dust1.record.reason)
+      && /stays in Arkade/.test(dust1.record.reason) && execs === 0
+      && loadArkadeAutoExitRecords(st).filter((r) => r.state === "dust").length === 1 && dust2.action === "dust");
+    ok("auto-exit: the dust sentence is the one the Arkade view renders — never a silent skip",
+      arkadeAutoExitSentence(dust1.record).startsWith("Auto-exit waiting:") && arkadeAutoExitSentence(dust1.record).includes(dust1.record.reason));
+    bal = 5000;
+    deps.quoteLightning = async () => ({ route: { provider: "satora" }, invoice: "lnbc1z", dest: "Lightning" });
+    deps.executeLightning = async () => { execs++; return { txids: ["fundtx5"], swapId: "swap-5" }; };
+    const topped = await runArkadeAutoExit(deps);
+    ok("auto-exit: a later credit lifting the balance over the floor exits the COMBINED amount (dust + top-up together)",
+      topped.action === "exited" && topped.record.amountSats === 5000 && topped.record.state === "done" && topped.record.route === "lightning");
+  }
+
+  // Reload safety: in-flight records reconcile against the
+  // ground truth instead of re-broadcasting.
+  {
+    const st = memStorageAE();
+    const t0 = Date.now();
+    saveArkadeAutoExitRecord(st, { id: "ax-test-ln", kind: "arkade-auto-exit", state: "in-flight", route: "lightning", amountSats: 100000, dest: "Lightning", invoice: "lnbc1q", swapId: "swap-9", txids: [], failure: null, reason: null, createdAt: t0, updatedAt: t0 });
+    saveSatoraSwapRecord(st, { id: "swap-9", status: "pending", sourceKey: "arkade", destKey: "lightning", fundTxHash: "fundtx9", createdAt: t0, updatedAt: t0 });
+    let execs = 0;
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 0, btcAddress: BTC_AE,
+      quoteLightning: async () => { execs++; return { route: {} }; },
+      executeLightning: async () => { execs++; return ["x"]; },
+      quoteBitcoin: async () => { execs++; return {}; },
+      executeBitcoin: async () => { execs++; return ["y"]; },
+    });
+    const rec = loadArkadeAutoExitRecords(st).find((r) => r.id === "ax-test-ln");
+    ok("auto-exit: a reload with a funded in-flight Lightning exit reconciles it done — the same funds are never exited twice",
+      res.action === "idle" && rec.state === "done" && rec.txids[0] === "fundtx9" && execs === 0);
+  }
+  {
+    const st = memStorageAE();
+    const t0 = Date.now();
+    saveArkadeAutoExitRecord(st, { id: "ax-test-btc", kind: "arkade-auto-exit", state: "in-flight", route: "bitcoin", amountSats: 100000, dest: BTC_AE, invoice: null, swapId: null, txids: [], failure: null, reason: null, createdAt: t0, updatedAt: t0 });
+    let execs = 0;
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 0, btcAddress: BTC_AE,
+      quoteLightning: async () => { execs++; return { route: {} }; },
+      executeLightning: async () => { execs++; return ["x"]; },
+      quoteBitcoin: async () => { execs++; return {}; },
+      executeBitcoin: async () => { execs++; return ["y"]; },
+    });
+    const rec = loadArkadeAutoExitRecords(st).find((r) => r.id === "ax-test-btc");
+    ok("auto-exit: a reload with an in-flight Bitcoin exit whose balance is gone reconciles it done (the submission landed before the interruption)",
+      res.action === "idle" && rec.state === "done" && execs === 0);
+  }
+  {
+    const st = memStorageAE();
+    const t0 = Date.now();
+    saveArkadeAutoExitRecord(st, { id: "ax-test-btc2", kind: "arkade-auto-exit", state: "in-flight", route: "bitcoin", amountSats: 5000, dest: BTC_AE, invoice: null, swapId: null, txids: [], failure: null, reason: null, createdAt: t0, updatedAt: t0 });
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => 5000, btcAddress: BTC_AE,
+      quoteLightning: async () => ({ route: { provider: "satora" }, invoice: "lnbc1r", dest: "Lightning" }),
+      executeLightning: async () => ({ txids: ["fundtxR"], swapId: "swap-r" }),
+      quoteBitcoin: async () => null,
+      executeBitcoin: async () => ["y"],
+    });
+    const rec = loadArkadeAutoExitRecords(st).find((r) => r.id === "ax-test-btc2");
+    ok("auto-exit: an in-flight exit that never submitted (balance untouched) settles failed-honest and the resumed pass exits the sats afresh",
+      rec.state === "failed" && /nothing was sent/.test(rec.failure)
+      && res.action === "exited" && res.record.route === "lightning" && res.record.amountSats === 5000);
+  }
+  {
+    const st = memStorageAE();
+    const t0 = Date.now();
+    saveArkadeAutoExitRecord(st, { id: "ax-test-stuck", kind: "arkade-auto-exit", state: "in-flight", route: "bitcoin", amountSats: 5000, dest: BTC_AE, invoice: null, swapId: null, txids: [], failure: null, reason: null, createdAt: t0, updatedAt: t0 });
+    let execs = 0;
+    const res = await runArkadeAutoExit({
+      storage: st, balanceSats: async () => { throw new Error("balance unreadable"); }, btcAddress: BTC_AE,
+      quoteLightning: async () => { execs++; return { route: {} }; },
+      executeLightning: async () => { execs++; return ["x"]; },
+      quoteBitcoin: async () => { execs++; return {}; },
+      executeBitcoin: async () => { execs++; return ["y"]; },
+    });
+    const rec = loadArkadeAutoExitRecords(st).find((r) => r.id === "ax-test-stuck");
+    ok("auto-exit: an in-flight exit whose ground truth can't be read stays in-flight — nothing new is signed over an unsettled exit",
+      res.action === "in-flight" && rec.state === "in-flight" && execs === 0);
+  }
+
+  // Activity contents.
+  {
+    const doneLn = arkadeAutoExitSentence({ state: "done", route: "lightning", amountSats: 100000 });
+    const doneBtc = arkadeAutoExitSentence({ state: "done", route: "bitcoin", amountSats: 500, dest: BTC_AE });
+    const failed = arkadeAutoExitSentence({ state: "failed", route: "lightning", amountSats: 500, failure: "the route refused." });
+    ok("auto-exit: the Activity sentence states what moved, where it went, and why — and the honest failure",
+      doneLn.includes("100,000 sats") && doneLn.includes("your Lightning wallet") && doneLn.includes("move out automatically")
+      && doneBtc.includes("Bitcoin mainnet") && doneBtc.includes(BTC_AE)
+      && failed.includes("the route refused.") && failed.includes("still in Arkade"));
+    const entry = formatHistoryEntry({ msKind: "arkade-auto-exit", msState: "done", aeRoute: "lightning", aeAmountSats: 100000, to: "", hash: "fundtx1" });
+    ok("auto-exit: Activity renders the auto-exit sentence, not the generic send shape",
+      entry.includes("Auto-exit: moved 100,000 sats") && !entry.includes("Sent "));
+    ok("auto-exit: the record store round-trips and the storage key rides the fluid_ wipe prefix",
+      ARKADE_AUTO_EXIT_STORAGE_KEY === "fluid_arkade_auto_exit_v1" && ARKADE_AUTO_EXIT_STORAGE_KEY.startsWith("fluid_")
+      && (() => { const st = memStorageAE(); saveArkadeAutoExitRecord(st, { id: "ax-rt", kind: "arkade-auto-exit", state: "dust", route: null, amountSats: 42, dest: null, invoice: null, swapId: null, txids: [], failure: null, reason: "r", createdAt: 1, updatedAt: 1 }); return loadArkadeAutoExitRecords(st).length === 1; })());
+  }
+
+  // App wiring (source pins, as in sections 61/62).
+  {
+    const appSrcAE = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+    ok("auto-exit: entering the app starts the engine, the while-unlocked tick is the credit detector, and a bridge claim kicks it immediately",
+      appSrcAE.includes("if (wallet) startArkadeAutoExit();")
+      && appSrcAE.includes("arkAutoExitTimer = setInterval(() => { if (wallet) kickArkadeAutoExit(); }, 60000)")
+      && appSrcAE.includes("kickArkadeAutoExit(true);")
+      && appSrcAE.includes("shouldStop: () => lockEpoch !== epoch || !wallet"));
+    ok("auto-exit: the engine's live hands are the existing paths — the Satora Arkade-source executor for Lightning, the offboard executor for Bitcoin",
+      appSrcAE.includes("executeSatoraArkadeSourceRoute({") && appSrcAE.includes("getSatoraArkadeSourceRoute({")
+      && appSrcAE.includes("executeArkadeOffboardRoute({") && appSrcAE.includes("getArkadeOffboardRoute({")
+      && appSrcAE.includes("lnSession.createInvoice(netSats * 1000"));
+    ok("auto-exit: the Arkade view stands the explainer and renders the dust verdict in the open — never a silent skip",
+      appSrcAE.includes("Auto-exit is on: sats that land here move out by themselves")
+      && appSrcAE.includes("arkadeAutoExitSentence(aeDust)") && appSrcAE.includes("arkadeAutoExitSentence(aeLatest)"));
+    ok("auto-exit: settled attempts write their Activity entry from the record, keyed by its id",
+      appSrcAE.includes("function writeArkadeAutoExitHistory(record)")
+      && appSrcAE.includes('msKind: "arkade-auto-exit", msState: record.state'));
   }
 }
 
