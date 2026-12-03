@@ -1294,7 +1294,7 @@ function refreshGate() {
 // wallet itself is never locked out.
 let kycGateResolver = null;
 let kycGateBusy = false;
-let kycGateCtx = null; // { provider, verifier, country } for the open screen
+let kycGateCtx = null; // { provider, verifier, country, mode, fromSheet } for the open screen
 function paintKycCountry() {
   const code = $("kycCountry").value;
   const entry = kycCountry(code);
@@ -1310,14 +1310,37 @@ function paintKycCountry() {
     $("kycIdLabel").textContent = entry.idLabel;
     $("kycIdNumber").placeholder = entry.idLabel;
   }
-  // An unsupported country is an honest dead end for this route,
-  // not a trap: the same Not-now the unreachable path offers.
-  show("kycLaterBtn", !available);
+  // The exit is ALWAYS visible (defect D2, 2026-12-03 walk):
+  // Not now used to render only on the unsupported-country dead
+  // end, so the normal path left it display:none (0×0) and
+  // Verify was the only control on screen — no way out of the
+  // panel short of reloading the app. The note stays scoped to
+  // the dead-end states it describes.
+  show("kycLaterBtn", true);
   show("kycLaterNote", !available);
   if (!available) msg("kycMsg", "");
 }
-function openVerification(req, providerName) {
-  kycGateCtx = { provider: providerName, verifier: req.verifier, country: req.country || null };
+function openVerification(req, providerName, mode) {
+  // Defect D1 (2026-12-03 walk): this panel is a SCREEN (a
+  // top-level section, like onboard/app), but it used to open
+  // while the ramp sheet — a fixed overlay — was still up, so
+  // the panel painted BEHIND the sheet and the row tap looked
+  // dead. The sheet is dismissed first, instantly: closeSheet
+  // runs its bookkeeping (close hook, history disarm — the same
+  // takeover lockWallet performs), then the root is hidden on
+  // the spot rather than after closeSheet's 190ms animated
+  // close, which would leave it covering the panel for the
+  // whole animation. closeSheet's own delayed hide then lands
+  // on an already-hidden root (a no-op), and any reopen bumps
+  // sheetGen and cancels it. The origin is remembered so an
+  // exit can return the user to the sheet they came from.
+  const sheetWasOpen = !!($("sheetRoot") && !$("sheetRoot").classList.contains("hidden"));
+  if (sheetWasOpen) {
+    closeSheet(true);
+    const sr = $("sheetRoot");
+    if (sr) { sr.classList.remove("closing"); show("sheetRoot", false); }
+  }
+  kycGateCtx = { provider: providerName, verifier: req.verifier, country: req.country || null, mode: mode || null, fromSheet: sheetWasOpen };
   const sel = $("kycCountry");
   if (!sel.options.length) {
     for (const c of KYC_COUNTRIES) {
@@ -1344,16 +1367,24 @@ function openVerification(req, providerName) {
 function closeVerification(verified) {
   show("kycBox", false);
   $("kycIdNumber").value = "";
+  const ctx = kycGateCtx;
   kycGateCtx = null;
   const r = kycGateResolver;
   kycGateResolver = null;
   if (r) r(verified);
   refreshGate();
+  // An exit (Not now) returns the user to the ramp sheet they
+  // came from, reopened fresh — the walk's D2 criterion. A
+  // verified close never reopens: the row's own flow proceeds
+  // from here (link-out, or the Peer sheet). Exiting records
+  // nothing: the only write in this whole flow is the verdict
+  // record on a verified verdict, in the Verify handler.
+  if (!verified && ctx && ctx.fromSheet && ctx.mode) rampSheet(ctx.mode);
 }
 /** Show the screen for one requiring cell; resolves true only on
  *  a verified verdict. */
-function runVerificationGate(req, providerName) {
-  openVerification(req, providerName);
+function runVerificationGate(req, providerName, mode) {
+  openVerification(req, providerName, mode);
   return new Promise((resolve) => { kycGateResolver = resolve; });
 }
 /** The just-in-time trigger the ramp sheet calls before a route
@@ -1365,7 +1396,7 @@ async function ensureRampVerification(providerName, mode) {
   if (!req) return true;
   try { if (walletVerifiedFor(localStorage.getItem(VAULT_KEY), req.verifier)) return true; } catch { /* a storage read failure asks again — the safe direction */ }
   if (kycGateResolver) return false; // a verification is already on screen
-  return runVerificationGate(req, providerName);
+  return runVerificationGate(req, providerName, mode);
 }
 $("kycVerifyBtn").onclick = async () => {
   if (kycGateBusy || !kycGateCtx) return;
@@ -1382,19 +1413,24 @@ $("kycVerifyBtn").onclick = async () => {
   try {
     const customerRef = (() => { try { return localStorage.getItem("fluid_name"); } catch { return null; } })() || (wallet && wallet.address) || null;
     const res = await verifyIdNumber({ verifier: kycGateCtx.verifier, country: code, idNumber: raw, customerRef });
+    // The screen was closed while the call was in flight (Not
+    // now, or a lock settling the gate): the late result is
+    // dropped — an exit records nothing, not even a verified
+    // verdict that lands after it.
+    if (!kycGateCtx) return;
     if (res.status === "verified") {
       try { localStorage.setItem(VAULT_KEY, withKycRecord(localStorage.getItem(VAULT_KEY), res.record)); } catch { /* storage unavailable — unverified is the honest state; the screen returns at the next use of the cell */ }
       closeVerification(true);
       return;
     }
     msg("kycMsg", res.message);
-    if (res.status === "unreachable" || res.status === "unsupported") {
-      // Honest, cell-scoped degradation: this route is unavailable
-      // right now; the wallet is untouched. Not-now returns to the
-      // sheet without proceeding.
-      show("kycLaterBtn", true);
-      show("kycLaterNote", true);
-    }
+    // Every non-verified outcome — a plain rejection, an
+    // unreachable service, an unsupported country — is honest,
+    // cell-scoped degradation: the route does not proceed, the
+    // wallet is untouched, and the exit plus its note are on
+    // screen (D2). Not now returns to the sheet.
+    show("kycLaterBtn", true);
+    show("kycLaterNote", true);
   } finally {
     kycGateBusy = false;
     $("kycVerifyBtn").disabled = false;

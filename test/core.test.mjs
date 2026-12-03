@@ -28601,8 +28601,220 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     idxSrcK.includes('id="kycBox"') && idxSrcK.includes('id="kycCountry"')
     && idxSrcK.includes('id="kycIdNumber"') && idxSrcK.includes('id="kycVerifyBtn"')
     && idxSrcK.includes('id="kycLaterBtn"'));
+  // Walk defects D1/D2 (2026-12-03): the panel opened BEHIND
+  // the still-open ramp sheet, and its Not now exit rendered
+  // display:none on the normal path. The presentation pins:
+  // opening the screen dismisses the sheet BEFORE the panel is
+  // shown; the exit is shown unconditionally; an exit reopens
+  // the sheet it came from; a verdict landing after an exit is
+  // dropped, never recorded.
+  const openVerSrc = appSrcK.slice(appSrcK.indexOf("function openVerification"), appSrcK.indexOf("function closeVerification"));
+  ok("kyc D1: opening the verification screen dismisses the ramp sheet BEFORE the panel is shown",
+    openVerSrc.includes("closeSheet(true)")
+    && openVerSrc.indexOf("closeSheet(true)") < openVerSrc.indexOf('show("kycBox", true)')
+    && openVerSrc.includes('show("sheetRoot", false)'));
+  const paintKycSrc = appSrcK.slice(appSrcK.indexOf("function paintKycCountry"), appSrcK.indexOf("function openVerification"));
+  ok("kyc D2: the Not now exit is shown on EVERY paint — never scoped to the unavailable-country path",
+    paintKycSrc.includes('show("kycLaterBtn", true);') && !paintKycSrc.includes('show("kycLaterBtn", !available)'));
+  const closeVerSrc = appSrcK.slice(appSrcK.indexOf("function closeVerification"), appSrcK.indexOf("function runVerificationGate"));
+  ok("kyc D2: an unverified close from a sheet reopens that ramp sheet; a verified close does not",
+    closeVerSrc.includes("if (!verified && ctx && ctx.fromSheet && ctx.mode) rampSheet(ctx.mode);"));
+  ok("kyc D2: a verdict that lands after the screen was closed is dropped, not recorded",
+    kycBlock.includes("if (!kycGateCtx) return;"));
   ok("kyc: the KDF re-encryption carries every verdict record across",
     appSrcK.includes("for (const rec of readKycRecords(stored)) upgraded = withKycRecord(upgraded, rec);"));
+}
+
+// Walk defects D1/D2 — the drive (2026-12-03). The shipped JIT
+// screen failed first-user QA on PRESENTATION, not gating: (D1)
+// tapping the Linq BUY row opened the panel behind the still-open
+// buy sheet — three consecutive screenshots byte-identical, the
+// tap looked dead; (D2) the panel's Not now button rendered
+// display:none (0×0), leaving no visible way out. This drive
+// repeats the walk's shape in jsdom: a real wallet through the
+// real creation flow, the real Buy sheet, the real Linq row tap,
+// and the walk's own visibility test — computed display (in the
+// walk, display:none is exactly what made a control 0×0; jsdom
+// has no layout, so computed display is the same signal, verified
+// against this bundle's stylesheet). On the unfixed code the
+// sheet stays up over the panel and the exit computes to none.
+{
+  const { JSDOM } = await import("jsdom");
+  const { build: esbuildKD } = await import("esbuild");
+  const PWKD = "WalkPassKyc!";
+  const NAMEKD = "verifykyc" + Math.floor(100000 + Math.random() * 899999);
+  const bundleResKD = await esbuildKD({
+    entryPoints: [new URL("../src/app.js", import.meta.url).pathname], bundle: true, minify: true, write: false,
+    format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
+    alias: { zod: new URL("../node_modules/zod/index.js", import.meta.url).pathname },
+  });
+  const bundleKD = bundleResKD.outputFiles[0].text;
+  const htmlKD = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  const fixtureFetchKD = (input, init) => {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    let u = null; try { u = new URL(url); } catch {}
+    const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
+    const fail = () => Promise.resolve(new Response("fixture 503", { status: 503 }));
+    if (!u) return fail();
+    if (u.hostname === "graphql.mainnet.sui.io") {
+      return Promise.resolve(json({ data: { address: { balances: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }));
+    }
+    if (u.hostname === "api.coingecko.com" && u.pathname.includes("/simple/token_price/")) return Promise.resolve(json({}));
+    const IDPXKD = { ethereum: 3000, "usd-coin": 1, tether: 1, bitcoin: 90000, binancecoin: 600, solana: 200, ripple: 0.6, cardano: 0.6, dogecoin: 0.16, polkadot: 4.2, "the-open-network": 5.5, stellar: 0.12, near: 4.8, aptos: 8, sui: 1.1, tron: 0.27, litecoin: 105, "bitcoin-cash": 490, zcash: 55, dash: 32, "hedera-hashgraph": 0.3, tezos: 0.9, algorand: 0.4, cosmos: 9, stacks: 1.8, "avalanche-2": 40, "matic-network": 0.9, chainlink: 22 };
+    if (u.hostname === "api.coingecko.com" && u.pathname.includes("/simple/price")) {
+      const ids = (u.searchParams.get("ids") || "").split(",").filter(Boolean);
+      const out = {}; for (const id of ids) out[id] = { usd: IDPXKD[id] != null ? IDPXKD[id] : 1 };
+      return Promise.resolve(json(out));
+    }
+    const SYMPXKD = { ETHUSDT: "3000", BNBUSDT: "600", BTCUSDT: "90000", SOLUSDT: "200", USDCUSDT: "1", XRPUSDT: "0.6", ADAUSDT: "0.6", DOGEUSDT: "0.16", DOTUSDT: "4.2", TONUSDT: "5.5", XLMUSDT: "0.12", NEARUSDT: "4.8", APTUSDT: "8", SUIUSDT: "1.1", TRXUSDT: "0.27", LTCUSDT: "105", BCHUSDT: "490", ZECUSDT: "55", DASHUSDT: "32", HBARUSDT: "0.3", XTZUSDT: "0.9", ALGOUSDT: "0.4", ATOMUSDT: "9", STXUSDT: "1.8", AVAXUSDT: "40", MATICUSDT: "0.9", LINKUSDT: "22", POLUSDT: "0.9" };
+    if (u.hostname === "api.binance.com" && u.pathname.includes("/ticker/price")) {
+      let syms = [];
+      try { syms = JSON.parse(u.searchParams.get("symbols") || "[]"); } catch {}
+      return Promise.resolve(json(syms.map(s => ({ symbol: s, price: SYMPXKD[s] || "1" }))));
+    }
+    const BSC_HOSTSKD = ["bsc-rpc.publicnode.com", "bsc-dataseed.binance.org", "bsc-dataseed1.binance.org", "bsc-dataseed2.binance.org", "bsc-dataseed3.binance.org", "bsc-dataseed4.binance.org", "bsc-mainnet.public.blastapi.io", "bsc-dataseed1.defibit.io", "bsc-dataseed1.ninicoin.io"];
+    if (BSC_HOSTSKD.includes(u.hostname) || (u.hostname === "1rpc.io" && u.pathname.includes("bsc"))) {
+      const u256 = (h) => "0x" + String(h).padStart(64, "0");
+      const bscAnswer = (req) => {
+        switch (req.method) {
+          case "eth_chainId": return "0x38";
+          case "net_version": return "56";
+          case "eth_blockNumber": return "0x1000000";
+          case "eth_getBalance": return "0x0";
+          case "eth_getCode": return "0x";
+          case "eth_getTransactionCount": return "0x1";
+          case "eth_gasPrice": return "0x3b9aca00";
+          case "eth_maxPriorityFeePerGas": return "0x3b9aca00";
+          case "eth_feeHistory": return { oldestBlock: "0x1000000", baseFeePerGas: ["0x3b9aca00"], gasUsedRatio: [0.5] };
+          case "eth_call": return u256("0");
+          default: return "0x0";
+        }
+      };
+      let bodyText = "";
+      if (init && init.body != null) {
+        const b = init.body;
+        if (typeof b === "string") bodyText = b;
+        else if (ArrayBuffer.isView(b) || b instanceof ArrayBuffer) bodyText = new TextDecoder().decode(b);
+      }
+      let parsed = null; try { parsed = JSON.parse(bodyText); } catch {}
+      if (Array.isArray(parsed)) return Promise.resolve(json(parsed.map(r => ({ jsonrpc: "2.0", id: r.id, result: bscAnswer(r) }))));
+      if (parsed && parsed.method) return Promise.resolve(json({ jsonrpc: "2.0", id: parsed.id, result: bscAnswer(parsed) }));
+      return Promise.resolve(json({ jsonrpc: "2.0", id: 1, result: "0x0" }));
+    }
+    return fail();
+  };
+  const makeWindowKD = (seedEntries) => {
+    const dom = new JSDOM(htmlKD, { url: "https://fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
+    const { window } = dom;
+    window.CSS = window.CSS || {};
+    if (!window.CSS.escape) window.CSS.escape = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
+    if (!window.matchMedia) window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+    if (!window.IntersectionObserver) window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    if (!window.ResizeObserver) window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    window.WebSocket = class { constructor() {} close() {} send() {} addEventListener() {} removeEventListener() {} };
+    window.fetch = (input, init) => fixtureFetchKD(input, init);
+    if (seedEntries) for (const [k, v] of Object.entries(seedEntries)) window.localStorage.setItem(k, v);
+    return window;
+  };
+  const sleepKD = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitForKD = async (window, fn, label, timeoutMs = 90000) => {
+    const t0 = Date.now();
+    for (;;) {
+      let v = null;
+      try { v = fn(window.document); } catch {}
+      if (v) return v;
+      if (Date.now() - t0 > timeoutMs) throw new Error("kyc D1/D2 drive timeout: " + label);
+      await sleepKD(400);
+    }
+  };
+  const btnByTextKD = (doc, text, last = false) => {
+    const all = [...doc.querySelectorAll("button")].filter(b => (b.textContent || "").trim() === text);
+    return last ? all[all.length - 1] : all[0];
+  };
+  const btnStartsKD = (doc, text) => [...doc.querySelectorAll("button")].find(b => (b.textContent || "").trim().startsWith(text));
+  // The walk's visibility test, jsdom form: not .hidden AND
+  // computed display not none (display:none is what made the
+  // walk's controls measure 0×0).
+  const visKD = (w, el) => !!el && !el.classList.contains("hidden") && w.getComputedStyle(el).display !== "none";
+  let strayRejectionsKD = 0;
+  const swallowKD = () => { strayRejectionsKD++; };
+  process.on("unhandledRejection", swallowKD);
+  const windowsKD = [];
+  try {
+    // Create the wallet through the real DOM flow (§158 recipe).
+    const w = makeWindowKD(null); windowsKD.push(w);
+    w.eval(bundleKD);
+    await waitForKD(w, (d) => btnByTextKD(d, "Create new wallet"), "welcome create button");
+    btnByTextKD(w.document, "Create new wallet").click();
+    await sleepKD(600);
+    w.document.querySelector("#createName").value = NAMEKD;
+    w.document.querySelector("#createPw").value = PWKD;
+    w.document.querySelector("#createPw2").value = PWKD;
+    const seedCheckKD = w.document.querySelector("#seedCheck"); if (seedCheckKD) seedCheckKD.click();
+    await sleepKD(300);
+    btnByTextKD(w.document, "Create new wallet", true).click();
+    await waitForKD(w, (d) => (d.body.textContent || "").includes("I wrote my seed phrase down") ? true : null, "seed screen", 60000);
+    [...w.document.querySelectorAll("input[type=checkbox]")].forEach(c => { if (!c.checked) c.click(); });
+    await sleepKD(300);
+    const contKD = btnStartsKD(w.document, "Continue"); if (contKD) contKD.click();
+    await waitForKD(w, (d) => btnByTextKD(d, "I'll confirm later"), "confirm later", 60000);
+    btnByTextKD(w.document, "I'll confirm later").click();
+    await waitForKD(w, (d) => btnStartsKD(d, "Continue without a username"), "no-username", 60000);
+    btnStartsKD(w.document, "Continue without a username").click();
+    await waitForKD(w, (d) => (d.body.textContent || "").includes("Across all networks") || d.querySelector("#unlockPw") ? true : null, "home or unlock", 90000);
+    if (w.document.querySelector("#unlockPw")) {
+      w.document.querySelector("#unlockPw").value = PWKD;
+      const ub = btnByTextKD(w.document, "Unlock Fluid"); if (ub) ub.click();
+      await waitForKD(w, (d) => (d.body.textContent || "").includes("Across all networks") ? true : null, "home after unlock", 90000);
+    }
+    // Open the real Buy sheet and walk the network/coin pickers
+    // to the walk's cell: Linq BUY (NG / Stellar / XLM).
+    w.document.querySelector("#actBuy").click();
+    await waitForKD(w, (d) => { const sr = d.querySelector("#sheetRoot"); return sr && !sr.classList.contains("hidden") && d.querySelector("#rList") ? true : null; }, "buy sheet open");
+    let linqRowKD = null;
+    const netSelKD = w.document.querySelector("#rNet");
+    for (const opt of [...netSelKD.options]) {
+      netSelKD.value = opt.value;
+      netSelKD.dispatchEvent(new w.Event("change"));
+      await sleepKD(200);
+      const assetSelKD = w.document.querySelector("#rAsset");
+      if (assetSelKD) {
+        const xlmOpt = [...assetSelKD.options].find(o => (o.textContent || "").trim() === "XLM");
+        if (xlmOpt) { assetSelKD.value = xlmOpt.value; assetSelKD.dispatchEvent(new w.Event("change")); await sleepKD(200); }
+      }
+      linqRowKD = w.document.querySelector('[data-ramp-provider="Linq"][data-ramp-mode="buy"]');
+      if (linqRowKD) break;
+    }
+    ok("kyc drive: the Linq buy row is reachable on the buy sheet (NG / Stellar / XLM)", !!linqRowKD);
+    const sheetRootKD = w.document.querySelector("#sheetRoot");
+    ok("kyc drive D1: before the tap, the buy sheet is the open surface",
+      visKD(w, sheetRootKD));
+    // The tap itself — the walk's failing step.
+    linqRowKD.click();
+    await waitForKD(w, (d) => { const b = d.querySelector("#kycBox"); return b && !b.classList.contains("hidden") ? true : null; }, "verification panel presented", 30000);
+    const kycBoxKD = w.document.querySelector("#kycBox");
+    const laterKD = w.document.querySelector("#kycLaterBtn");
+    ok("kyc drive D1: after the Linq buy tap the verification panel is the presented, topmost surface — panel and Verify visible, the sheet dismissed (not covering it), app behind it hidden",
+      visKD(w, kycBoxKD) && visKD(w, w.document.querySelector("#kycVerifyBtn"))
+      && sheetRootKD.classList.contains("hidden") && w.getComputedStyle(sheetRootKD).display === "none"
+      && w.document.querySelector("#app").classList.contains("hidden"));
+    ok("kyc drive D2: the panel's Not now exit is VISIBLE on the normal path — no hidden class, computed display not none (the walk measured display:none / 0×0)",
+      visKD(w, laterKD) && (laterKD.textContent || "").trim() === "Not now");
+    // The exit: dismisses the panel, returns to the sheet the
+    // user came from, wallet usable, and records NOTHING.
+    laterKD.click();
+    await sleepKD(800);
+    ok("kyc drive D2: Not now dismisses the panel and returns the user to the buy sheet, wallet home visible behind it",
+      kycBoxKD.classList.contains("hidden")
+      && !w.document.querySelector("#app").classList.contains("hidden")
+      && visKD(w, sheetRootKD) && !!w.document.querySelector("#rList"));
+    ok("kyc drive D2: exiting records NOTHING — the vault carries no verdict record and nothing is marked verified",
+      (() => { try { const ks = JSON.parse(w.localStorage.getItem("fluid_vault_v1") || "{}"); const xf = ks["x-fluid"] || {}; return !xf.kyc && !xf.kycByVerifier; } catch { return false; } })());
+    if (strayRejectionsKD) console.log("kyc D1/D2 drive: " + strayRejectionsKD + " stray rejection(s) swallowed (lazy-chunk loads inside jsdom)");
+  } finally {
+    process.removeListener("unhandledRejection", swallowKD);
+    for (const win of windowsKD) { try { win.close(); } catch { /* already closed */ } }
+  }
 }
 
 console.log(`\n${passed} checks passed`);
