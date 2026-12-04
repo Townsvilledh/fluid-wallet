@@ -362,13 +362,18 @@
   .gbs{ position:absolute; left:50%; top:50%; width:6px; height:6px; border-radius:50%; background:var(--brand-2); opacity:0; }
   #gameBurst.show .gbs{ animation:gbspark 1.15s ease-out forwards; }
   @keyframes gbspark{ 0%{ opacity:1; transform:translate(-50%,-50%) scale(1); } 100%{ opacity:0; transform:translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(.4); } }
-  .game-honours .gh-top{ display:flex; gap:12px; align-items:center; }
-  .gh-ic{ font-size:24px; }
-  .gh-tt{ display:flex; flex-direction:column; }
-  .gh-tag{ font:700 9.5px ui-monospace,Menlo,Consolas,monospace; letter-spacing:2.2px; color:#ffb74d; }
-  .gh-title{ font:800 19px ui-monospace,Menlo,Consolas,monospace; letter-spacing:1.2px; color:var(--txt); margin-top:2px; }
-  .gh-badges{ display:flex; flex-wrap:wrap; gap:7px; margin-top:11px; }
-  .gh-chip{ font:600 11px ui-monospace,Menlo,Consolas,monospace; color:var(--brand-2); border:1px solid rgba(247,147,26,.45); background:rgba(247,147,26,.08); border-radius:999px; padding:4px 10px; }
+  /* Honours strip (2026-12-04 home restructure): the honour
+     card is ONE compact row — trophy, tag, title and earned
+     badges inline — so the assets own the screen below it.
+     Badges scroll sideways inside the strip when they
+     outgrow it; the strip never wraps to a second row. */
+  .game-honours{ display:flex; align-items:center; gap:9px; padding:9px 12px; }
+  .gh-ic{ font-size:16px; flex:0 0 auto; }
+  .gh-tag{ font:700 8.5px ui-monospace,Menlo,Consolas,monospace; letter-spacing:1.8px; color:#ffb74d; white-space:nowrap; }
+  .gh-title{ font:800 13px ui-monospace,Menlo,Consolas,monospace; letter-spacing:1px; color:var(--txt); white-space:nowrap; }
+  .gh-badges{ display:flex; flex-wrap:nowrap; gap:6px; overflow-x:auto; scrollbar-width:none; min-width:0; }
+  .gh-badges::-webkit-scrollbar{ display:none; }
+  .gh-chip{ font:600 10.5px ui-monospace,Menlo,Consolas,monospace; color:var(--brand-2); border:1px solid rgba(247,147,26,.45); background:rgba(247,147,26,.08); border-radius:999px; padding:2px 8px; white-space:nowrap; flex:0 0 auto; }
   .game-qrbox{ display:block; position:relative; width:228px; margin:10px auto; }
   .game-qrbox>img.qr{ margin:0; }
   .game-scanline{ position:absolute; left:10px; right:10px; top:10px; height:3px; border-radius:2px; background:#f7931a; opacity:.85; box-shadow:0 0 12px rgba(247,147,26,.8); animation:gamescan 1.5s ease-in-out infinite alternate; pointer-events:none; }
@@ -507,7 +512,7 @@
         <button class="net" id="netBtn">BNB Chain ▾</button>
         <div class="total t-hero" id="totalUsd">$0.00</div>
         <div class="sub" id="totalSub">Across all networks</div>
-        <div class="sub" style="margin-top:6px">Fluid is the hub for getting your hands on any asset — and sending it straight to a wallet only you hold the keys to.</div>
+        <div class="sub" id="homeIntro" style="margin-top:6px">Fluid is the hub for getting your hands on any asset — and sending it straight to a wallet only you hold the keys to.</div>
       </div>
       <div class="actions">
         <button class="act" id="actSend"><span class="acircle"><svg class="ic"><use href="#i-send"/></svg></span>Send</button>

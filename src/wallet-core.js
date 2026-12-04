@@ -864,7 +864,38 @@ export async function evmRpcFetchJson(networkKey, body, { timeoutMs = 20000 } = 
       return data;
     } catch (e) { evmRpcNoteFailure(url); throw e; }
   });
-  return raceEndpointAttempts(attempts, EVM_RACE_STAGGER_MS);
+  return withBalanceReadSlot(() => raceEndpointAttempts(attempts, EVM_RACE_STAGGER_MS));
+}
+
+/* ---------- balance-read concurrency gate (2026-12-04 slow-network round) ----------
+ * The open-time census used to fire ~250 reads in one burst;
+ * on a slow network they mass-timed-out and families failed
+ * together. Balance-path reads now take one of a few slots:
+ * at most BALANCE_READ_MAX_IN_FLIGHT logical reads run at
+ * once and the rest queue. The gate wraps LOGICAL reads (one
+ * getBalances part, one evmRpcFetchJson race) — never a raw
+ * HTTP attempt — and nothing gated calls another gated read
+ * while holding its slot, so it cannot deadlock. A finished
+ * read hands its slot straight to the oldest waiter, so the
+ * in-flight count never overshoots. Send/swap/broadcast paths
+ * do not take slots: they keep their exactly-once discipline. */
+export const BALANCE_READ_MAX_IN_FLIGHT = 6;
+let balanceReadInFlight = 0;
+const balanceReadWaiters = [];
+export async function withBalanceReadSlot(fn) {
+  if (balanceReadInFlight >= BALANCE_READ_MAX_IN_FLIGHT) {
+    await new Promise((resolve) => balanceReadWaiters.push(resolve));
+    // The slot is inherited from the read that woke us — it
+    // was never released, so the count already includes us.
+  } else {
+    balanceReadInFlight++;
+  }
+  try { return await fn(); }
+  finally {
+    const next = balanceReadWaiters.shift();
+    if (next) next();
+    else balanceReadInFlight--;
+  }
 }
 
 /** Per-attempt budget for one endpoint inside withEvmProvider
@@ -889,13 +920,18 @@ export const EVM_PROVIDER_ATTEMPT_TIMEOUT_MS = 30000;
  *  budget is NOT the paint latency: attempts race with a
  *  300 ms stagger, so a fast endpoint still wins in its own
  *  latency; the budget only decides when a slow-but-alive
- *  endpoint's answer is DISCARDED. 10 s keeps slow real
- *  answers (cold TLS + 4G round trips + a busy radio shared
- *  with every other family's open-time reads) and still
- *  bounds a genuinely hung endpoint well inside the app's
- *  20 s settle race. Token scans pass their own bounded
- *  budgets (below). */
-export const BALANCE_READ_ATTEMPT_MS = 10000;
+ *  endpoint's answer is DISCARDED. 20 s (2026-12-04
+ *  slow-network round: at 10 s a genuinely slow, 3G-class
+ *  link still lost answers it would have delivered — the
+ *  owner's screenshot showed families settled "couldn't
+ *  load" on a weak connection that was alive). The wider
+ *  budget costs nothing on healthy networks: the stagger
+ *  still lets a fast endpoint win in its own latency, the
+ *  app's 20 s settle race still bounds the first paint,
+ *  and the 120 s late-adopt window rescues a slow-but-
+ *  alive read that outlives the race. Token scans pass
+ *  their own bounded budgets (below). */
+export const BALANCE_READ_ATTEMPT_MS = 20000;
 /** Budgets for the DEEP token scan (balance-speed round,
  *  2026-11-17): the scan is a discovery tail behind the known-
  *  token reads, not a paint-path read — but the unbounded 30 s
@@ -995,8 +1031,10 @@ export function familyRpcOrder(key, urls, now = Date.now()) {
  *  instead of walking them one timeout at a time. Callers that
  *  pass no budget (sends, broadcasts, claims — anything whose
  *  attempt must run to its own conclusion exactly once) keep
- *  the sequential rotation below, byte for byte. */
-export const FAMILY_READ_ATTEMPT_MS = 8000;
+ *  the sequential rotation below, byte for byte. Widened
+ *  from 8 s to 16 s in the 2026-12-04 slow-network round —
+ *  the same reasoning as BALANCE_READ_ATTEMPT_MS above. */
+export const FAMILY_READ_ATTEMPT_MS = 16000;
 /** Run `attempt(url)` against a family's endpoints in rotation
  *  order until one returns; rethrows the last error when every
  *  endpoint throws. An attempt error carrying `noRotate` is a
@@ -1474,8 +1512,8 @@ export async function getBalances(wallet, networkKey) {
   const tokens = net.tokens.filter(t => !isNativePredeploy(net.chainId, t.address));
   const opts = { attemptTimeoutMs: BALANCE_READ_ATTEMPT_MS };
   const [nativeRes, ...tokenRes] = await Promise.allSettled([
-    withEvmProvider(networkKey, (provider) => provider.getBalance(wallet.address), opts),
-    ...tokens.map((t) => getEvmTokenBalance(wallet, networkKey, t, opts)),
+    withBalanceReadSlot(() => withEvmProvider(networkKey, (provider) => provider.getBalance(wallet.address), opts)),
+    ...tokens.map((t) => withBalanceReadSlot(() => getEvmTokenBalance(wallet, networkKey, t, opts))),
   ]);
   if (nativeRes.status === "rejected") throw nativeRes.reason;
   const rows = [{ symbol: net.symbol, amount: ethers.formatEther(nativeRes.value), address: null }];

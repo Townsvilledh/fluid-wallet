@@ -22929,8 +22929,8 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
     && flattenHeldRows([{ symbol: "NOEV", amount: null, valueUsd: null, evidence: false }]).length === 0);
 
   // --- perf: budgets + endpoint depth ---
-  ok("§145: balance-read budgets — EVM/family attempt budgets widened to phone-realistic values 2026-11-21 (the 2500 ms build-machine calibration discarded slow-but-alive answers on the owner's 4G phone: the D1 recurrence); BTC + UTXO fetch budgets unchanged",
-    BALANCE_READ_ATTEMPT_MS === 10000 && FAMILY_READ_ATTEMPT_MS === 8000
+  ok("§145: balance-read budgets — EVM/family attempt budgets widened to phone-realistic values 2026-11-21 (the 2500 ms build-machine calibration discarded slow-but-alive answers on the owner's 4G phone: the D1 recurrence), then widened again 2026-12-04 (§161 slow-network round: 10 s/8 s still discarded answers a slow-but-alive 3G-class link would have delivered); BTC + UTXO fetch budgets unchanged",
+    BALANCE_READ_ATTEMPT_MS === 20000 && FAMILY_READ_ATTEMPT_MS === 16000
     && BTC_BALANCE_FETCH_MS === 2500 && UTXO_READ_FETCH_MS === 2500);
   ok("§145: the major EVM chains carry deepened keyless endpoint lists (≥4)",
     ["ethereum", "base", "arbitrum", "optimism", "polygon", "avalanche"].every(k => evmRpcUrls(k).length >= 4));
@@ -23454,8 +23454,8 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
     pendingGateScopes(["sui", "sui", "bogus"], ALL22, false).join() === "sui");
 
   // --- the scan budgets are the shipped constants ---
-  ok("§148: scan budgets — attempts bounded in the balance spirit, the whole scan wall-clock capped",
-    SCAN_ATTEMPT_TIMEOUT_MS === 10000 && SCAN_DEADLINE_MS === 60000 && BALANCE_READ_ATTEMPT_MS === 10000);
+  ok("§148: scan budgets — attempts bounded in the balance spirit, the whole scan wall-clock capped (BALANCE_READ_ATTEMPT_MS widened to 20000 in the §161 slow-network round)",
+    SCAN_ATTEMPT_TIMEOUT_MS === 10000 && SCAN_DEADLINE_MS === 60000 && BALANCE_READ_ATTEMPT_MS === 20000);
 
   // --- the deadline stops the scan and reports partial, honestly ---
   registerNetworks({ c777001: { name: "Stub148", chainId: 777001, symbol: "S48", priceSym: null,
@@ -29531,6 +29531,79 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     ok("lease+journal: Activity synthesises unfinished journal entries without doubling a settled move's own row",
       appSrcLJ.includes("loadIntentJournal(localStorage)") && appSrcLJ.includes('msKind: "intent"'));
   }
+}
+
+// ---------- §161 home restructure + slow-network balance discipline (2026-12-04) ----------
+// Owner's screenshot verdict: the HONOUR TITLE card and the
+// hero intro sentence ate the home screen while the assets
+// pager — the screen's actual job — was squeezed into a
+// one-row peeking strip; and on his slow connection the
+// balance census (a ~250-request burst) mass-timed-out into
+// "couldn't load". The restructure: the honours card is a
+// single compact strip (same title + badges, a fraction of
+// the height, badges scrolling sideways inside it), the
+// intro sentence leaves Home once the wallet has completed
+// a first send/swap/receive, and the freed space belongs to
+// the pager, which flexes to fill the screen below the
+// search box. The loader discipline: family reads queue
+// (visible scope first, at most 3 families at once) and
+// retry with backoff before a family may settle as failed;
+// core caps concurrent EVM balance reads at 6 slots; the
+// attempt budgets widen for slow-but-alive links; and a
+// family still reading renders an explicit loading state on
+// the All page and on its own page — never a silent absence.
+{
+  const app161 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const idx161 = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  const core161 = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  const { BALANCE_READ_ATTEMPT_MS: BRA161, FAMILY_READ_ATTEMPT_MS: FRA161, BALANCE_READ_MAX_IN_FLIGHT, withBalanceReadSlot } = await import("../src/wallet-core.js");
+  ok("§161: the honours card builds as ONE strip row — trophy, tag, title, badges inline; the two-row gh-top/gh-tt shape is gone from markup and CSS",
+    app161.includes('el.innerHTML = `<span class="gh-ic">🏆</span><span class="gh-tag">HONOUR TITLE</span><span class="gh-title"></span><span class="gh-badges"></span>`;')
+    && !app161.includes("gh-top") && !idx161.includes(".gh-top") && !idx161.includes(".gh-tt"));
+  ok("§161: the strip CSS is a single non-wrapping row — badges scroll sideways inside it, never wrap",
+    idx161.includes(".game-honours{ display:flex; align-items:center;")
+    && idx161.includes(".gh-badges{ display:flex; flex-wrap:nowrap;")
+    && idx161.includes("overflow-x:auto"));
+  ok("§161: the hero intro carries id homeIntro and paintHomeIntro retires it once any first-run count lands (the honours' own counts)",
+    idx161.includes('id="homeIntro"') && app161.includes("function paintHomeIntro()")
+    && app161.includes("(c.sends | 0) > 0 || (c.swaps | 0) > 0 || (c.receives | 0) > 0")
+    && app161.split("paintHomeIntro();").length - 1 >= 2);
+  ok("§161: balance attempt budgets widened for slow-but-alive links (20 s EVM / 16 s family)",
+    BRA161 === 20000 && FRA161 === 16000);
+  ok("§161: core's balance-read gate exists at 6 slots and wraps the JSON-RPC race and every getBalances part",
+    BALANCE_READ_MAX_IN_FLIGHT === 6 && typeof withBalanceReadSlot === "function"
+    && core161.includes("withBalanceReadSlot(() => raceEndpointAttempts(attempts, EVM_RACE_STAGGER_MS))")
+    && core161.includes("withBalanceReadSlot(() => withEvmProvider(networkKey, (provider) => provider.getBalance(wallet.address), opts))")
+    && core161.includes("withBalanceReadSlot(() => getEvmTokenBalance(wallet, networkKey, t, opts))"));
+  {
+    let inFlight = 0, maxSeen = 0, done = 0;
+    await Promise.all(Array.from({ length: 14 }, () => withBalanceReadSlot(async () => {
+      inFlight++; maxSeen = Math.max(maxSeen, inFlight);
+      await new Promise(r => setTimeout(r, 15));
+      inFlight--; done++;
+    })));
+    ok("§161: the gate never runs more than 6 reads at once and every queued read completes",
+      maxSeen <= 6 && done === 14);
+  }
+  ok("§161: family reads queue at 3 with visible-scope-first ranking and retry with 1.5 s / 4 s backoff before settling as failed",
+    app161.includes("const FAMILY_LOAD_CONCURRENCY = 3;")
+    && app161.includes("const BALANCE_RETRY_DELAYS_MS = [1500, 4000];")
+    && app161.includes("function famRead(key, seq, fn)") && app161.includes("function famReadRows(key, seq, fn)")
+    && app161.includes("if (key === viewKey) return 0;"));
+  ok("§161: renderMain's family fires ride the queue — bitcoin, the account families, the scalars, cosmos, and the row families",
+    app161.includes('famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcAddr))')
+    && app161.includes('famRead("ton", myRenderSeq, () => getTonAccount(tonAddr))')
+    && app161.includes('famRead("stellar", myRenderSeq, () => getStellarAccount(stellarAddr))')
+    && app161.includes('famRead("litecoin", myRenderSeq, () => getLitecoinBalance(ltcAddr))')
+    && app161.includes('famRead("cosmos", myRenderSeq, () => getCosmosAllBalances(w.mnemonic.phrase))')
+    && app161.includes('famReadRows("tron", myRenderSeq,') && app161.includes('famReadRows("solana", myRenderSeq,') && app161.includes('famReadRows("sui", myRenderSeq,'));
+  ok("§161: a non-active EVM chain's read retries with backoff before its page may settle as failed",
+    app161.includes("retryBalanceRead(() => readEvmChainRows(w, k))"));
+  ok("§161: the All page names its loading state — rows plus a still-loading tail, or skeletons plus the label — never a silent absence",
+    app161.includes("Still loading other chains…") && app161.includes("Loading balances…")
+    && app161.includes("const stillLoading = HOME_FAMILIES.some(k => !famLoaded.has(k)) || evmChainsPending.size > 0;"));
+  ok("§161: a chain page whose family is still reading renders skeletons plus a Loading label, on both page shapes",
+    app161.split("Loading ${esc(scope.name || scope.key)}…").length - 1 >= 2);
 }
 
 console.log(`\n${passed} checks passed`);

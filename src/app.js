@@ -667,6 +667,7 @@ function gameGrantHonours(flourish) {
   if (flourish) gameQueueBurst();
   for (const t of fresh) gameQueueToast(t);
   paintGameHonours();
+  paintHomeIntro();
 }
 function gameCountSwap(id, composed) {
   const st = gameState(); if (!st) return;
@@ -936,7 +937,7 @@ function gameEnsureCard() {
   const el = document.createElement("div");
   el.className = "card game-honours hidden";
   el.id = "gameHonoursCard";
-  el.innerHTML = `<div class="gh-top"><span class="gh-ic">🏆</span><span class="gh-tt"><span class="gh-tag">HONOUR TITLE</span><span class="gh-title"></span></span></div><div class="gh-badges"></div>`;
+  el.innerHTML = `<span class="gh-ic">🏆</span><span class="gh-tag">HONOUR TITLE</span><span class="gh-title"></span><span class="gh-badges"></span>`;
   anchor.after(el);
   gameCardEl = el;
   return el;
@@ -962,6 +963,20 @@ function paintGameHonours() {
     chip.textContent = "✦ " + rung.toast;
     box.appendChild(chip);
   }
+}
+/** The hero's intro sentence is first-run copy: once the
+ *  wallet has completed a first send, swap or receive — the
+ *  same hidden counts the honours derive from — the sentence
+ *  leaves the home screen and the assets own the space
+ *  (owner restructure, 2026-12-04). A brand-new wallet
+ *  keeps it; the functional line above it ("Across all
+ *  networks" / "couldn't load") is honesty labelling and
+ *  always stays. */
+function paintHomeIntro() {
+  const el = $("homeIntro"); if (!el) return;
+  const st = gameState(); if (!st) return;
+  const c = st.counts || {};
+  el.classList.toggle("hidden", (c.sends | 0) > 0 || (c.swaps | 0) > 0 || (c.receives | 0) > 0 || (c.hopperSwaps | 0) > 0);
 }
 // ---------- receive scan line ----------
 function gameDecorateReceiveQrs() {
@@ -1470,6 +1485,90 @@ async function loadFamilyRows(allFn, fallbackFn, fam) {
   }
 }
 
+/* ---------- slow-network family-load discipline (2026-12-04) ----------
+ * renderMain's family reads no longer all fire at once. Each
+ * read runs through famRead / famReadRows, which (a) queue it
+ * behind at most FAMILY_LOAD_CONCURRENCY other family reads —
+ * the visible scope's family first, then the active EVM
+ * chain, then Bitcoin, then the rest in fire order — and
+ * (b) retry it with backoff (1.5 s, then 4 s) before the
+ * family is allowed to settle as failed. Together with core's
+ * balance-read slot gate (which caps the EVM fan-out inside
+ * each read), the open-time census is a queue, not a burst:
+ * on a slow-but-alive network the families land one by one
+ * instead of mass-timing-out together. A still-queued read
+ * whose render has been superseded never starts — the new
+ * render fires its own reads for every family, and the old
+ * handlers stale-check before touching anything. */
+const FAMILY_LOAD_CONCURRENCY = 3;
+const BALANCE_RETRY_DELAYS_MS = [1500, 4000];
+const famLoadQueue = [];
+let famLoadActive = 0;
+function famLoadRank(key) {
+  if (key === viewKey) return 0;
+  if (key === "evm") return 1;
+  if (key === "bitcoin") return 2;
+  return 3;
+}
+function pumpFamLoadQueue() {
+  while (famLoadActive < FAMILY_LOAD_CONCURRENCY && famLoadQueue.length) {
+    let best = 0;
+    for (let i = 1; i < famLoadQueue.length; i++)
+      if (famLoadRank(famLoadQueue[i].key) < famLoadRank(famLoadQueue[best].key)) best = i;
+    const entry = famLoadQueue.splice(best, 1)[0];
+    famLoadActive++;
+    (async () => {
+      try { entry.resolve(await entry.job()); }
+      catch (e) { entry.reject(e); }
+      finally { famLoadActive--; pumpFamLoadQueue(); }
+    })();
+  }
+}
+function enqueueFamLoad(key, seq, job) {
+  for (let i = famLoadQueue.length - 1; i >= 0; i--)
+    if (famLoadQueue[i].seq !== seq) { famLoadQueue[i].reject(new Error("family read superseded")); famLoadQueue.splice(i, 1); }
+  return new Promise((resolve, reject) => {
+    famLoadQueue.push({ key, seq, job, resolve, reject });
+    pumpFamLoadQueue();
+  });
+}
+async function retryBalanceRead(fn) {
+  let lastErr;
+  for (let i = 0; i <= BALANCE_RETRY_DELAYS_MS.length; i++) {
+    try { return await fn(); }
+    catch (e) {
+      lastErr = e;
+      if (i < BALANCE_RETRY_DELAYS_MS.length)
+        await new Promise(r => setTimeout(r, BALANCE_RETRY_DELAYS_MS[i]));
+    }
+  }
+  throw lastErr;
+}
+/** A family's read, queued and retried: resolves with the
+ *  read's value and rejects only after every attempt failed —
+ *  the caller's existing .catch then paints the honest
+ *  failure state. */
+function famRead(key, seq, fn) {
+  return enqueueFamLoad(key, seq, () => retryBalanceRead(fn));
+}
+/** The loadFamilyRows shape (Tron/Solana/Sui): failure is a
+ *  null result, not a rejection — retry the whole read while
+ *  it comes back null, then settle with the final result
+ *  (rows or null) exactly as the un-queued read would. A
+ *  superseded read settles null; its handler stale-checks. */
+function famReadRows(key, seq, fn) {
+  return enqueueFamLoad(key, seq, async () => {
+    let rows = null;
+    for (let i = 0; i <= BALANCE_RETRY_DELAYS_MS.length; i++) {
+      rows = await fn();
+      if (rows) break;
+      if (i < BALANCE_RETRY_DELAYS_MS.length)
+        await new Promise(r => setTimeout(r, BALANCE_RETRY_DELAYS_MS[i]));
+    }
+    return rows;
+  }).catch(() => null);
+}
+
 /* One-time balance-cache reset (2026-11-14): entries written
  * before the cache-honesty fix cannot be trusted to trace to a
  * successful read (the old persist path could store an
@@ -1777,16 +1876,17 @@ async function renderMain() {
   refreshHomeBackupCard();
   paintHomeMilestoneSwaps();
   paintGameHonours();
+  paintHomeIntro();
   // A failed Bitcoin load is UNKNOWN, not zero (EVM precedent): each
   // account tracks its own failure, and the family flag is the OR.
   // Flags reset at load start so a Refresh can clear them.
   btcSegwitFailed = btcTaprootFailed = false; btcLoadFailed = false;
   btcSegwitOk = btcTaprootOk = false;
-  getBitcoinBalance(btcAddr).then(b => { if (staleRender()) return; btcBal = b; btcSegwitFailed = false; btcSegwitOk = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); }).catch(() => { if (staleRender()) return; btcSegwitFailed = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); });
+  famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcAddr)).then(b => { if (staleRender()) return; btcBal = b; btcSegwitFailed = false; btcSegwitOk = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); }).catch(() => { if (staleRender()) return; btcSegwitFailed = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); });
   // Taproot (BIP86) — a second Bitcoin account from the same seed
   // (Build B): its own address and balance, rolled into the BTC totals.
   btcTrAddr = bitcoinTaprootAddress(w.mnemonic.phrase);
-  getBitcoinBalance(btcTrAddr).then(b => { if (staleRender()) return; btcTrBal = b; btcTaprootFailed = false; btcTaprootOk = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); }).catch(() => { if (staleRender()) return; btcTaprootFailed = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); });
+  famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcTrAddr)).then(b => { if (staleRender()) return; btcTrBal = b; btcTaprootFailed = false; btcTaprootOk = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); }).catch(() => { if (staleRender()) return; btcTaprootFailed = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); });
   // Tron next (a family like Bitcoin, not an EVM network): same key as
   // the EVM account, its own rows, painted with zero placeholders until
   // TronGrid answers.
@@ -1808,7 +1908,7 @@ async function renderMain() {
   if (!hydratedFams.has("tron")) tronBalances = [{ symbol: "TRX", amount: "0", address: null, decimals: 6 },
                   ...TRON_TOKENS.map(t => ({ ...t, amount: "0" }))];
   tronLoadFailed = false;
-  loadFamilyRows(() => getTronAllTokens(tronAddr), () => getTronBalances(tronAddr), "tron")
+  famReadRows("tron", myRenderSeq, () => loadFamilyRows(() => getTronAllTokens(tronAddr), () => getTronBalances(tronAddr), "tron"))
     .then(rows => {
       if (staleRender()) return;
       if (rows) tronBalances = rows;
@@ -1830,7 +1930,7 @@ async function renderMain() {
   solAddr = solanaAddressFromPhrase(w.mnemonic.phrase);
   if (!hydratedFams.has("solana")) solBalances = [{ symbol: "SOL", amount: "0", address: null, decimals: 9 },
                  ...SOLANA_TOKENS.map(t => ({ ...t, amount: "0" }))];
-  loadFamilyRows(() => getSolanaAllTokens(solAddr), () => getSolanaBalances(solAddr), "solana")
+  famReadRows("solana", myRenderSeq, () => loadFamilyRows(() => getSolanaAllTokens(solAddr), () => getSolanaBalances(solAddr), "solana"))
     .then(rows => {
       if (staleRender()) return;
       if (rows) solBalances = rows;
@@ -1852,7 +1952,7 @@ async function renderMain() {
   suiAddr = suiAddressFromPhrase(w.mnemonic.phrase);
   if (!hydratedFams.has("sui")) suiBalances = [{ symbol: "SUI", amount: "0", address: null, decimals: 9 },
                  ...SUI_TOKENS.map(t => ({ ...t, amount: "0" }))];
-  loadFamilyRows(() => getSuiAllBalances(suiAddr), () => getSuiBalances(suiAddr), "sui")
+  famReadRows("sui", myRenderSeq, () => loadFamilyRows(() => getSuiAllBalances(suiAddr), () => getSuiBalances(suiAddr), "sui"))
     .then(rows => {
       if (staleRender()) return;
       if (rows) suiBalances = rows;
@@ -1874,7 +1974,7 @@ async function renderMain() {
   stellarAddr = stellarAddressFromPhrase(w.mnemonic.phrase);
   if (!hydratedFams.has("stellar")) stellarBalances = [{ symbol: "XLM", name: "Stellar Lumens", amount: "0", address: null, assetCode: null, issuer: null, decimals: 7, verified: true }];
   stellarFunded = null; stellarLoadFailed = false;
-  getStellarAccount(stellarAddr)
+  famRead("stellar", myRenderSeq, () => getStellarAccount(stellarAddr))
     .then(acct => { if (staleRender()) return; stellarBalances = acct.balances; stellarFunded = acct.funded; markLiveOk("stellar"); markLoaded("stellar"); paintAssets(); })
     .catch(() => {
       if (staleRender()) return;
@@ -1897,7 +1997,7 @@ async function renderMain() {
   if (!hydratedFams.has("ton")) tonBalances = [{ symbol: "GRAM", name: "Gram", amount: "0", address: null, decimals: 9, verified: true },
                  { ...TON_USDT, amount: "0" }];
   tonState = null; tonLoadFailed = false; tonScanFailed = false;
-  getTonAccount(tonAddr)
+  famRead("ton", myRenderSeq, () => getTonAccount(tonAddr))
     .then(acct => { if (staleRender()) return; tonBalances = acct.balances; tonState = acct.state; tonScanFailed = !!acct.jettonsFailed; markLiveOk("ton"); markLoaded("ton"); paintAssets(); })
     .catch(() => {
       if (staleRender()) return;
@@ -1911,7 +2011,7 @@ async function renderMain() {
   if (!hydratedFams.has("near")) nearBalances = [{ symbol: "NEAR", name: "NEAR", amount: "0", address: null, decimals: 24, verified: true },
                   ...NEAR_TOKENS.map(t => ({ ...t, amount: "0" }))];
   nearExists = null; nearLoadFailed = false;
-  getNearAccount(nearAddr)
+  famRead("near", myRenderSeq, () => getNearAccount(nearAddr))
     .then(acct => { if (staleRender()) return; nearBalances = acct.balances; nearExists = acct.exists; familyScanFailed.near = !!acct.tokensScanFailed; markLiveOk("near"); markLoaded("near"); paintAssets(); })
     .catch(() => {
       if (staleRender()) return;
@@ -1925,7 +2025,7 @@ async function renderMain() {
   if (!hydratedFams.has("algorand")) algoBalances = [{ symbol: "ALGO", name: "Algorand", amount: "0", address: null, decimals: 6, verified: true },
                   { ...ALGO_USDC, amount: "0" }];
   algoFunded = null; algoLoadFailed = false;
-  getAlgorandAccount(algoAddr)
+  famRead("algorand", myRenderSeq, () => getAlgorandAccount(algoAddr))
     .then(acct => { if (staleRender()) return; algoBalances = acct.balances; algoFunded = acct.funded; markLiveOk("algorand"); markLoaded("algorand"); paintAssets(); })
     .catch(() => {
       if (staleRender()) return;
@@ -1943,7 +2043,7 @@ async function renderMain() {
   if (!hydratedFams.has("tezos")) tezBalances = [{ symbol: "XTZ", name: "Tezos", amount: "0", address: null, decimals: 6, verified: true },
                   { ...TEZOS_USDT, amount: "0" }];
   tezFunded = null; tezLoadFailed = false;
-  getTezosAccount(tezAddr)
+  famRead("tezos", myRenderSeq, () => getTezosAccount(tezAddr))
     .then(acct => { if (staleRender()) return; tezBalances = acct.balances; tezFunded = acct.funded; markLiveOk("tezos"); markLoaded("tezos"); paintAssets(); })
     .catch(() => {
       if (staleRender()) return;
@@ -1961,7 +2061,7 @@ async function renderMain() {
   if (!hydratedFams.has("hedera")) hbaBalances = [{ symbol: "HBAR", name: "Hedera", amount: "0", address: null, decimals: 8, verified: true },
                   { ...HEDERA_USDC, amount: "0" }];
   hbaExists = null; hbaLoadFailed = false;
-  getHederaAccount(hbaAddr)
+  famRead("hedera", myRenderSeq, () => getHederaAccount(hbaAddr))
     .then(acct => { if (staleRender()) return; hbaBalances = acct.balances; hbaExists = acct.exists; markLiveOk("hedera"); markLoaded("hedera"); paintAssets(); })
     .catch(() => {
       if (staleRender()) return;
@@ -1973,7 +2073,7 @@ async function renderMain() {
   xrpAddr = xrplAddressFromPhrase(w.mnemonic.phrase);
   if (!hydratedFams.has("xrpl")) xrpBalances = [{ symbol: "XRP", name: "XRP", amount: "0", address: null, decimals: 6, verified: true }];
   xrpFunded = null; xrpLoadFailed = false;
-  getXrplAccount(xrpAddr)
+  famRead("xrpl", myRenderSeq, () => getXrplAccount(xrpAddr))
     .then(acct => { if (staleRender()) return; xrpBalances = acct.balances; xrpFunded = acct.funded; markLiveOk("xrpl"); markLoaded("xrpl"); paintAssets(); })
     .catch(() => {
       if (staleRender()) return;
@@ -2003,7 +2103,7 @@ async function renderMain() {
       markLoaded("polkadot"); paintAssets();
       return;
     }
-    getDotAccount(dotAddr)
+    famRead("polkadot", myRenderSeq, () => getDotAccount(dotAddr))
       .then(acct => { if (staleRender()) return; dotBalances = acct.balances; dotExists = acct.exists; markLiveOk("polkadot"); markLoaded("polkadot"); paintAssets(); })
       .catch(() => {
         if (staleRender()) return;
@@ -2025,7 +2125,7 @@ async function renderMain() {
   if (!hydratedFams.has("aptos")) aptosBalances = [{ symbol: "APT", name: "Aptos", amount: "0", address: null, decimals: 8, verified: true },
                    ...APTOS_TOKENS.map(t => ({ ...t, amount: "0", verified: true }))];
   aptosExists = null; aptosLoadFailed = false; aptosScanFailed = false;
-  getAptosAccount(aptosAddr)
+  famRead("aptos", myRenderSeq, () => getAptosAccount(aptosAddr))
     .then(acct => { if (staleRender()) return; aptosBalances = acct.balances; aptosExists = acct.exists; aptosScanFailed = acct.scanFailed; markLiveOk("aptos"); markLoaded("aptos"); paintAssets(); })
     .catch(() => {
       if (staleRender()) return;
@@ -2042,7 +2142,7 @@ async function renderMain() {
   if (!hydratedFams.has("stacks")) stacksBalances = [{ symbol: "STX", name: "Stacks", amount: "0", decimals: 6, verified: true, contract: null },
                     ...STACKS_TOKENS.map(t => ({ ...t, amount: "0", balanceRaw: "0", verified: true }))];
   stacksLoadFailed = false; stacksScanFailed = false;
-  fetchStacksAccount(stacksAddr)
+  famRead("stacks", myRenderSeq, () => fetchStacksAccount(stacksAddr))
     .then(acct => {
       if (staleRender()) return;
       markLoaded("stacks");
@@ -2072,22 +2172,22 @@ async function renderMain() {
   // Litecoin (BIP84 coin 2), Dogecoin (BIP44 coin 3, legacy),
   // Bitcoin Cash (BIP44 coin 145, CashAddr).
   ltcAddr = litecoinAddress(w.mnemonic.phrase);
-  getLitecoinBalance(ltcAddr).then(b => { if (staleRender()) return; ltcBal = b; ltcLoadFailed = false; markLiveOk("litecoin"); markLoaded("litecoin"); paintAssets(); }).catch(() => { if (staleRender()) return; ltcLoadFailed = true; markLoaded("litecoin"); paintAssets(); });
+  famRead("litecoin", myRenderSeq, () => getLitecoinBalance(ltcAddr)).then(b => { if (staleRender()) return; ltcBal = b; ltcLoadFailed = false; markLiveOk("litecoin"); markLoaded("litecoin"); paintAssets(); }).catch(() => { if (staleRender()) return; ltcLoadFailed = true; markLoaded("litecoin"); paintAssets(); });
   dogeAddr = dogecoinAddress(w.mnemonic.phrase);
-  getDogecoinBalance(dogeAddr).then(b => { if (staleRender()) return; dogeBal = b; dogeLoadFailed = false; markLiveOk("dogecoin"); markLoaded("dogecoin"); paintAssets(); }).catch(() => { if (staleRender()) return; dogeLoadFailed = true; markLoaded("dogecoin"); paintAssets(); });
+  famRead("dogecoin", myRenderSeq, () => getDogecoinBalance(dogeAddr)).then(b => { if (staleRender()) return; dogeBal = b; dogeLoadFailed = false; markLiveOk("dogecoin"); markLoaded("dogecoin"); paintAssets(); }).catch(() => { if (staleRender()) return; dogeLoadFailed = true; markLoaded("dogecoin"); paintAssets(); });
   bchAddr = bitcoinCashAddress(w.mnemonic.phrase);
-  getBitcoinCashBalance(bchAddr).then(b => { if (staleRender()) return; bchBal = b; bchLoadFailed = false; markLiveOk("bitcoincash"); markLoaded("bitcoincash"); paintAssets(); }).catch(() => { if (staleRender()) return; bchLoadFailed = true; markLoaded("bitcoincash"); paintAssets(); });
+  famRead("bitcoincash", myRenderSeq, () => getBitcoinCashBalance(bchAddr)).then(b => { if (staleRender()) return; bchBal = b; bchLoadFailed = false; markLiveOk("bitcoincash"); markLoaded("bitcoincash"); paintAssets(); }).catch(() => { if (staleRender()) return; bchLoadFailed = true; markLoaded("bitcoincash"); paintAssets(); });
   // Cardano (audit gap #3): CIP-1852 from the same phrase,
   // hand-rolled in core; the balance is the Koios UTxO sum.
   adaAddr = cardanoAddress(w.mnemonic.phrase);
-  getCardanoBalance(adaAddr).then(b => { if (staleRender()) return; adaBal = b; adaLoadFailed = false; markLiveOk("cardano"); markLoaded("cardano"); paintAssets(); }).catch(() => { if (staleRender()) return; adaLoadFailed = true; markLoaded("cardano"); paintAssets(); });
+  famRead("cardano", myRenderSeq, () => getCardanoBalance(adaAddr)).then(b => { if (staleRender()) return; adaBal = b; adaLoadFailed = false; markLiveOk("cardano"); markLoaded("cardano"); paintAssets(); }).catch(() => { if (staleRender()) return; adaLoadFailed = true; markLoaded("cardano"); paintAssets(); });
   // Zcash + Dash (audit gap #8): BIP44 coins 133 / 5 from the
   // same phrase; Zcash reads ride Blockchair's dashboard, Dash
   // reads BlockCypher with a Blockchair fallback (wallet-core).
   zecAddr = zcashAddress(w.mnemonic.phrase);
-  getZcashBalance(zecAddr).then(b => { if (staleRender()) return; zecBal = b; zecLoadFailed = false; markLiveOk("zcash"); markLoaded("zcash"); paintAssets(); }).catch(() => { if (staleRender()) return; zecLoadFailed = true; markLoaded("zcash"); paintAssets(); });
+  famRead("zcash", myRenderSeq, () => getZcashBalance(zecAddr)).then(b => { if (staleRender()) return; zecBal = b; zecLoadFailed = false; markLiveOk("zcash"); markLoaded("zcash"); paintAssets(); }).catch(() => { if (staleRender()) return; zecLoadFailed = true; markLoaded("zcash"); paintAssets(); });
   dashAddr = dashAddress(w.mnemonic.phrase);
-  getDashBalance(dashAddr).then(b => { if (staleRender()) return; dashBal = b; dashLoadFailed = false; markLiveOk("dash"); markLoaded("dash"); paintAssets(); }).catch(() => { if (staleRender()) return; dashLoadFailed = true; markLoaded("dash"); paintAssets(); });
+  famRead("dash", myRenderSeq, () => getDashBalance(dashAddr)).then(b => { if (staleRender()) return; dashBal = b; dashLoadFailed = false; markLiveOk("dash"); markLoaded("dash"); paintAssets(); }).catch(() => { if (staleRender()) return; dashLoadFailed = true; markLoaded("dash"); paintAssets(); });
   // Cosmos (Phase 3a): seven chains — six share one account's bytes
   // under their bech32 prefixes; Injective derives at coin type 60
   // (the Keplr path). Rows start as "unavailable"
@@ -2105,7 +2205,7 @@ async function renderMain() {
   // zeros (live verification walk 2026-11-14, observation 2).
   if (!hydratedFams.has("cosmos")) cosmosRows = COSMOS_CHAINS.map(c => ({ ...c, address: cosmosAddrs[c.key], amount: null }));
   paintAssets();
-  getCosmosAllBalances(w.mnemonic.phrase).then(rows => { if (staleRender()) return; cosmosRows = rows; markLiveOk("cosmos"); markLoaded("cosmos"); paintAssets(); }).catch(() => {
+  famRead("cosmos", myRenderSeq, () => getCosmosAllBalances(w.mnemonic.phrase)).then(rows => { if (staleRender()) return; cosmosRows = rows; markLiveOk("cosmos"); markLoaded("cosmos"); paintAssets(); }).catch(() => {
     if (staleRender()) return;
     // A failed live read over a cache paint: cached Cosmos amounts
     // become "unavailable" (amount null), never final numbers.
@@ -3365,8 +3465,14 @@ function paintAssets() {
     for (const g of groups) { if (g.key === "lightning") continue; for (const it of g.items || []) items.push(it); }
     badgeAllCtx = true;
     const flat = flattenHeldRows(items);
-    listEl.innerHTML = flat.length ? flat.map(it => it.render()).join("")
-      : (HOME_FAMILIES.every(k => famLoaded.has(k)) ? "" : skeletonRowsHtml(3));
+    // Slow-network honesty (2026-12-04): while any family is
+    // still reading, the All list SAYS so — a family that has
+    // not landed yet is visibly loading, never silently absent
+    // just because another family painted first.
+    const stillLoading = HOME_FAMILIES.some(k => !famLoaded.has(k)) || evmChainsPending.size > 0;
+    const loadingTail = `<p class="tag" style="text-align:center;margin:10px 0 2px">${flat.length ? "Still loading other chains…" : "Loading balances…"}</p>`;
+    listEl.innerHTML = flat.length ? flat.map(it => it.render()).join("") + (stillLoading ? loadingTail : "")
+      : (stillLoading ? skeletonRowsHtml(3) + loadingTail : "");
     badgeAllCtx = null;
   };
   const renderChainPage = (sec, scope) => {
@@ -3384,7 +3490,7 @@ function paintAssets() {
         const chip = alerts[scope.key] ? ` <button class="falert" data-famalert="${scope.key}" aria-label="Network note">${icon("alert", "ic ic-sm")}</button>` : "";
         inner = `<div class="pagetotal">${totalTxt}${chip}</div>` + g.html;
       } else {
-        inner = skeletonRowsHtml(2);
+        inner = skeletonRowsHtml(2) + `<p class="tag" style="text-align:center;margin:8px 0 2px">Loading ${esc(scope.name || scope.key)}…</p>`;
       }
     } else {
       const gkey = scope.key === "evm" ? "evm" : scope.key;
@@ -3392,7 +3498,12 @@ function paintAssets() {
       const alertKey = scope.key === "evm" ? "evm" : (isCosmosKey(scope.key) ? "cosmos" : scope.key);
       const totalTxt = cardTotalHtml(gkey, scope.key === "evm" ? totals.evm : totals[scope.key]);
       const chip = alerts[alertKey] ? ` <button class="falert" data-famalert="${alertKey}" aria-label="Network note">${icon("alert", "ic ic-sm")}</button>` : "";
-      inner = `<div class="pagetotal">${totalTxt}${chip}</div>` + (g ? g.html : "");
+      // A page whose family is still reading shows the loading
+      // state — never a bare total over an empty page while the
+      // read is still in flight (2026-12-04 slow-network round).
+      const famKey = isCosmosKey(scope.key) ? "cosmos" : scope.key;
+      inner = `<div class="pagetotal">${totalTxt}${chip}</div>` + (g ? g.html
+        : (!famLoaded.has(famKey) ? skeletonRowsHtml(2) + `<p class="tag" style="text-align:center;margin:8px 0 2px">Loading ${esc(scope.name || scope.key)}…</p>` : ""));
     }
     if (sec._h !== inner) { sec.innerHTML = inner; sec._h = inner; }
   };
@@ -4662,7 +4773,10 @@ async function hydrateEvmChains(w, myRenderSeq) {
   const runOne = async (k) => {
     const stale = () => wallet !== w || renderSeq !== myRenderSeq;
     try {
-      const rows = await readEvmChainRows(w, k);
+      // Slow-network discipline (2026-12-04): a chain's read
+      // retries with backoff before the chain may settle as
+      // failed — one timeout on a weak link is not a verdict.
+      const rows = await retryBalanceRead(() => readEvmChainRows(w, k));
       if (stale()) return;
       evmChainState.set(k, { status: "ok", rows });
       evmChainOk.add(k);
