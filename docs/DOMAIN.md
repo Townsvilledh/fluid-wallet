@@ -1,5 +1,15 @@
 # Fluid's domain — free route (chosen 2026-11-06: no funds for a paid domain)
 
+> **Moved to Cloudflare (2026-12-05).** GitHub flagged the
+> Townsvilledh account on 2026-12-05, so GitHub Pages is down until
+> reinstatement (ticket #5103474). The live site is now
+> **https://fluid-wallet.pages.dev**, and
+> **www.fluidwallet.dpdns.org** points at it (CNAME →
+> fluid-wallet.pages.dev). The bare fluidwallet.dpdns.org records
+> still point at GitHub Pages IPs as the backup — the old address
+> revives if/when GitHub reinstates the account. Everything below
+> is the historical record of the earlier decisions.
+
 > **Superseded (2026-11-09).** The live front door is
 > **fluidwallet.dpdns.org** (registered 2026-11-08). The is-a.dev plan
 > below was not taken; `fluid.is-a.dev` survives only as the display
