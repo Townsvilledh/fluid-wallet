@@ -1196,8 +1196,10 @@ export function validatePassword(pw) {
  * whose provider legally requires a verified customer, driven by
  * the per-cell declaration in RAMP_VERIFICATION_REQUIREMENTS
  * below (today: Linq's onramp — Linq requires a verified customer;
- * its offramp requires none, and neither do Mt Pelerin, Peer or
- * any swap/send). The KYC is the THIRD PARTY'S, never Fluid's: the
+ * its offramp requires no check of its own — it REUSES the onramp's
+ * stored confirmation (the reuse gate in
+ * RAMP_VERIFICATION_REQUIREMENTS below); neither do Mt Pelerin, Peer
+ * or any swap/send). The KYC is the THIRD PARTY'S, never Fluid's: the
  * number travels from the box to the verifier through a thin
  * pass-through on the fluid-quote Worker (which holds the API
  * keys as Worker secrets), and the ONLY thing Fluid ever persists
@@ -1287,6 +1289,13 @@ export const KYC_COPY = Object.freeze({
   unavailable: "Verification isn't available in your country yet, so this route can't be used from your country for now. The rest of your wallet works as normal.",
   later: "Not now",
   laterNote: "This route needs verification before it can be used. The rest of your wallet works as normal.",
+  // Verification-on-demand (owner decision 2026-12-05, refined the
+  // same day): the intro for a buy intent that runs ONLY to verify
+  // — the moment verification confirms, the buy is cancelled
+  // before any payment, so no money moves. Only Linq's buy runs
+  // verification-only today (its sell cell's way through the reuse
+  // gate); the copy names Linq because that is the only path.
+  verifyOnlyBuy: "This buy runs only to verify you with Linq — it is cancelled the moment verification confirms, before any payment, so no money moves. Your ID number goes straight to Linq; Fluid never stores it, and Fluid keeps only the fact that you were verified.",
 });
 /** Per-provider, per-cell verification requirements — the ONLY
  *  source the just-in-time trigger reads. A cell listed with
@@ -1296,10 +1305,27 @@ export const KYC_COPY = Object.freeze({
  *  NIN against its own KYC endpoint — verifier "linq"); a null
  *  country means the user picks theirs (the Didit shape, for legs
  *  whose check has no verifier of its own). Adding a requiring
- *  cell is a data change here, never new trigger code. */
+ *  cell is a data change here, never new trigger code.
+ *
+ *  A cell may also carry `reuseVerifier`: it shows NO screen of
+ *  its own and opens only for a wallet that already holds a stored
+ *  confirmation from that verifier — the buy side's JIT record,
+ *  reused. Linq sell reuses the Linq buy-side NIN confirmation:
+ *  Linq's CTO confirmed 2026-12-05 Linq will NOT check NIN on the
+ *  offramp ("no, Nin is supposed to be handled on your end"), so
+ *  the check happens once, at the buy cell, and the sell cell
+ *  honours the stored confirmation; no NIN is ever taken,
+ *  transmitted or stored on the sell path. A reuse-gated cell is
+ *  NOT a just-in-time trigger — rampVerificationRequirement still
+ *  returns null for it, so the screen can never fire for it. The
+ *  way through the gate is verification-on-demand (owner decision
+ *  2026-12-05, refined the same day): the sell tap runs the buy
+ *  cell's own NIN check as a verification-only intent, and the
+ *  buy is killed the moment verification confirms, before any
+ *  payment — see the app's ensureReuseGate. */
 export const RAMP_VERIFICATION_REQUIREMENTS = Object.freeze([
   { provider: "Linq", mode: "buy", verifier: "linq", country: "NG" },
-  { provider: "Linq", mode: "sell", verifier: null, country: null },
+  { provider: "Linq", mode: "sell", verifier: null, country: "NG", reuseVerifier: "linq" },
   { provider: "Mt Pelerin", mode: "sell", verifier: null, country: null },
   { provider: "Peer", mode: "buy", verifier: null, country: null },
   { provider: "Peer", mode: "sell", verifier: null, country: null },
@@ -1310,6 +1336,28 @@ export function rampVerificationRequirement(provider, mode) {
   const row = RAMP_VERIFICATION_REQUIREMENTS.find((r) => r.provider === provider && r.mode === mode);
   if (!row || !row.verifier) return null;
   return { verifier: row.verifier, country: row.country || null };
+}
+/** The reuse gate a ramp cell carries, or null when the cell
+ *  opens freely (the common case) or requires its own check
+ *  (rampVerificationRequirement). A reuse-gated cell never shows
+ *  the verification screen itself: it opens only for a wallet
+ *  that already holds the named verifier's stored confirmation
+ *  (the buy side's JIT record, reused). */
+export function rampReuseRequirement(provider, mode) {
+  const row = RAMP_VERIFICATION_REQUIREMENTS.find((r) => r.provider === provider && r.mode === mode);
+  if (!row || !row.reuseVerifier) return null;
+  return { reuseVerifier: row.reuseVerifier, country: row.country || null };
+}
+/** True when a reuse-gated cell is CLOSED for this wallet: the
+ *  cell requires a stored confirmation from its reuse verifier
+ *  and the wallet holds none. A storage read failure gates
+ *  closed — the safe direction. Cells with no reuse requirement
+ *  are never gated. */
+export function rampCellGated(provider, mode, keystore) {
+  const req = rampReuseRequirement(provider, mode);
+  if (!req) return false;
+  try { return !walletVerifiedFor(keystore, req.reuseVerifier); }
+  catch { return true; }
 }
 /** Normalise a typed ID number the way the registries demand:
  *  uppercase, spaces and punctuation removed (Didit's own input
@@ -9636,6 +9684,13 @@ export const RAMP_PROVIDER_SUPPORT = {
 export const LINQ_APP_URL = "https://app.uselinq.xyz";
 export const LINQ_BUY_NOTE = "Buy with naira through Linq — pay from your Nigerian bank and the crypto lands in your Fluid Stellar account · a first XLM buy also opens (activates) that account · you complete the purchase in Linq's app";
 export const LINQ_SELL_NOTE = "Cash out to any Nigerian bank account through Linq — no minimum order, and Linq pays the naira when your deposit lands · you complete the sale in Linq's app, sending the coin from your Fluid wallet";
+// The reuse gate's row note (owner decision 2026-12-05, refined
+// the same day): shown on the Linq sell row while the wallet
+// holds no stored Linq buy-side confirmation. The row stays
+// LIVE — tapping it runs the verification-only buy intent — so
+// the note names the path and the no-payment, no-storage rules
+// before the tap.
+export const LINQ_SELL_GATE_NOTE = "Needs a one-time identity check with Linq first — tap to verify. The check runs as a verification-only buy, cancelled before any payment, so no money moves. Your ID number goes straight to Linq; Fluid never stores it.";
 /** The coins Linq serves for one mode + network, or null. */
 export function rampLinqCoins(mode, networkKey) {
   const byNet = RAMP_PROVIDER_SUPPORT.Linq.networks[mode];

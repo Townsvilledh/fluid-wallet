@@ -4,11 +4,11 @@ import "./buffer-shim.js"; // must stay first: @solana/web3.js needs Buffer
 import QRCode from "qrcode";
 import {
   NETWORKS, createVault, importVault, unlockVault, validatePassword, needsKdfUpgrade, reencryptVault,
-  KYC_COUNTRIES, KYC_COPY, kycCountry, kycVerificationAvailable, readKycRecords, walletVerifiedFor, withKycRecord, verifyIdNumber, rampVerificationRequirement,
+  KYC_COUNTRIES, KYC_COPY, kycCountry, kycVerificationAvailable, readKycRecords, walletVerifiedFor, withKycRecord, verifyIdNumber, rampVerificationRequirement, rampCellGated,
   getBalances, estimateSend, executeSend, formatSendIntent,
   humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine,
   dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd,
-  mtpelerinBuyUrl, mtpelerinSellUrl, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, RAMP_COUNTRIES, fetchPaycrestNgnBuyRate, fetchPaycrestRate, getPrices,
+  mtpelerinBuyUrl, mtpelerinSellUrl, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, RAMP_COUNTRIES, LINQ_SELL_GATE_NOTE, fetchPaycrestNgnBuyRate, fetchPaycrestRate, getPrices,
   bitcoinAddress, bitcoinTaprootAddress, getBitcoinBalance, planBitcoinSend, broadcastBitcoinTx, feeRateNote, payLightningInvoice,
   getInscriptions, getRuneBalances, planRuneTransfer, formatInscriptionRow, formatRuneRow,
   litecoinAddress, getLitecoinBalance, planLitecoinSend, broadcastLitecoinTx, isValidLitecoinAddress, formatLitecoinSendIntent,
@@ -1316,8 +1316,10 @@ function refreshGate() {
 // ONLY when the user first opens a ramp cell whose provider
 // legally requires a verified customer — the requirement is
 // declared per provider+mode in wallet-core
-// (RAMP_VERIFICATION_REQUIREMENTS; today only Linq's buy). No
-// screen at creation, no prompt at unlock, nothing for cells that
+// (RAMP_VERIFICATION_REQUIREMENTS; today only Linq's buy shows the
+// screen, and Linq's sell reuses that buy-side confirmation — the
+// reuse gate, verification-on-demand, owner decision 2026-12-05).
+// No screen at creation, no prompt at unlock, nothing for cells that
 // require none. One box: the government ID number, sent through
 // the fluid-quote Worker's pass-through to the verifier (the
 // provider itself, or Didit for legs with no verifier of their
@@ -1355,7 +1357,7 @@ function paintKycCountry() {
   show("kycLaterNote", !available);
   if (!available) msg("kycMsg", "");
 }
-function openVerification(req, providerName, mode) {
+function openVerification(req, providerName, mode, opts = {}) {
   // Defect D1 (2026-12-03 walk): this panel is a SCREEN (a
   // top-level section, like onboard/app), but it used to open
   // while the ramp sheet — a fixed overlay — was still up, so
@@ -1375,7 +1377,7 @@ function openVerification(req, providerName, mode) {
     const sr = $("sheetRoot");
     if (sr) { sr.classList.remove("closing"); show("sheetRoot", false); }
   }
-  kycGateCtx = { provider: providerName, verifier: req.verifier, country: req.country || null, mode: mode || null, fromSheet: sheetWasOpen };
+  kycGateCtx = { provider: providerName, verifier: req.verifier, country: req.country || null, mode: mode || null, fromSheet: sheetWasOpen, verificationOnly: !!opts.verificationOnly };
   const sel = $("kycCountry");
   if (!sel.options.length) {
     for (const c of KYC_COUNTRIES) {
@@ -1389,7 +1391,13 @@ function openVerification(req, providerName, mode) {
   if (req.country) { sel.value = req.country; sel.disabled = true; }
   else sel.disabled = false;
   $("kycTitle").textContent = KYC_COPY.title;
-  $("kycIntro").textContent = `${providerName} asks for a one-time identity check before this route can be used. Your ID number goes straight to ${req.verifier === "linq" ? providerName : "Didit, the verification provider"} — Fluid never stores it. Fluid keeps only the fact that you were verified.`;
+  // Verification-on-demand (owner decision 2026-12-05, refined
+  // the same day): a buy intent that runs ONLY to verify — the
+  // intro says so plainly before anything runs, so the user never
+  // mistakes it for a purchase.
+  $("kycIntro").textContent = opts.verificationOnly
+    ? KYC_COPY.verifyOnlyBuy
+    : `${providerName} asks for a one-time identity check before this route can be used. Your ID number goes straight to ${req.verifier === "linq" ? providerName : "Didit, the verification provider"} — Fluid never stores it. Fluid keeps only the fact that you were verified.`;
   $("kycUnavailable").textContent = KYC_COPY.unavailable;
   $("kycLaterBtn").textContent = KYC_COPY.later;
   $("kycLaterNote").textContent = KYC_COPY.laterNote;
@@ -1417,9 +1425,12 @@ function closeVerification(verified) {
   if (!verified && ctx && ctx.fromSheet && ctx.mode) rampSheet(ctx.mode);
 }
 /** Show the screen for one requiring cell; resolves true only on
- *  a verified verdict. */
-function runVerificationGate(req, providerName, mode) {
-  openVerification(req, providerName, mode);
+ *  a verified verdict. `opts.verificationOnly` runs the screen as
+ *  a verification-only buy intent (the reuse gate's way through):
+ *  the intro says so, and the caller — not the screen — decides
+ *  what happens after verification (the buy link-out never opens). */
+function runVerificationGate(req, providerName, mode, opts) {
+  openVerification(req, providerName, mode, opts);
   return new Promise((resolve) => { kycGateResolver = resolve; });
 }
 /** The just-in-time trigger the ramp sheet calls before a route
@@ -1432,6 +1443,63 @@ async function ensureRampVerification(providerName, mode) {
   try { if (walletVerifiedFor(localStorage.getItem(VAULT_KEY), req.verifier)) return true; } catch { /* a storage read failure asks again — the safe direction */ }
   if (kycGateResolver) return false; // a verification is already on screen
   return runVerificationGate(req, providerName, mode);
+}
+/** The reuse gate (Linq sell — owner decision 2026-12-05,
+ *  refined the same day to verification-on-demand): the cell
+ *  opens only for a wallet holding Linq's stored buy-side NIN
+ *  confirmation. A stored confirmation proceeds at once; without
+ *  one, the tap runs a VERIFICATION-ONLY buy intent — the buy
+ *  cell's own NIN check (Linq's own endpoint, via the Worker's
+ *  pass-through), shown with the plain verification-only copy —
+ *  and the moment verification confirms, the buy is killed: the
+ *  buy link-out never opens, the stored record satisfies the
+ *  gate, and the offramp proceeds. Backing out (Not now) records
+ *  nothing and returns to the sell sheet — the plain gate is the
+ *  state the user lands back in.
+ *  WHY NO MONEY CAN MOVE ON THIS PATH (evidence tiers, checked
+ *  2026-12-05 — do not re-assert the secondhand leg as live
+ *  fact): (1) STRUCTURAL, proven in this repo: the app never
+ *  creates a B2B onramp order — no onramp-create call exists
+ *  anywhere in src (pinned in the suite: no such call in app.js
+ *  or wallet-core.js) — and its only buy-side network call is
+ *  the Worker's /kyc/verify, which forwards ONLY to Linq's
+ *  customer KYC endpoint (Worker source read in the workspace,
+ *  x402-quote-service/worker.js, kycVerifyLinq). There is no buy
+ *  order on this path to kill and no payment instruction for
+ *  one to issue; the link-out that opens after verification is
+ *  the SELL url. (2) LIVE, from the 2026-11-27 record:
+ *  Ethuram's own buy verified FIRST (NIN → verified:true) and
+ *  only then was an order created; and the XLM test order
+ *  7502fa97 expired unpaid — an unpaid order lapses with no
+ *  money moved. (3) SECONDHAND, not live-observed by Fluid:
+ *  the provider module records Linq refusing an unverified
+ *  customer's onramp create with customer_not_verified, sourced
+ *  from a second production integrator's documented client —
+ *  the module's test proves only that the client surfaces the
+ *  code from a mocked response. No live Fluid refusal was ever
+ *  exercised, and the gate's safety does not depend on it: leg
+ *  (1) already makes money movement impossible here.
+ *  NOT wired here yet, named honestly: the live Linq
+ *  customer-status read (GET /b2b/customers/status) — the
+ *  deployed Worker exposes no such endpoint (Worker source read
+ *  2026-12-05: /kyc/verify is its only Linq route), so a user
+ *  already verified with Linq but without a stored record is
+ *  asked for the NIN again, and Linq may answer nin_already_used
+ *  — which the Worker maps to service_error, a dead end, never
+ *  a pass. That is the follow-up (a Worker endpoint + deploy),
+ *  not a silent gap. */
+async function ensureReuseGate(providerName, mode) {
+  let gated = false;
+  try { gated = rampCellGated(providerName, mode, localStorage.getItem(VAULT_KEY)); } catch { return false; }
+  if (!gated) return true;
+  if (providerName !== "Linq" || mode !== "sell") return false;
+  if (kycGateResolver) return false; // a verification is already on screen
+  const req = rampVerificationRequirement("Linq", "buy");
+  if (!req) return false; // the buy cell must require Linq's check for this path to exist
+  if (!(await runVerificationGate(req, "Linq", "sell", { verificationOnly: true }))) return false;
+  // The buy died at confirmation (its link-out never opened);
+  // the stored record is the gate's answer now.
+  try { return !rampCellGated(providerName, mode, localStorage.getItem(VAULT_KEY)); } catch { return false; }
 }
 $("kycVerifyBtn").onclick = async () => {
   if (kycGateBusy || !kycGateCtx) return;
@@ -10843,18 +10911,29 @@ function rampSheet(mode) {
     const { country: c, routes, mtpUnavailable } = rampRoutesFor(code, mode, netKey, asset);
     $("rList").innerHTML =
       `<p class="tag" style="margin-top:10px">Sorted by real measured price against the market rate (price checks 6–7 Nov 2026) — where a price couldn't be verified, the note says so. The provider shows your final quote before you pay.</p>` +
-      routes.map(r => r.peer
-        // Peer rows (2026-11-16) are in-app flows, not links: the
-        // button carries the side + fiat and opens the Peer sheet.
-        ? `<button class="netitem rampitem" data-ramp-peer="${esc(r.peer)}" data-ramp-fiat="${esc(c.fiat)}" data-ramp-provider="${esc(r.name)}" data-ramp-mode="${esc(mode)}"><span class="rampname">${esc(r.name)}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(r.note)}</small></button>`
-        : r.unavailable
-        // Unavailable-for-this-corridor rows (QA F8) render as plain
-        // rows with the reason visible — never as live links.
-        ? `<div class="netitem rampitem"><span class="rampname">${esc(r.name)} <span class="pill soon">UNAVAILABLE</span></span><small class="rampnote">${esc(r.note)}</small></div>`
+      routes.map(r => {
+        // The reuse gate (Linq sell, owner decision 2026-12-05,
+        // refined the same day): a wallet without Linq's stored
+        // buy-side confirmation still gets a LIVE row — tapping
+        // it runs the verification-only buy intent (see
+        // ensureReuseGate) instead of opening the offramp. The
+        // row says so plainly, with the gate note as its note, so
+        // the requirement is visible before the tap. Only Linq
+        // carries a reuse gate today, so the gate note is its own.
+        const gated = rampCellGated(r.name, mode, localStorage.getItem(VAULT_KEY));
+        if (r.peer)
+          // Peer rows (2026-11-16) are in-app flows, not links: the
+          // button carries the side + fiat and opens the Peer sheet.
+          return `<button class="netitem rampitem" data-ramp-peer="${esc(r.peer)}" data-ramp-fiat="${esc(c.fiat)}" data-ramp-provider="${esc(r.name)}" data-ramp-mode="${esc(mode)}"><span class="rampname">${esc(r.name)}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(r.note)}</small></button>`;
+        if (r.unavailable)
+          // Unavailable-for-this-corridor rows (QA F8) render as plain
+          // rows with the reason visible — never as live links.
+          return `<div class="netitem rampitem"><span class="rampname">${esc(r.name)} <span class="pill soon">UNAVAILABLE</span></span><small class="rampnote">${esc(r.note)}</small></div>`;
         // No inline onclick (the CSP forbids inline handlers): the URL
         // rides in a data attribute and is opened by the bound listener.
         // Name + badge on their own line, note beneath (stacked layout).
-        : `<button class="netitem rampitem" data-ramp-url="${esc(r.url)}" data-ramp-provider="${esc(r.name)}" data-ramp-mode="${esc(mode)}"><span class="rampname">${esc(r.name)}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(r.note)}</small></button>`).join("") +
+        return `<button class="netitem rampitem" data-ramp-url="${esc(r.url)}" data-ramp-provider="${esc(r.name)}" data-ramp-mode="${esc(mode)}"><span class="rampname">${esc(r.name)}${gated ? ' <span class="pill soon">VERIFICATION NEEDED</span>' : ""}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(gated ? LINQ_SELL_GATE_NOTE : r.note)}</small></button>`;
+      }).join("") +
       (routes.length === 0 ? `<p class="tag">No ${mode === "buy" ? "buy" : "cash-out"} route for ${esc(c.name)} passes Fluid's bar right now — a direct page that lets you paste your Fluid address, with no WalletConnect step. We're working on it.</p>` : "") +
       // Nigeria sell (form-route full removal, 2026-11-16):
       // with that route gone, NG sell is empty at EVERY size — the gap
@@ -10870,15 +10949,21 @@ function rampSheet(mode) {
     // proceeds, a cell whose provider legally requires a verified
     // customer verifies first — the requirement is declared per
     // provider+mode in wallet-core, most cells require none, and a
-    // stored confirmation for the verifier skips the screen.
+    // stored confirmation for the verifier skips the screen. The
+    // reuse gate runs after it (Linq sell, 2026-12-05): a wallet
+    // without the stored buy-side confirmation runs the
+    // verification-only buy intent instead of opening the
+    // offramp — see ensureReuseGate.
     document.querySelectorAll("[data-ramp-url]").forEach(b => b.onclick = async () => {
       const u = b.dataset.rampUrl;
       if (!u || !/^https:\/\//.test(u)) return;
       if (!(await ensureRampVerification(b.dataset.rampProvider, b.dataset.rampMode))) return;
+      if (!(await ensureReuseGate(b.dataset.rampProvider, b.dataset.rampMode))) return;
       window.open(u, "_blank", "noopener");
     });
     document.querySelectorAll("[data-ramp-peer]").forEach(b => b.onclick = async () => {
       if (!(await ensureRampVerification(b.dataset.rampProvider, b.dataset.rampMode))) return;
+      if (!(await ensureReuseGate(b.dataset.rampProvider, b.dataset.rampMode))) return;
       if (b.dataset.rampPeer === "sell") openPeerSellSheet(b.dataset.rampFiat);
       else openPeerBuySheet(b.dataset.rampFiat);
     });

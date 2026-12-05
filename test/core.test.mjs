@@ -28588,7 +28588,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     KYC_COUNTRIES, KYC_COPY, KYC_VERIFIER, kycCountry, kycVerificationAvailable,
     normalizeIdNumber, idNumberShapeOk, sanitizeKycRecord, readKycRecord, readKycRecords,
     walletKycVerified, walletVerifiedFor, withKycRecord, verifyIdNumber,
-    rampVerificationRequirement,
+    rampVerificationRequirement, rampReuseRequirement, rampCellGated, LINQ_SELL_GATE_NOTE,
   } = await import("../src/wallet-core.js");
   const appSrcK = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   const idxSrcK = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
@@ -28816,6 +28816,99 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     kycBlock.includes("if (!kycGateCtx) return;"));
   ok("kyc: the KDF re-encryption carries every verdict record across",
     appSrcK.includes("for (const rec of readKycRecords(stored)) upgraded = withKycRecord(upgraded, rec);"));
+
+  // THE REUSE GATE (Linq sell — owner decision 2026-12-05,
+  // refined the same day to verification-on-demand): the sell
+  // cell opens only for a wallet holding Linq's stored buy-side
+  // NIN confirmation; without one the tap runs the buy cell's
+  // own NIN check as a verification-only intent, and the buy is
+  // killed at confirmation before any payment. Pins for every
+  // state: stored-verified opens directly; unverified runs the
+  // verification-only intent and lands verified with no payment;
+  // the plain gate (refuse closed, message naming the buy-side
+  // path) is the shape underneath; back-out records nothing; no
+  // NIN is requested, transmitted or stored on the sell path.
+  ok("reuse: only Linq sell reuses a buy-side confirmation (verifier linq, Nigeria); every other cell carries no reuse requirement",
+    JSON.stringify(rampReuseRequirement("Linq", "sell")) === JSON.stringify({ reuseVerifier: "linq", country: "NG" })
+    && rampReuseRequirement("Linq", "buy") === null
+    && rampReuseRequirement("Mt Pelerin", "sell") === null
+    && rampReuseRequirement("Peer", "sell") === null
+    && rampReuseRequirement("Peer", "buy") === null
+    && rampReuseRequirement("Unknown", "sell") === null);
+  ok("reuse: the sell cell itself requires no screen of its own — the requirement declaration stays null for it",
+    rampVerificationRequirement("Linq", "sell") === null);
+  {
+    const EMPTY = "{}";
+    const reuseNin = "12345678901";
+    const reuseLinqRecord = { kycVerified: true, country: "NG", verifier: "linq", verifiedAt: NOW };
+    const reuseDiditOnly = withKycRecord(EMPTY, { kycVerified: true, country: "MX", verifier: "didit", verifiedAt: NOW });
+    const reuseLinqStored = withKycRecord(EMPTY, reuseLinqRecord);
+    ok("reuse: stored-verified opens directly; unverified, Didit-only and unreadable stores stay gated (fail closed)",
+      rampCellGated("Linq", "sell", reuseLinqStored) === false
+      && rampCellGated("Linq", "sell", EMPTY) === true
+      && rampCellGated("Linq", "sell", reuseDiditOnly) === true
+      && rampCellGated("Linq", "sell", "not-json") === true
+      && rampCellGated("Linq", "buy", EMPTY) === false
+      && rampCellGated("Mt Pelerin", "sell", EMPTY) === false);
+    ok("reuse: the verification-only intent completes the gate — the stored record is the gate's answer, in exactly the four-field shape, holding no number",
+      rampCellGated("Linq", "sell", EMPTY) === true
+      && rampCellGated("Linq", "sell", reuseLinqStored) === false
+      && JSON.stringify(readKycRecords(reuseLinqStored)) === JSON.stringify([reuseLinqRecord])
+      && !reuseLinqStored.includes(reuseNin));
+    ok("reuse: the sanitiser cannot smuggle a number into the stored record on the sell path either",
+      JSON.stringify(sanitizeKycRecord({ kycVerified: true, country: "NG", verifier: "linq", verifiedAt: NOW, idNumber: reuseNin }))
+        === JSON.stringify(reuseLinqRecord));
+  }
+  ok("reuse: the gate note names the buy-side path, the no-payment rule and the no-storage rule before the tap",
+    LINQ_SELL_GATE_NOTE.includes("one-time identity check")
+    && LINQ_SELL_GATE_NOTE.includes("verification-only buy")
+    && LINQ_SELL_GATE_NOTE.includes("cancelled before any payment")
+    && LINQ_SELL_GATE_NOTE.includes("no money moves")
+    && LINQ_SELL_GATE_NOTE.includes("Fluid never stores it"));
+  ok("reuse: the verification-only intro says the same before anything runs — Linq, cancelled before payment, no money moves",
+    KYC_COPY.verifyOnlyBuy.includes("only to verify you with Linq")
+    && KYC_COPY.verifyOnlyBuy.includes("cancelled the moment verification confirms, before any payment")
+    && KYC_COPY.verifyOnlyBuy.includes("no money moves")
+    && KYC_COPY.verifyOnlyBuy.includes("goes straight to Linq")
+    && KYC_COPY.verifyOnlyBuy.includes("Fluid never stores it"));
+  // App wiring: the sell tap cannot reach the offramp while
+  // gated — the reuse gate runs before the link-out in both
+  // handlers — and the gate's own code writes nothing (the only
+  // write in the whole verification flow stays the verdict
+  // record in the Verify handler, pinned above), so backing out
+  // records nothing.
+  const reuseGateSrc = appSrcK.slice(appSrcK.indexOf("async function ensureReuseGate"), appSrcK.indexOf('$("kycVerifyBtn").onclick'));
+  ok("reuse: the gate runs the buy cell's NIN check as a verification-only intent and re-reads the gate after it — no link-out, no order, no NIN of its own, no write",
+    reuseGateSrc.includes('runVerificationGate(req, "Linq", "sell", { verificationOnly: true })')
+    && reuseGateSrc.includes("return !rampCellGated(providerName, mode, localStorage.getItem(VAULT_KEY));")
+    && !reuseGateSrc.includes("window.open")
+    && !reuseGateSrc.includes("verifyIdNumber")
+    && !reuseGateSrc.includes("idNumber")
+    && !reuseGateSrc.includes("localStorage.setItem")
+    && !reuseGateSrc.includes("withKycRecord")
+    && reuseGateSrc.includes("if (!req) return false;"));
+  ok("reuse: the link handler runs the reuse gate before the offramp link-out",
+    urlHandlerSrc.indexOf("ensureReuseGate") > -1
+    && urlHandlerSrc.indexOf("ensureReuseGate") < urlHandlerSrc.indexOf("window.open"));
+  const peerHandlerSrc = appSrcK.slice(appSrcK.indexOf('querySelectorAll("[data-ramp-peer]")'), appSrcK.indexOf('querySelectorAll("[data-ramp-peer]")') + 700);
+  ok("reuse: the peer handler runs the reuse gate before opening its sheet",
+    peerHandlerSrc.includes("ensureReuseGate") && peerHandlerSrc.indexOf("ensureReuseGate") < peerHandlerSrc.indexOf("openPeer"));
+  ok("reuse: the gated sell row stays live with the gate note and a VERIFICATION NEEDED pill; the verified row shows the normal note",
+    appSrcK.includes("LINQ_SELL_GATE_NOTE : r.note")
+    && appSrcK.includes("VERIFICATION NEEDED")
+    && appSrcK.includes("const gated = rampCellGated(r.name, mode, localStorage.getItem(VAULT_KEY));"));
+  // The hard shipping gate, pinned structurally: the app never
+  // creates a buy order on any path — no onramp-create call
+  // exists in the app or the core — so the verification-only
+  // intent cannot move money however Linq answers. (The
+  // Linq-side refusal of an unverified create is secondhand
+  // only — see the gate's comment — and is not load-bearing
+  // here.)
+  const coreSrcK = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  ok("reuse: no buy order is ever created on this path — the app's only buy-side network call is the Worker's /kyc/verify",
+    !appSrcK.includes("/b2b/onramp") && !coreSrcK.includes("/b2b/onramp")
+    && !appSrcK.includes("createOnrampOrder") && !coreSrcK.includes("createOnrampOrder")
+    && coreSrcK.includes('KYC_VERIFY_URL = "https://fluid-quote.kanugideontownsville.workers.dev/kyc/verify"'));
 }
 
 // Walk defects D1/D2 — the drive (2026-12-03). The shipped JIT
