@@ -487,5 +487,13 @@
     "sol": "Hd3gPBuupwdG4a8S2msWxjSPDkHuxmrApVia2pHtJQYo",
     "tron": "TXeTxnPZhdMc4AEP7ToWcRLdD7tMiHgQXX",
     "sui": "0x75b4e7351274399acfc60918b206886c1ecab04a9e87a53c494100d0959e9645"
+  },
+  "norouteqa1205": {
+    "evm": "0xd62A0b0fFC54451bdeaAB4B9F0E2D5C9122bF3B2",
+    "btc": "bc1qfrwgdmggtkksyxxud606k46sp7m4n42gtgle2n",
+    "algo": "JO2EFBYICIQKNDF2DR5F5V5R4EAXGZBFNY7HSG4QTSPFSVQVVIJRQAVB7Y",
+    "sol": "GuxP7eZdS7F5hGdy8UfUVmSmVmnp6LetZWBn54kr3dWi",
+    "tron": "TVVbyKmKtRvDEtswdZ3YXxte2WAU119nQm",
+    "sui": "0x399304c59d8f5a270265e0bcbcfa041d58f7e8107ff5117bbe5662b2c620cc24"
   }
 }
