@@ -22273,6 +22273,148 @@ import { openOceanProbeOutcome, resetOpenOceanProbeOutcomes, openOceanProbeBlind
   resetOpenOceanProbeOutcomes();
 }
 
+// ---------- no-route honesty (2026-12-05): swallowed-transport empties ----------
+// The build-6 walk's two verdicts — NODE→ETH "no market", ETH(Arb)→ETH(Base)
+// "isn't connected yet" — were printed while every route source was
+// transport-dead. The cascade and the direct candidates swallow each rail's
+// failure into the same empty answer as a refusal, so the diagnosis's own
+// ladder and market probes re-ran the same swallowed search and "confirmed"
+// the mislabel. The fix is a search-blindness ledger (the wrap-unverified /
+// OpenOcean pattern generalised): the direct search tallies, per consulted
+// rail, whether it answered or died on transport, and the diagnosis voids
+// no-market / no-route-yet when no rail answered. These pins run the real
+// direct search against stubbed transports — the walked pairs, the walked
+// amounts — and the diagnosis against injected answered-empties (the
+// railblind shape) and against the production search itself.
+import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWAP_SEARCH_PROBE_FRESH_MS } from "../src/wallet-core.js";
+{
+  const NODE_HON = "0x2F714d7b9A035d4ce24af8d9b6091c07E37f43Fb";
+  const ZERO_HON = "0x0000000000000000000000000000000000000000";
+  const USER_HON = "0x1111111111111111111111111111111111111111";
+  // The walked pairs, at the walked amounts: 100 NODE→ETH on Arbitrum,
+  // 10 ETH Arbitrum→Base.
+  const NODE_ARGS_HON = { fromChainKey: "arbitrum", toChainKey: "arbitrum", fromTokenAddress: NODE_HON, toTokenAddress: ZERO_HON, fromAmount: "100000000000000000000", fromAddress: USER_HON, toAddress: USER_HON };
+  const ETH_ARGS_HON = { fromChainKey: "arbitrum", toChainKey: "base", fromTokenAddress: ZERO_HON, toTokenAddress: ZERO_HON, fromAmount: "10000000000000000000", fromAddress: USER_HON, toAddress: USER_HON };
+  const answeredEmptyHon = async () => { throw new Error("No available quotes for the requested transfer"); };
+  const defaultGetUrlHon = FetchRequest.createGetUrlFunc();
+  const realFetchHon = globalThis.fetch;
+  const deadFetchHon = async () => { throw new TypeError("fetch failed"); };
+  const refusalFetchHon = async (url) => {
+    const u = String(url);
+    if (u.includes("relay.link")) return { ok: false, status: 400, json: async () => ({ message: "No routes found" }) };
+    if (u.includes("across.to")) return { ok: false, status: 400, json: async () => ({ message: "No routes found" }) };
+    if (u.includes("1click.chaindefuser")) return { ok: false, status: 400, json: async () => ({ message: "No liquidity available" }) };
+    throw new TypeError("fetch failed");
+  };
+  try {
+    // (a) Dead network: the real direct search returns [] — and records
+    // blindness, not absence. NODE→ETH on Arbitrum is served by Relay
+    // alone (Across/Mayan do not serve same-chain there); ETH→ETH
+    // cross-chain consults four rails. All blocked, none answered.
+    globalThis.fetch = deadFetchHon;
+    FetchRequest.registerGetUrl(async () => { throw new Error("Failed to fetch"); });
+    resetSwapSearchProbeState();
+    const deadNodeHon = await getSwapRoutesDirect(NODE_ARGS_HON);
+    const recNodeHon = swapSearchProbeOutcome(NODE_ARGS_HON);
+    ok("noroute: a transport-dead direct search returns empty AND records blindness — Relay alone serves NODE→ETH and it never answered",
+      Array.isArray(deadNodeHon) && deadNodeHon.length === 0
+      && swapSearchBlind(NODE_ARGS_HON) === true
+      && !!recNodeHon && recNodeHon.outcome === "blind" && recNodeHon.consulted >= 1 && recNodeHon.answered === 0 && recNodeHon.blocked >= 1);
+    const deadEthHon = await getSwapRoutesDirect(ETH_ARGS_HON);
+    const recEthHon = swapSearchProbeOutcome(ETH_ARGS_HON);
+    ok("noroute: the same for ETH Arbitrum→Base — several rails consulted, all blocked, none answered",
+      Array.isArray(deadEthHon) && deadEthHon.length === 0
+      && swapSearchBlind(ETH_ARGS_HON) === true
+      && !!recEthHon && recEthHon.outcome === "blind" && recEthHon.consulted >= 2 && recEthHon.answered === 0);
+
+    // (b) The walked verdicts, corrected: with blindness on the books,
+    // the diagnosis reads unreachable — the services-didn't-answer copy,
+    // never "no market" / "isn't connected yet" — even though every
+    // probe it runs answers empty (the swallowed shape).
+    const vNodeHon = await diagnoseNoRouteSwap(NODE_ARGS_HON, { fromDecimals: 18, fromPriceUsd: 0.0022, search: answeredEmptyHon });
+    const msgNodeHon = formatSwapNoRouteMessage({ fromSymbol: "NODE", toSymbol: "ETH", amountText: "100 NODE", verdict: vNodeHon, nativeSymbol: "ETH" });
+    ok("noroute: a transport-blind NODE→ETH diagnoses unreachable with the market unknown — the walked no-market, corrected",
+      vNodeHon.kind === "unreachable" && vNodeHon.market === null
+      && msgNodeHon.includes("didn't answer") && !msgNodeHon.includes("No market found"));
+    const vEthHon = await diagnoseNoRouteSwap(ETH_ARGS_HON, { fromDecimals: 18, fromPriceUsd: 3000, search: answeredEmptyHon });
+    const msgEthHon = formatSwapNoRouteMessage({ fromSymbol: "ETH", toSymbol: "ETH", amountText: "10 ETH", verdict: vEthHon });
+    ok("noroute: a transport-blind ETH→ETH diagnoses unreachable — the walked no-route-yet, corrected",
+      vEthHon.kind === "unreachable"
+      && msgEthHon.includes("didn't answer") && !msgEthHon.includes("isn't connected yet"));
+
+    // (c) The ledger read is fresh-windowed and pair-scoped.
+    const otherPairHon = { fromChainKey: "bsc", toChainKey: "sui", fromTokenAddress: ZERO_HON, toTokenAddress: "0x2::sui::SUI" };
+    ok("noroute: the blindness read holds inside the freshness window, lapses outside it, and never fires for a pair with no record",
+      swapSearchBlind(NODE_ARGS_HON, recNodeHon.at) === true
+      && swapSearchBlind(NODE_ARGS_HON, recNodeHon.at + SWAP_SEARCH_PROBE_FRESH_MS) === true
+      && swapSearchBlind(NODE_ARGS_HON, recNodeHon.at + SWAP_SEARCH_PROBE_FRESH_MS + 1) === false
+      && swapSearchBlind(otherPairHon, recNodeHon.at) === false);
+
+    // (d) Negative controls — genuinely answered refusals still earn
+    // the classic verdicts with their existing copy. Relay/Across
+    // refuse with their own no-route error, 1Click with no liquidity.
+    globalThis.fetch = refusalFetchHon;
+    resetSwapSearchProbeState();
+    const refNodeHon = await getSwapRoutesDirect(NODE_ARGS_HON);
+    const recRefNodeHon = swapSearchProbeOutcome(NODE_ARGS_HON);
+    ok("noroute: answered refusals record answered, not blind — Relay refused NODE→ETH outright",
+      Array.isArray(refNodeHon) && refNodeHon.length === 0 && swapSearchBlind(NODE_ARGS_HON) === false
+      && !!recRefNodeHon && recRefNodeHon.outcome === "answered" && recRefNodeHon.answered >= 1);
+    const vRefNodeHon = await diagnoseNoRouteSwap(NODE_ARGS_HON, { fromDecimals: 18, fromPriceUsd: null, search: answeredEmptyHon });
+    const msgRefNodeHon = formatSwapNoRouteMessage({ fromSymbol: "NODE", toSymbol: "ETH", verdict: vRefNodeHon, nativeSymbol: "ETH" });
+    ok("noroute: with rails answering, the same probes still earn no-market with its existing copy",
+      vRefNodeHon.kind === "no-market" && msgRefNodeHon.includes("No market found for NODE"));
+    const refEthHon = await getSwapRoutesDirect(ETH_ARGS_HON);
+    const vRefEthHon = await diagnoseNoRouteSwap(ETH_ARGS_HON, { fromDecimals: 18, fromPriceUsd: 3000, search: answeredEmptyHon });
+    const msgRefEthHon = formatSwapNoRouteMessage({ fromSymbol: "ETH", toSymbol: "ETH", amountText: "10 ETH", verdict: vRefEthHon });
+    ok("noroute: with rails answering, ETH→ETH still earns no-route-yet with its existing copy",
+      Array.isArray(refEthHon) && refEthHon.length === 0 && swapSearchBlind(ETH_ARGS_HON) === false
+      && vRefEthHon.kind === "no-route-yet" && msgRefEthHon.includes("No route exists for ETH → ETH yet"));
+
+    // (e) A transport death on the search's own error channel is
+    // carried into the verdict without burning probe quota: the
+    // diagnosis returns unreachable and never calls the search.
+    resetSwapSearchProbeState();
+    let probeCallsHon = 0;
+    const countingHon = async () => { probeCallsHon++; throw new Error("No available quotes"); };
+    const vErrHon = await diagnoseNoRouteSwap(NODE_ARGS_HON, { fromDecimals: 18, fromPriceUsd: 0.0022, searchError: new Error("fetch failed"), search: countingHon });
+    ok("noroute: a transport searchError diagnoses unreachable with zero probe calls — the error channel is evidence too",
+      vErrHon.kind === "unreachable" && vErrHon.market === null && probeCallsHon === 0);
+
+    // (f) End to end through the production search (no injected
+    // search): the walked NODE case, dead network, diagnoses
+    // unreachable — the ladder and market probe re-run the same
+    // swallowed search and the ledger voids their empties.
+    globalThis.fetch = deadFetchHon;
+    resetSwapSearchProbeState();
+    const vE2eHon = await diagnoseNoRouteSwap(NODE_ARGS_HON, { fromDecimals: 18, fromPriceUsd: 0.0022 });
+    ok("noroute: end to end, dead network, production search — NODE→ETH is unreachable, market unknown",
+      vE2eHon.kind === "unreachable" && vE2eHon.market === null);
+    // The ETH case mirrors the sheet: its search runs first (the
+    // 10-ETH hub case has no ladder rungs and no market probe, so
+    // the diagnosis itself runs no searches — its evidence is the
+    // sheet search's fresh record).
+    resetSwapSearchProbeState();
+    await getSwapRoutesDirect(ETH_ARGS_HON);
+    const vE2eEthHon = await diagnoseNoRouteSwap(ETH_ARGS_HON, { fromDecimals: 18, fromPriceUsd: 3000 });
+    ok("noroute: end to end, dead network, sheet sequence — ETH→ETH is unreachable",
+      vE2eEthHon.kind === "unreachable" && vE2eEthHon.market === null);
+
+    // (g) Source pins: the tally lives in the cascade and the
+    // direct candidates, and the diagnosis reads the ledger.
+    const coreHon = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+    ok("noroute: the cascade tallies its rails, the direct search tallies its candidates, and the diagnosis reads the ledger",
+      coreHon.includes("probe: searchProbe")
+      && coreHon.includes("noteSwapSearchProbe(args, searchProbe)")
+      && coreHon.includes("if (swapSearchBlind(args) && market !== true)")
+      && coreHon.includes("searchError && !isNoQuoteSwapError(searchError)"));
+  } finally {
+    globalThis.fetch = realFetchHon;
+    FetchRequest.registerGetUrl(defaultGetUrlHon);
+    resetSwapSearchProbeState();
+  }
+}
+
 // ---------- §139: loading performance — SW bundle cache + lazy SDK chunks ----------
 // The boot bundle was 6,566,973 bytes (1,763,748 gzip) with the
 // Cosmos + Polkadot SDKs inlined, and every release forced a full

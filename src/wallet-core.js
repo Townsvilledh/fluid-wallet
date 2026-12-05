@@ -31132,8 +31132,17 @@ export async function executeChainflipSwapRoute(wallet, route, onProgress = () =
   return [tx.hash, ...approvalHashes];
 }
 
-async function getSwapRoutesCascade(args, { needGas = false } = {}) {
+async function getSwapRoutesCascade(args, { needGas = false, probe = null } = {}) {
   const found = [];
+  // Rail-answer tally for the search-blindness ledger (see
+  // noteSwapSearchProbe): a rail that returns (a route, or a
+  // null decline) or refuses with a no-quote / terminal error
+  // ANSWERED; one that dies on transport was BLOCKED. The
+  // caller passes its tally in as `probe`; a null probe (the
+  // composition-leg caller that does not track) skips the
+  // notes and changes nothing.
+  const noteOk = () => { if (probe) { probe.consulted++; probe.answered++; } };
+  const noteErr = (e) => { if (!probe) return; probe.consulted++; if (swapRailAnsweredOnError(e)) probe.answered++; else probe.blocked++; };
   const collect = (routes) => { if (routes && routes.length) found.push(...routes); };
   const more = () => !found.length || (needGas && !found.some(r => r && r.gasDrop));
   // Satora serves the destinations nobody else in this dispatcher
@@ -31150,8 +31159,10 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (satoraSupportsPair(args)) {
     try {
       const route = await getSatoraSwapRoute(args);
+      noteOk();
       if (route) collect([route]);
     } catch (e) {
+      noteErr(e);
       if (e && e.satoraTerminal) throw e;
       /* Satora failed or is on an unknown version — fall through */
     }
@@ -31163,8 +31174,10 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (satoraArkadeSourceSupportsPair(args)) {
     try {
       const route = await getSatoraArkadeSourceRoute(args);
+      noteOk();
       if (route) collect([route]);
     } catch (e) {
+      noteErr(e);
       if (e && e.satoraTerminal) throw e;
       /* Satora failed or is on an unknown version — fall through */
     }
@@ -31178,8 +31191,9 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (arkadeOffboardSupportsPair(args)) {
     try {
       const route = await getArkadeOffboardRoute(args);
+      noteOk();
       if (route) collect([route]);
-    } catch { /* operator unreadable or program unrecognised — no quote, never a guess */ }
+    } catch (e) { noteErr(e); /* operator unreadable or program unrecognised — no quote, never a guess */ }
   }
   // Lightning as a SOURCE (2026-11-14): Satora is likewise the
   // only rail that spends out of Lightning (to USDC/USDT on the
@@ -31188,8 +31202,10 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (satoraLnSourceSupportsPair(args)) {
     try {
       const route = await getSatoraLnSourceRoute(args);
+      noteOk();
       if (route) collect([route]);
     } catch (e) {
+      noteErr(e);
       if (e && e.satoraTerminal) throw e;
       /* Satora failed or is on an unknown version — fall through */
     }
@@ -31201,8 +31217,10 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (satoraBtcSourceSupportsPair(args)) {
     try {
       const route = await getSatoraBtcSourceRoute(args);
+      noteOk();
       if (route) collect([route]);
     } catch (e) {
+      noteErr(e);
       if (e && e.satoraTerminal) throw e;
       /* Satora failed or is on an unknown version — fall through */
     }
@@ -31219,8 +31237,10 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (chainflipSupportsPair(args)) {
     try {
       const route = await getChainflipSwapRoute(args);
+      noteOk();
       if (route) collect([route]);
     } catch (e) {
+      noteErr(e);
       if (e && e.chainflipTerminal) throw e;
       /* Chainflip failed — fall through */
     }
@@ -31234,20 +31254,23 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (more() && jupiterSupportsPair(args)) {
     try {
       const route = await getJupiterSwapRoute(args);
+      noteOk();
       if (route) collect([route]);
-    } catch { /* Jupiter failed or throttled — the other sources below still compete */ }
+    } catch (e) { noteErr(e); /* Jupiter failed or throttled — the other sources below still compete */ }
   }
   if (more() && acrossSupportsPair(args)) {
     try {
       const route = await getAcrossSwapRoute(args);
+      noteOk();
       if (route) collect([route]);
-    } catch { /* Across failed, throttled or refused the quote — Relay below */ }
+    } catch (e) { noteErr(e); /* Across failed, throttled or refused the quote — Relay below */ }
   }
   if (more() && relaySupportsPair(args.fromChainKey, args.toChainKey)) {
     try {
       const route = await getRelaySwapRoute(args);
+      noteOk();
       if (route) collect([route]);
-    } catch { /* Relay failed or has no route for this pair */ }
+    } catch (e) { noteErr(e); /* Relay failed or has no route for this pair */ }
   }
   // Cetus serves Sui → Sui pairs (the aggregator port,
   // 2026-11-13). Its pairs never overlap the other routers':
@@ -31258,8 +31281,9 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (more() && cetusSupportsPair(args)) {
     try {
       const route = await getCetusSwapRoute(args);
+      noteOk();
       if (route) collect([route]);
-    } catch { /* Cetus failed or has no route for this pair */ }
+    } catch (e) { noteErr(e); /* Cetus failed or has no route for this pair */ }
   }
   // SunSwap serves Tron → Tron pairs (the direct V2 port,
   // 2026-11-14). No other rail swaps within Tron (Relay
@@ -31271,8 +31295,9 @@ async function getSwapRoutesCascade(args, { needGas = false } = {}) {
   if (more() && sunswapSupportsPair(args)) {
     try {
       const route = await getSunswapSwapRoute(args);
+      noteOk();
       if (route) collect([route]);
-    } catch { /* SunSwap failed or has no route for this pair */ }
+    } catch (e) { noteErr(e); /* SunSwap failed or has no route for this pair */ }
   }
   return found.length ? found : null;
 }
@@ -32713,14 +32738,46 @@ export async function getSwapRoutesDirect(args) {
   // legs call this function per leg, so composed routes
   // inherit the gate leg by leg.
   if (swapInboundGate(args)) return [];
+  // Rail-answer tally for the search-blindness ledger (see
+  // noteSwapSearchProbe): each candidate asked below notes
+  // whether it answered or died on transport; the cascade
+  // tallies its own rails into the same object. A null return
+  // counts as answered — every candidate returns null only
+  // when it declines the pair before any network read (a
+  // pre-flight gate, or an answered refusal like 1Click's
+  // no-liquidity) — while a transport death always throws.
+  // OpenOcean, wrap and the NODE bridge are NOT tallied here:
+  // OpenOcean's candidate cannot be classified from its null
+  // (its own probe ledger already records the block), and the
+  // wrap / bridge verifiers keep their own ledgers
+  // (wrap-unverified outranks this read; the bridge's
+  // accepted blind-read gap is unchanged — see its note).
+  const searchProbe = { consulted: 0, answered: 0, blocked: 0 };
+  // Ask one candidate rail and tally the answer, returning its
+  // route (or null). `onError` keeps an error a later verdict
+  // needs (the 1Click floor) instead of swallowing it.
+  const askRail = async (fn, onError) => {
+    searchProbe.consulted++;
+    try {
+      const r = await fn();
+      searchProbe.answered++;
+      return r;
+    } catch (e) {
+      if (swapRailAnsweredOnError(e)) searchProbe.answered++;
+      else searchProbe.blocked++;
+      if (onError) return onError(e);
+      return null;
+    }
+  };
   let gasPlan = null;
   try { gasPlan = await planDestGas(args); } catch { gasPlan = null; }
   const planArgs = gasPlan ? { ...args, gasDrop: gasPlan } : args;
   let routes = null, cascadeError = null;
-  try { routes = await getSwapRoutesCascade(planArgs, { needGas: !!gasPlan }); } catch (e) { cascadeError = e; }
+  try { routes = await getSwapRoutesCascade(planArgs, { needGas: !!gasPlan, probe: searchProbe }); } catch (e) { cascadeError = e; }
   routes = routes || [];
   if (mayanSupportsPair(planArgs) || mayanSupportsSuiGasDropPair(planArgs)) {
-    try { const m = await getMayanSwapRoute(planArgs); if (m) routes.push(m); } catch { /* Mayan is a candidate, never a single point of failure */ }
+    const m = await askRail(() => getMayanSwapRoute(planArgs));
+    if (m) routes.push(m);
   }
   // Direct wrap/unwrap (2026-11-28): for a native↔wrapped
   // pair on one chain, the 1:1 contract route is a candidate
@@ -32748,8 +32805,8 @@ export async function getSwapRoutesDirect(args) {
   // exactly as Chainflip's floor rides the cascade error).
   let oneclickFloorError = null;
   if (oneClickSupportsPair(planArgs)) {
-    try { const oc = await getOneClickSwapRoute(planArgs); if (oc) routes.push(oc); }
-    catch (e) { if (e?.oneclickBelowFloor) oneclickFloorError = e; }
+    const oc = await askRail(() => getOneClickSwapRoute(planArgs), (e) => { if (e?.oneclickBelowFloor) oneclickFloorError = e; return null; });
+    if (oc) routes.push(oc);
   }
   // Skip (Cosmos programme, 2026-11-15): a candidate beside
   // 1Click, never a single point of failure — a Skip outage
@@ -32769,7 +32826,8 @@ export async function getSwapRoutesDirect(args) {
   // API key configured, soroswapSupportsPair is null and the
   // surface is simply absent — no candidate, no error.
   if (soroswapSupportsPair(planArgs)) {
-    try { const ss = await getSoroswapSwapRoute(planArgs); if (ss) routes.push(ss); } catch { /* Soroswap is a candidate, never a single point of failure */ }
+    const ss = await askRail(() => getSoroswapSwapRoute(planArgs));
+    if (ss) routes.push(ss);
   }
   // CCTP-Aptos (gap #10, 2026-11-15): Circle's own crossing
   // between Aptos and the EVM domains, beside Soroswap in the
@@ -32779,7 +32837,8 @@ export async function getSwapRoutesDirect(args) {
   // (~15–19 min attestation) but exactly 1:1 inside the
   // crossing.
   if (cctpAptosSupportsPair(planArgs)) {
-    try { const ca = await getCctpAptosSwapRoute(planArgs); if (ca) routes.push(ca); } catch { /* CCTP-Aptos is a candidate, never a single point of failure */ }
+    const ca = await askRail(() => getCctpAptosSwapRoute(planArgs));
+    if (ca) routes.push(ca);
   }
   // Bitflow (gap #11, 2026-11-15): the intra-Stacks candidate,
   // beside CCTP-Aptos in the same posture — quotes computed
@@ -32787,7 +32846,8 @@ export async function getSwapRoutesDirect(args) {
   // route set; a gateway or Hiro outage simply leaves the pair
   // to its other routes (today: none, so an honest no-route).
   if (bitflowSupportsPair(planArgs)) {
-    try { const bf = await getBitflowSwapRoute(planArgs); if (bf) routes.push(bf); } catch { /* Bitflow is a candidate, never a single point of failure */ }
+    const bf = await askRail(() => getBitflowSwapRoute(planArgs));
+    if (bf) routes.push(bf);
   }
   // Algorand intra-chain (gap #12, 2026-11-15): Tinyman v2 and
   // Pact quoted directly — Tinyman computed client-side from
@@ -32796,7 +32856,8 @@ export async function getSwapRoutesDirect(args) {
   // merit like every other candidate; either venue failing
   // simply leaves the pair to the other.
   if (algoSwapSupportsPair(planArgs)) {
-    try { const ag = await getAlgoSwapRoutes(planArgs); for (const r of ag || []) routes.push(r); } catch { /* Algorand venues are candidates, never a single point of failure */ }
+    const ag = await askRail(() => getAlgoSwapRoutes(planArgs));
+    for (const r of ag || []) routes.push(r);
   }
   // Mechanism 2 (all-to-native, then swap back) is synthesized
   // only when a gas plan exists and no quoted route can carry
@@ -32805,6 +32866,11 @@ export async function getSwapRoutesDirect(args) {
     try { const comp = await buildGasFallbackRoute(args, gasPlan); if (comp) routes.push(comp); } catch { /* the warning path remains */ }
   }
   if (!routes.length) {
+    // The search ended empty: record its rail-answer tally
+    // for the pair, so the no-route diagnosis can tell a
+    // transport-dead search from an answered one (a pair no
+    // rail serves leaves no record — see noteSwapSearchProbe).
+    noteSwapSearchProbe(args, searchProbe);
     if (cascadeError) throw cascadeError;
     if (oneclickFloorError) throw oneclickFloorError;
     return routes;
@@ -33040,6 +33106,74 @@ export function isNoQuoteSwapError(e) {
   if (/timed?\s?out|fetch failed|ECONN|socket|networkerror|network (error|request|failure|failed)/i.test(m)) return false;
   return /no available quotes|no route|route not found|not found|no quotes/i.test(m);
 }
+/* ---------- search-blindness ledger (2026-12-05, no-route honesty) ----------
+ * The build-6 walk's two verdicts (NODE→ETH "no market", ETH→ETH
+ * "isn't connected yet") were printed while EVERY route source was
+ * transport-dead: the cascade and the direct candidates swallow
+ * each rail's failure into the same empty answer as a refusal, so
+ * by the time diagnoseNoRouteSwap runs, a dead fetch and a
+ * no-quote refusal are indistinguishable — and the floor ladder
+ * and market probe below re-run the same swallowed search, so
+ * their empties "confirm" the mislabel. This ledger generalises
+ * the wrap-unverified (build #4) and OpenOcean probe ledgers to
+ * the whole search: getSwapRoutesDirect tallies, per consulted
+ * rail, whether it ANSWERED (a route, a null decline — the rail
+ * declining the pair before any network read — or a no-quote /
+ * terminal refusal) or died on TRANSPORT (rate limit, timeout,
+ * dead fetch), and records the tally per pair when the search
+ * ends empty. The diagnosis reads it at the end: a pair whose
+ * latest search consulted rails and had NONE answer is blind —
+ * its no-market / no-route-yet reads are unearned, exactly as a
+ * blocked OpenOcean probe voids them. A pair NO rail serves
+ * leaves no record (the coverage tables, not a network read, are
+ * the evidence there — the classic verdicts stand for it), and a
+ * record is always overwritten by the latest search, so a
+ * recovered network clears blindness. OpenOcean keeps its own
+ * ledger (its candidate returns null on both refusal and block,
+ * so the general tally cannot classify it — the diagnosis
+ * consults that ledger separately, as before); wrap/unwrap pairs
+ * keep theirs (wrap-unverified outranks this read); the NODE
+ * bridge is not tallied (its verifier records no blindness —
+ * the accepted gap from its build note stands). */
+export const SWAP_SEARCH_PROBE_FRESH_MS = 120000;
+const swapSearchProbeLedger = new Map(); // pairKey -> { outcome: "answered" | "blind", consulted, answered, blocked, at }
+function swapSearchPairKey(args) {
+  return [String(args?.fromChainKey || ""), String(args?.fromTokenAddress || "").toLowerCase(), String(args?.toChainKey || ""), String(args?.toTokenAddress || "").toLowerCase()].join("|");
+}
+/** The latest recorded search outcome for a pair — the tally
+ *  the last empty direct search left — or null when no search
+ *  for the pair is on record. Exported for tests. */
+export function swapSearchProbeOutcome(args) {
+  const rec = swapSearchProbeLedger.get(swapSearchPairKey(args));
+  return rec ? { ...rec } : null;
+}
+export function resetSwapSearchProbeState() { swapSearchProbeLedger.clear(); }
+/** True when the pair's latest recorded search consulted at
+ *  least one rail and NONE of them answered (all died on
+ *  transport) — and the record is still fresh. Pure read of
+ *  the ledger. */
+export function swapSearchBlind(args, now = Date.now()) {
+  const rec = swapSearchProbeLedger.get(swapSearchPairKey(args));
+  return !!rec && rec.outcome === "blind" && now - rec.at <= SWAP_SEARCH_PROBE_FRESH_MS;
+}
+/** Record one empty direct search's tally for its pair: blind
+ *  when rails were consulted and none answered, answered
+ *  otherwise. No record when no rail was consulted at all. */
+function noteSwapSearchProbe(args, tally) {
+  if (!tally || !(tally.consulted > 0)) return;
+  swapSearchProbeLedger.set(swapSearchPairKey(args), {
+    outcome: tally.answered > 0 ? "answered" : "blind",
+    consulted: tally.consulted, answered: tally.answered, blocked: tally.blocked, at: Date.now(),
+  });
+}
+/** Classify one rail's failure for the search-blindness tally:
+ *  a rail that refused with a TERMINAL verdict (a floor or
+ *  pair-limit the rail itself states) or a no-quote error
+ *  ANSWERED; anything else died on transport. */
+function swapRailAnsweredOnError(e) {
+  if (e && (e.satoraTerminal || e.chainflipTerminal || e.oneclickTerminal)) return true;
+  return isNoQuoteSwapError(e);
+}
 /** The probe ladder for one failed search: the SWAP_FLOOR_PROBE_USD
  *  rungs that are meaningfully above the amount that just failed
  *  (a rung within 25% of the failed amount would only repeat the
@@ -33141,12 +33275,17 @@ export function swapFromTokenIsHubAsset(args) {
  *     network) before the pair could be judged — or the
  *     pair's only rail transport-blocked its probe (an HTTP
  *     403 / Cloudflare block, read off the OpenOcean probe
- *     ledger; see openOceanProbeBlind) — the rails never
- *     answered, so NOTHING about the pair is claimed
- *     (repair batch, 2026-11-15: this case used to degrade
- *     into "no-route-yet", printing "isn't connected yet" for
- *     pairs that are connected — the gap-#12 walk hit exactly
- *     that mislabel).
+ *     ledger; see openOceanProbeBlind) — or the pair's latest
+ *     direct search consulted rails and NONE answered (the
+ *     search-blindness ledger; see swapSearchBlind), so the
+ *     ladder / market empties are swallowed transport deaths,
+ *     not answers — the rails never answered, so NOTHING
+ *     about the pair is claimed (repair batch, 2026-11-15:
+ *     this case used to degrade into "no-route-yet", printing
+ *     "isn't connected yet" for pairs that are connected —
+ *     the gap-#12 walk hit exactly that mislabel; the
+ *     build-6 walk hit it again through swallowed empties,
+ *     2026-12-05).
  *   - "no-route-yet": the token itself trades (or is a hub
  *     asset, whose market is not in question) and the probes
  *     ANSWERED — but no rail connects this pair at any probed
@@ -33199,6 +33338,16 @@ export async function diagnoseNoRouteSwap(args, { fromDecimals = null, fromPrice
   if (wrapRouteBlind(args)) {
     const dir = wrapPairDirection(args);
     return { kind: "wrap-unverified", floor: null, market: null, wrapDirection: dir ? dir.direction : null };
+  }
+  // A transport death on the search's own error channel: the
+  // search threw before its probes could run (a rate limit, a
+  // dead fetch) — the verdict is unreachable WITHOUT running
+  // the ladder, which would only burn quota re-asking rails
+  // that just refused to answer. (A scam refusal is not a
+  // transport death: it carries its own verdict and never
+  // reaches this diagnosis from the sheet.)
+  if (searchError && !isNoQuoteSwapError(searchError) && !searchError.scamBlocked) {
+    return { kind: "unreachable", floor: null, market: null };
   }
   // One-way trap gate (§149, 2026-11-17): when the
   // destination family has no executable outbound swap
@@ -33260,6 +33409,15 @@ export async function diagnoseNoRouteSwap(args, { fromDecimals = null, fromPrice
   // and the pair verdict below is the earned one.
   const railBlind = openOceanProbeBlind(args);
   if (railBlind && market !== true) return { kind: "unreachable", floor, market: market === false ? null : market };
+  // The general search-blindness ledger (2026-12-05, no-route
+  // honesty): the pair's latest direct search consulted rails
+  // and NONE answered — the ladder and market probes above
+  // re-ran the same swallowed search, so their empties are
+  // unearned and neither no-market nor no-route-yet may be
+  // claimed. A market the probes DID prove (routes home)
+  // still stands, and a pair with no record at all keeps the
+  // probe logic below, exactly as before.
+  if (swapSearchBlind(args) && market !== true) return { kind: "unreachable", floor, market: market === false ? null : market };
   if (market === false) return { kind: "no-market", floor, market };
   if (floor.blind || marketBlind) return { kind: "unreachable", floor, market };
   return { kind: "no-route-yet", floor, market };
