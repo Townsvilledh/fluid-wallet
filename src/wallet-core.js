@@ -6951,16 +6951,21 @@ export async function sendCosmos(phrase, chainKey, { to, amount, fee = null, den
 // mapping; only the repo (via signed GitHub commits/PRs) can publish one,
 // and a future version moves this to an on-chain registry.
 export const FLUID_DOMAIN = "fluid.is-a.dev";
-export const NAMES_REGISTRY_URL = "https://fluidwallet.dpdns.org/names.json";
-/** The same registry file on the Netlify site — the fallback when
- *  the primary host can't be reached (the two hosts serve the same
- *  published names.json, so a fallback read is the same data). The
- *  primary was the Pages URL until 2026-11-08, when the front door
- *  moved to fluidwallet.dpdns.org (GitHub Pages behind the domain);
- *  before that it was Netlify, swapped because Netlify deploys pause
- *  whenever the team's build credits run out, which froze the
- *  registry it served while GitHub Pages kept publishing. */
-export const NAMES_REGISTRY_FALLBACK_URL = "https://fluidwallet.netlify.app/names.json";
+export const NAMES_REGISTRY_URL = "https://fluid-wallet.pages.dev/names.json";
+/** The same registry file under the wallet's own domain — the
+ *  fallback when the primary host can't be reached. The www
+ *  subdomain CNAMEs to the same Cloudflare Pages project as the
+ *  primary, so both serve the same published names.json; the
+ *  fallback is an independent hostname path to the same data, not
+ *  a second copy that can drift. History: the primary was the bare
+ *  fluidwallet.dpdns.org (GitHub Pages) with Netlify as fallback
+ *  until 2026-12-06 — the GitHub account flag killed Pages (the
+ *  bare domain 404s; it cannot point at Pages), and the Netlify
+ *  copy had frozen at 2 names when its build credits ran out, so
+ *  both old reads were dead or fossilised while the live registry
+ *  sat on Cloudflare, which also keeps it fresh between releases
+ *  via the name-claims processor's publish step. */
+export const NAMES_REGISTRY_FALLBACK_URL = "https://www.fluidwallet.dpdns.org/names.json";
 export function validateFluidName(name) {
   return /^[a-z][a-z0-9_]{2,19}$/.test(name || "");
 }

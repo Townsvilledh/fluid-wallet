@@ -130,7 +130,7 @@ const res = await claimName(agent, "myagentname");
   `relay.damus.io`, `nos.lol` and `relay.primal.net`. The Nostr key derives
   from the wallet seed at `m/9419'/121924'/0'/0/0`.
 - A public processor folds claims into the registry
-  (https://fluidwallet.dpdns.org/names.json), first-come-first-served.
+  (https://fluid-wallet.pages.dev/names.json), first-come-first-served.
   A verified claim from a name's OWNER (its signature recovers the
   registered EVM address) also merges into the published entry as a
   same-owner update — it can add fields and refresh `ln`/`lnOffer`,

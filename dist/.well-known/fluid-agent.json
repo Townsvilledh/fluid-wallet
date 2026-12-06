@@ -14,7 +14,7 @@
         ]
       ]
     },
-    "registry": "https://fluidwallet.dpdns.org/names.json",
+    "registry": "https://fluid-wallet.pages.dev/names.json",
     "relays": [
       "wss://relay.damus.io",
       "wss://nos.lol",
@@ -24,7 +24,7 @@
     "signing": "EIP-191 personal_sign of the canonical claim string with the wallet's EVM key.",
     "verifyLanded": {
       "recipe": [
-        "Poll GET https://fluidwallet.dpdns.org/names.json (cache-bust) every ~15 s.",
+        "Poll GET https://fluid-wallet.pages.dev/names.json (cache-bust) every ~15 s.",
         "Landed = the registry has the name AND its evm equals your wallet's EVM address (case-insensitive compare). Name alone is not proof — compare the address.",
         "Typical landing is ~1–2 minutes; the processor runs every 5 minutes, so allow up to ~25 minutes before treating a claim as lost.",
         "While waiting, keep the pending record { name, eventId, acceptedRelays, publishedAt } — the app persists it with the wallet's stored state at the create click and surfaces it on Home and More until the name verifies live, so an interrupted creation reopens knowing the claim is still owed."
@@ -116,7 +116,7 @@
   },
   "name": "fluid-agent",
   "product": "Fluid — non-custodial multi-chain wallet (web app, no server, no accounts)",
-  "registry": "https://fluidwallet.dpdns.org/names.json",
+  "registry": "https://fluid-wallet.pages.dev/names.json",
   "safetyAndCooperation": {
     "layers": [
       {

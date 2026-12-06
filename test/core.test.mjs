@@ -3550,10 +3550,11 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
 }
 
 // ---------- Fluid Names: registry host + mirror fallback ----------
-// The registry's primary home is the GitHub Pages site; the Netlify
-// site serves the same published names.json as the fallback (the
-// order was swapped 2026-11-08 — Netlify deploys pause when build
-// credits run out, which froze its copy of the registry). When the
+// The registry's primary home is the Cloudflare Pages site; the
+// www subdomain CNAMEs to the same Pages project and serves the
+// same published names.json as the fallback (swapped 2026-12-06 —
+// the bare domain's GitHub Pages died with the account flag and
+// the Netlify copy froze when its build credits ran out). When the
 // primary fetch fails (network error or a non-ok response), both
 // registry readers fall back to the other host; a healthy primary
 // is the only fetch made, and a caller-supplied registry URL never
@@ -3562,10 +3563,10 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   const { NAMES_REGISTRY_URL, NAMES_REGISTRY_FALLBACK_URL, resolveFluidName, fetchNameRegistry } = await import("../src/wallet-core.js");
   const EVM = "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B";
   const REG = { dripbot: { evm: EVM } };
-  ok("names-host: the primary registry URL is the Fluid domain",
-    NAMES_REGISTRY_URL === "https://fluidwallet.dpdns.org/names.json");
-  ok("names-host: the fallback registry URL is the Netlify site",
-    NAMES_REGISTRY_FALLBACK_URL === "https://fluidwallet.netlify.app/names.json");
+  ok("names-host: the primary registry URL is the Cloudflare Pages site",
+    NAMES_REGISTRY_URL === "https://fluid-wallet.pages.dev/names.json");
+  ok("names-host: the fallback registry URL is the Fluid www domain",
+    NAMES_REGISTRY_FALLBACK_URL === "https://www.fluidwallet.dpdns.org/names.json");
   const realFetch = globalThis.fetch;
   const withFetch = async (stub, fn) => {
     const calls = [];
