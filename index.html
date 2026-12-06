@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https: wss: wss://relay.walletconnect.com https://relay.walletconnect.com https://verify.walletconnect.com https://verify.walletconnect.org https://explorer-api.walletconnect.com https://pulse.walletconnect.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <title>Fluid — every chain, one wallet</title>
 <meta name="description" content="Fluid is an open-source, non-custodial wallet for every blockchain — EVM chains and L2s, Bitcoin and Lightning, Stacks, Solana, Tron, Sui, Cosmos, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot, Aptos, Litecoin, Dogecoin and Bitcoin Cash. One seed phrase, no account — Fluid never holds your keys or your ID. Global on/off-ramps, OGO ERA built in.">
-<link rel="canonical" href="https://fluidwallet.dpdns.org/">
+<link rel="canonical" href="https://www.fluidwallet.dpdns.org/">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -15,15 +15,15 @@
 <meta property="og:site_name" content="Fluid">
 <meta property="og:title" content="Fluid — every chain, one wallet">
 <meta property="og:description" content="An open-source, non-custodial wallet for every blockchain. One seed phrase, no account — Fluid never holds your keys, your funds or your ID. Global on/off-ramps.">
-<meta property="og:url" content="https://fluidwallet.dpdns.org/">
-<meta property="og:image" content="https://fluidwallet.dpdns.org/og-card.png">
+<meta property="og:url" content="https://www.fluidwallet.dpdns.org/">
+<meta property="og:image" content="https://www.fluidwallet.dpdns.org/og-card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Fluid — one wallet, every blockchain">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Fluid — every chain, one wallet">
 <meta name="twitter:description" content="An open-source, non-custodial wallet for every blockchain. One seed phrase, no account — Fluid never holds your keys or your ID. Global on/off-ramps.">
-<meta name="twitter:image" content="https://fluidwallet.dpdns.org/og-card.png">
+<meta name="twitter:image" content="https://www.fluidwallet.dpdns.org/og-card.png">
 <meta name="twitter:image:alt" content="Fluid — one wallet, every blockchain">
 <link rel="preload" as="font" type="font/woff2" href="/fonts/inter-var.woff2" crossorigin>
 <style>
@@ -387,7 +387,7 @@
     #sheetRoot.closing .sheet, #sheetRoot.closing .scrim{ animation:none; }
   }
 </style>
-<meta name="fluid-build" content="47526c300f"></head>
+<meta name="fluid-build" content="20838f162c"></head>
 <body>
 <svg width="0" height="0" style="display:none" aria-hidden="true">
   <defs>
@@ -467,7 +467,7 @@
     <p class="msg err" id="onboardMsg"></p>
     <p class="tag">Open source (MIT) · non-custodial · keys never leave this device unencrypted.<br>
     Prototype: use small amounts until independently audited.</p>
-    <p class="tag" id="agentLine">🤖 <b>For agents:</b> Fluid is an agent wallet — an AI agent can create a wallet for its user, or hold its own inside owner-set limits. <a href="fluid-agent.json" target="_blank" rel="noopener">Agent manifest</a> · <a href="https://github.com/Townsvilledh/fluid-wallet/blob/main/docs/AGENT-KIT.md" target="_blank" rel="noopener">Agent kit</a></p>
+    <p class="tag" id="agentLine">🤖 <b>For agents:</b> Fluid is an agent wallet — an AI agent can create a wallet for its user, or hold its own inside owner-set limits. <a href="fluid-agent.json" target="_blank" rel="noopener">Agent manifest</a> · <a href="https://codeberg.org/Townsvilledh/fluid-wallet/src/branch/main/docs/AGENT-KIT.md" target="_blank" rel="noopener">Agent kit</a></p>
   </section>
 
   <!-- JUST-IN-TIME VERIFICATION (owner directive, 2026-12-03):
@@ -734,7 +734,7 @@
             <p class="tag"><b>Publish it yourself instead (fallback):</b> your claim already publishes from inside Fluid — use this only if you prefer to do it by hand. Copy your entry, then add it into <b>names.json</b> in the GitHub repo:</p>
             <div class="seed" id="nameEntry" style="font-size:12px"></div>
             <button class="btn ghost" id="copyEntryBtn">Copy entry</button>
-            <a class="btn ghost" style="display:block;text-align:center;text-decoration:none" href="https://github.com/Townsvilledh/fluid-wallet/edit/main/names.json" target="_blank" rel="noopener">Open names.json on GitHub ↗</a>
+            <a class="btn ghost" style="display:block;text-align:center;text-decoration:none" href="https://codeberg.org/Townsvilledh/fluid-wallet/src/branch/main/names.json" target="_blank" rel="noopener">Open names.json on Codeberg ↗</a>
           </div>
         </div>
         <p class="msg err" id="nameMsg"></p>
@@ -750,7 +750,7 @@
           <button class="btn ghost" id="copyAgentBtn">Copy descriptor</button>
         </div>
         <div id="agentList"></div>
-        <p class="tag" id="moreAgentLine" style="margin:8px 0 2px">For agent builders: <a href="fluid-agent.json" target="_blank" rel="noopener">agent manifest</a> · <a href="https://github.com/Townsvilledh/fluid-wallet/blob/main/docs/AGENT-KIT.md" target="_blank" rel="noopener">agent kit</a> — including the autonomous runtime an agent can hold itself, with caps enforced in code.</p>
+        <p class="tag" id="moreAgentLine" style="margin:8px 0 2px">For agent builders: <a href="fluid-agent.json" target="_blank" rel="noopener">agent manifest</a> · <a href="https://codeberg.org/Townsvilledh/fluid-wallet/src/branch/main/docs/AGENT-KIT.md" target="_blank" rel="noopener">agent kit</a> — including the autonomous runtime an agent can hold itself, with caps enforced in code.</p>
         <p class="msg err" id="agentMsg"></p>
       </div>
       <div class="card">
@@ -767,15 +767,15 @@
         <b>About</b>
         <button class="btn ghost" id="aboutBtn">What is Fluid?</button>
         <p class="tag" style="margin:6px 0 0">Auto-lock: on (5 min idle)</p>
-        <p class="tag" style="margin:6px 0 0">Build <span class="mono" id="buildStamp">dev</span> · <a href="https://github.com/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">github.com/Townsvilledh/fluid-wallet ↗</a></p>
+        <p class="tag" style="margin:6px 0 0">Build <span class="mono" id="buildStamp">dev</span> · <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet ↗</a></p>
         <p class="tag" style="margin:6px 0 0">This wallet proves its own build: the stamp must match the bundle the page loaded.</p>
-        <p class="tag" style="margin:6px 0 0">Open source (MIT) · <a href="https://github.com/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">github.com/Townsvilledh/fluid-wallet ↗</a></p>
+        <p class="tag" style="margin:6px 0 0">Open source (MIT) · <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet ↗</a></p>
       </div>
       <div class="card" style="padding:6px 16px">
         <button class="mrow dangerrow" id="wipeBtn"><span class="mwell"><svg class="ic"><use href="#i-alert"/></svg></span><span class="grow t-strong">Remove wallet from this browser</span></button>
       </div>
       <p class="tag">Fluid is free, open source (MIT) and non-custodial. Fluid can never touch, freeze or recover your funds — by design.</p>
-      <p class="tag" style="text-align:center">Fluid · open source · <a href="https://github.com/Townsvilledh/fluid-wallet">github.com/Townsvilledh/fluid-wallet</a> · <a href="donate.html">Donate</a></p>
+      <p class="tag" style="text-align:center">Fluid · open source · <a href="https://codeberg.org/Townsvilledh/fluid-wallet">codeberg.org/Townsvilledh/fluid-wallet</a> · <a href="donate.html">Donate</a></p>
     </div>
 
     <nav class="tabs">
@@ -806,11 +806,11 @@
   <noscript>
   <section aria-label="About Fluid" style="margin-top:20px">
     <h2 style="font-size:17px;margin:0 0 6px">What is Fluid?</h2>
-    <p class="tag" style="margin:0">Fluid is a free, open-source (MIT), non-custodial wallet for every blockchain. One seed phrase derives your accounts on EVM chains and L2s (15 built in, more auto-discovered), Bitcoin and Lightning, Stacks (the Bitcoin L2), Litecoin, Dogecoin, Bitcoin Cash, Tron, Solana, Sui, seven Cosmos chains, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot Asset Hub and Aptos — and every chain both sends and receives. Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account and no sign-up — where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet. Buy and cash out worldwide at the cheapest available route, swap between chains, and send to a simple name — like you.fluid.is-a.dev — instead of a long address. Source code: <a href="https://github.com/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">github.com/Townsvilledh/fluid-wallet</a>.</p>
+    <p class="tag" style="margin:0">Fluid is a free, open-source (MIT), non-custodial wallet for every blockchain. One seed phrase derives your accounts on EVM chains and L2s (15 built in, more auto-discovered), Bitcoin and Lightning, Stacks (the Bitcoin L2), Litecoin, Dogecoin, Bitcoin Cash, Tron, Solana, Sui, seven Cosmos chains, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot Asset Hub and Aptos — and every chain both sends and receives. Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account and no sign-up — where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet. Buy and cash out worldwide at the cheapest available route, swap between chains, and send to a simple name — like you.fluid.is-a.dev — instead of a long address. Source code: <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet</a>.</p>
     <p class="tag" style="margin:10px 0 0">Fluid is free. If it is useful to you, you can <a href="donate.html">support its development with a donation</a> — any amount helps.</p>
   </section>
   </noscript>
 </div>
-<script src="app.bundle.js?v=47526c300f"></script>
+<script src="app.bundle.js?v=20838f162c"></script>
 </body>
 </html>
