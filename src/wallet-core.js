@@ -5,7 +5,7 @@
 // leave the device unencrypted. One seed phrase = every chain below.
 import { ethers } from "ethers";
 import { HDKey } from "@scure/bip32";
-import { mnemonicToSeedSync, mnemonicToEntropy } from "@scure/bip39";
+import { mnemonicToSeedSync, mnemonicToEntropy, generateMnemonic } from "@scure/bip39";
 import { wordlist as bip39EnglishWordlist } from "@scure/bip39/wordlists/english.js";
 import * as btc from "@scure/btc-signer";
 import { base58, base58check, base58xrp, base64, base32, bech32, bech32m, hex } from "@scure/base";
@@ -1125,9 +1125,20 @@ async function encryptVault(wallet, password) {
 }
 
 /** Create a brand-new wallet. Returns the phrase ONCE so the UI can show it
- *  for backup; only the encrypted keystore should ever be stored. */
+ *  for backup; only the encrypted keystore should ever be stored.
+ *  Quantum-resistance Phase 1 (2026-12-06): new wallets get a 24-word
+ *  phrase (256-bit entropy) instead of ethers createRandom()'s 12 words
+ *  (128-bit) — the larger entropy margin is the cheap half of seed
+ *  hygiene (Grover-class search halves effective bits, so 256-bit
+ *  entropy keeps a far larger post-quantum margin than 128-bit). The
+ *  phrase is generated with @scure/bip39 (already the wallet's BIP39
+ *  stack) and the vault is built through the exact path importVault
+ *  uses (ethers.Wallet.fromPhrase + the same keystore encryption), so
+ *  the vault format and every derivation downstream are unchanged.
+ *  Import keeps accepting every standard BIP39 length, 12 included. */
 export async function createVault(password) {
-  const wallet = ethers.Wallet.createRandom();
+  const phrase = generateMnemonic(bip39EnglishWordlist, 256);
+  const wallet = ethers.Wallet.fromPhrase(phrase);
   const keystore = await encryptVault(wallet, password);
   return { phrase: wallet.mnemonic.phrase, address: wallet.address, keystore };
 }
@@ -2738,6 +2749,72 @@ export async function getBitcoinBalance(address) {
   }
 }
 
+/* ---------- Quantum exposure (Phase 1, 2026-12-06) ----------
+ * The one quantum fact a wallet can act on today: an address whose
+ * PUBLIC KEY is public is the address a future large quantum computer
+ * could attack with Shor's algorithm; an address that only ever
+ * published a HASH of its key cannot be attacked that way until it
+ * spends (spending reveals the key in the witness/scriptSig). The
+ * classifier below is the whole model, kept pure so the suite pins
+ * every branch:
+ *   design "carried" — the address itself carries the key (Bitcoin
+ *     Taproot: the output IS the tweaked key) → exposed by design,
+ *     spent or not.
+ *   design "hash" + spent true  → the key was revealed by a spend.
+ *   design "hash" + spent false → hidden.
+ *   spent null (the family's source cannot prove it) → "unknown":
+ *     the UI says "couldn't check" and assumes NOTHING either way. */
+export function classifyKeyExposure({ design, spent } = {}) {
+  if (design === "carried") return "exposed-design";
+  if (spent === true) return "exposed-spent";
+  if (spent === false) return "hidden";
+  return "unknown";
+}
+/** Pure parser for the Esplora address payload (mempool.space /
+ *  Blockstream / litecoinspace all answer this shape): the balance
+ *  plus whether the address has EVER spent — chain_stats and
+ *  mempool_stats spent_txo_count together. A body whose sums are not
+ *  finite numbers THROWS (a garbled reply is a failed source, never
+ *  a verdict), matching getBitcoinBalance's discipline. */
+export function parseEsploraExposure(d) {
+  const funded = Number(d?.chain_stats?.funded_txo_sum) + Number(d?.mempool_stats?.funded_txo_sum || 0);
+  const spentSum = Number(d?.chain_stats?.spent_txo_sum) + Number(d?.mempool_stats?.spent_txo_sum || 0);
+  const spentCount = Number(d?.chain_stats?.spent_txo_count ?? NaN) + Number(d?.mempool_stats?.spent_txo_count || 0);
+  const bal = (funded - spentSum) / 1e8;
+  if (!Number.isFinite(bal) || !Number.isFinite(spentCount)) throw new Error("Esplora exposure reply carried no usable stats.");
+  return { balance: bal, spent: spentCount > 0 };
+}
+/** Bitcoin exposure probe: balance + ever-spent for one address,
+ *  from the same two Esplora hosts getBitcoinBalance races. Both
+ *  failing THROWS — the exposure view shows "couldn't check". */
+export async function getBitcoinExposure(address) {
+  const read = async (base) => {
+    const res = await fetch(`${base}/address/${address}`, { signal: AbortSignal.timeout(BTC_BALANCE_FETCH_MS) });
+    if (!res.ok) throw new Error("Bitcoin exposure HTTP " + res.status + " from " + base);
+    return parseEsploraExposure(await res.json());
+  };
+  try {
+    return await raceEndpointAttempts([MEMPOOL, BLOCKSTREAM].map((base) => () => read(base)), EVM_RACE_STAGGER_MS);
+  } catch {
+    throw new Error("Bitcoin exposure lookup failed.");
+  }
+}
+/** Pure parser for BlockCypher's /balance payload as an exposure
+ *  read: final_balance is the balance; total_sent > 0 proves the
+ *  address has spent. total_sent ABSENT (or not a number) is NOT
+ *  read as zero — spent comes back null (unproven), never guessed. */
+export function parseBlockcypherExposure(d) {
+  const sat = d?.final_balance ?? d?.balance;
+  if (sat == null || !Number.isFinite(Number(sat))) throw new Error("BlockCypher exposure lookup failed.");
+  const sent = d?.total_sent;
+  return { balance: Number(sat) / 1e8, spent: (sent != null && Number.isFinite(Number(sent))) ? Number(sent) > 0 : null };
+}
+async function blockcypherExposure(coin, address) {
+  const res = await fetch(`https://api.blockcypher.com/v1/${coin}/main/addrs/${address}/balance`, { signal: AbortSignal.timeout(UTXO_READ_FETCH_MS) });
+  if (!res.ok) throw new Error("BlockCypher exposure lookup failed (HTTP " + res.status + ").");
+  return parseBlockcypherExposure(await res.json());
+}
+
 /* Fee-rate resolution (audit H1, 2026-11-06): a fee oracle is an input
  * to signing, so it is treated like every other hostile input — never
  * single-source, never unbounded. resolveFeeRate is the pure core:
@@ -3308,6 +3385,19 @@ export async function getLitecoinBalance(address) {
     return blockcypherBalance("ltc", address);
   }
 }
+/** Litecoin exposure probe (quantum Phase 1): litecoinspace is an
+ *  Esplora fork, so its address payload carries the same
+ *  spent_txo_count proof as Bitcoin's; BlockCypher's total_sent is
+ *  the fallback proof. Both failing THROWS. */
+export async function getLitecoinExposure(address) {
+  try {
+    const res = await fetch(`${LTC_API}/address/${address}`, { signal: AbortSignal.timeout(UTXO_READ_FETCH_MS) });
+    if (!res.ok) throw new Error("Litecoin exposure lookup failed (HTTP " + res.status + ").");
+    return parseEsploraExposure(await res.json());
+  } catch {
+    return blockcypherExposure("ltc", address);
+  }
+}
 /** LTC fee rate, cross-checked (audit H1): litecoinspace's halfHourFee
  *  against BlockCypher's independent LTC fee stats (medium_fee_per_kb,
  *  converted to sat/vB), resolved + ceiling-clamped like Bitcoin's. */
@@ -3433,6 +3523,12 @@ export async function getDogecoinBalance(address) {
     // "couldn't load" instead of the fake zero this replaces.
     return blockcypherBalance("doge", address);
   }
+}
+/** Dogecoin exposure probe (quantum Phase 1): BlockCypher is the
+ *  only browser-readable DOGE source and its total_sent proves a
+ *  spend; dogechain's balance shape carries no spend data at all. */
+export async function getDogecoinExposure(address) {
+  return blockcypherExposure("doge", address);
 }
 /** Live Dogecoin fee market (dogechain v3): the median koinu-per-byte
  *  recent transactions actually paid. sendDogecoin builds its fee
@@ -3675,6 +3771,20 @@ export async function getDashBalance(address) {
     return dash.balanceSat / 1e8;
   }
 }
+/** Dash exposure probe (quantum Phase 1): BlockCypher's total_sent
+ *  proves a spend. The Blockchair fallback proves the balance and
+ *  one thing more — an address with NO transactions at all has
+ *  certainly never spent; any history beyond that is direction-
+ *  ambiguous from the dashboard alone, so spent stays null
+ *  (unproven) rather than guessed. */
+export async function getDashExposure(address) {
+  try {
+    return await blockcypherExposure("dash", address);
+  } catch {
+    const dash = await fetchBlockchairDashboard("dash", address);
+    return { balance: dash.balanceSat / 1e8, spent: dash.transactionCount === 0 ? false : null };
+  }
+}
 /* Dash fee rate, cross-checked like Litecoin's (audit H1):
  * BlockCypher's medium_fee_per_kb against Blockchair's suggested
  * fee, resolved + ceiling-clamped. The ceiling is generous —
@@ -3891,6 +4001,16 @@ function zecScriptForAddress(address) {
 export async function getZcashBalance(address) {
   const dash = await fetchBlockchairDashboard("zcash", address);
   return dash.balanceSat / 1e8;
+}
+/** Zcash exposure probe (quantum Phase 1): Blockchair is the only
+ *  ZEC source (see the reads note above). Its dashboard proves the
+ *  balance, and proves "never spent" only for an address with no
+ *  transactions at all; with history, the dashboard alone cannot
+ *  prove direction, so spent stays null (unproven) — the view says
+ *  "couldn't check" rather than guessing. */
+export async function getZcashExposure(address) {
+  const dash = await fetchBlockchairDashboard("zcash", address);
+  return { balance: dash.balanceSat / 1e8, spent: dash.transactionCount === 0 ? false : null };
 }
 async function fetchZcashTipHeight() {
   const res = await fetch("https://api.blockchair.com/zcash/stats",
@@ -4289,6 +4409,22 @@ export async function getBitcoinCashBalance(address) {
   // Number(garbage) is NaN, and NaN must not travel as a result.
   if (!Number.isFinite(confirmed)) throw new Error("Bitcoin Cash balance lookup failed.");
   return (confirmed + (Number.isFinite(unconfirmed) ? unconfirmed : 0)) / 1e8;
+}
+/** Bitcoin Cash exposure probe (quantum Phase 1): Haskoin's balance
+ *  payload is the proven BCH read. It proves "never spent" only
+ *  when it reports a zero transaction count; the payload carries
+ *  no spend counter this codebase has verified, so any history
+ *  leaves spent null (unproven) — never guessed. */
+export async function getBitcoinCashExposure(address) {
+  const res = await fetch(`${HASKOIN_BCH}/address/${address}/balance`, { signal: AbortSignal.timeout(UTXO_READ_FETCH_MS) });
+  if (!res.ok) throw new Error("Bitcoin Cash exposure lookup failed (HTTP " + res.status + ").");
+  const d = await res.json();
+  if (d?.confirmed == null) throw new Error("Bitcoin Cash exposure lookup failed.");
+  const confirmed = Number(d.confirmed);
+  const unconfirmed = Number(d?.unconfirmed ?? 0);
+  if (!Number.isFinite(confirmed)) throw new Error("Bitcoin Cash exposure lookup failed.");
+  const txs = Number(d?.txs);
+  return { balance: (confirmed + (Number.isFinite(unconfirmed) ? unconfirmed : 0)) / 1e8, spent: Number.isFinite(txs) && txs === 0 ? false : null };
 }
 export const BCH_DUST = 546;
 export function formatBitcoinCashSendIntent({ amount, to, feeBch, feeUsd, note }) {
@@ -22099,7 +22235,7 @@ export function formatSatoraSwapIntent({ route, destInput } = {}) {
   let destSentence;
   if (s.destKey === "bitcoin") {
     const addr = String(destInput || s.destInput || "");
-    destSentence = `Your Bitcoin is claimed to ${addr ? addr.slice(0, 12) + "…" + addr.slice(-6) : "your Bitcoin address"} — a Taproot address you claim from with your own Fluid key.`;
+    destSentence = `Your Bitcoin is claimed to ${addr ? addr.slice(0, 12) + "…" + addr.slice(-6) : "your Bitcoin address"} — you claim it from the swap's lock with your own Fluid Taproot key.`;
   } else if (s.destKey === "arkade") {
     const addr = String(destInput || s.destInput || "");
     destSentence = `It lands in your Arkade wallet at ${addr ? addr.slice(0, 12) + "…" + addr.slice(-6) : "your Arkade address"} — Satora locks the sats into an Arkade VHTLC that you claim from with your own Fluid swap key. Arkade is a Bitcoin layer-2: the sats stay under your own keys, and exits back to Bitcoin mainnet are batched by the Arkade operator — operator-assisted, not a plain on-chain send.`;

@@ -10,6 +10,7 @@ import {
   dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd,
   mtpelerinBuyUrl, mtpelerinSellUrl, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, RAMP_COUNTRIES, LINQ_SELL_GATE_NOTE, fetchPaycrestNgnBuyRate, fetchPaycrestRate, getPrices,
   bitcoinAddress, bitcoinTaprootAddress, getBitcoinBalance, planBitcoinSend, broadcastBitcoinTx, feeRateNote, payLightningInvoice,
+  getBitcoinExposure, getLitecoinExposure, getDogecoinExposure, getBitcoinCashExposure, getZcashExposure, getDashExposure, classifyKeyExposure,
   getInscriptions, getRuneBalances, planRuneTransfer, formatInscriptionRow, formatRuneRow,
   litecoinAddress, getLitecoinBalance, planLitecoinSend, broadcastLitecoinTx, isValidLitecoinAddress, formatLitecoinSendIntent,
   dogecoinAddress, getDogecoinBalance, isValidDogeAddress, DOGE_MIN_OUTPUT,
@@ -5811,6 +5812,13 @@ $("netBtn").onclick = () => {
 };
 
 // ---------- receive ----------
+// Address-reuse note (quantum Phase 1, 2026-12-06): every UTXO
+// family in Fluid reuses ONE fixed address, and sends return their
+// change to it. The note states the consequence plainly, without
+// alarm: payments to one address are linkable in public, and the
+// first send from an address publishes its public key — the fact
+// the Key exposure view (More tab) inventories per address.
+const REUSE_NOTE = `<p class="tag">Fluid uses this same address every time. Payments to it can be linked together by anyone watching the chain — and the first time you send from it, your public key becomes public too.</p>`;
 function qr(el, text) { QRCode.toDataURL(text, { width: 180, margin: 1 }).then(u => { const i = $(el); if (i) i.src = u; }).catch(() => {}); }
 $("actReceive").onclick = () => {
   // Selector + search, not a scroll: one panel per network (the exact
@@ -5828,7 +5836,8 @@ $("actReceive").onclick = () => {
       <p class="tag">Bitcoin — Taproot address (bc1p…), same seed:</p>
       <img class="qr" id="qrBtcTr"><p class="mono">${btcTrAddr}</p>
       <button class="btn ghost" id="cpBtcTr">Copy Taproot address</button>
-      <p class="tag">Both addresses are yours and both can receive BTC. Taproot is the newer format — some older services only send to SegWit.</p>`,
+      <p class="tag">Both addresses are yours and both can receive BTC. Taproot is the newer format — some older services only send to SegWit. One difference matters for the long term: a SegWit address hides your public key behind a hash until you spend from it; a Taproot address shows the key itself.</p>
+      ${REUSE_NOTE}`,
     lightning: `<div class="lnAddrOut"></div>
       <div id="rcvLnSlot"><p class="tag">Checking for your Lightning receive address…</p></div>
       <p class="tag">Fluid's Lightning is a real node inside this app, run from your own seed — nobody custodies your sats. Your reusable BOLT 12 offer (below, once the node has run) is your shareable Lightning address; a Lightning address registered to your Fluid name also works.</p>`,
@@ -5880,23 +5889,28 @@ $("actReceive").onclick = () => {
       <button class="btn ghost" id="cpStacks">Copy Stacks address</button>`,
     litecoin: `<p class="tag">Litecoin address:</p>
       <img class="qr" id="qrLtc"><p class="mono">${ltcAddr}</p>
-      <button class="btn ghost" id="cpLtc">Copy Litecoin address</button>`,
+      <button class="btn ghost" id="cpLtc">Copy Litecoin address</button>
+      ${REUSE_NOTE}`,
     dogecoin: `<p class="tag">Dogecoin address:</p>
       <img class="qr" id="qrDoge"><p class="mono">${dogeAddr}</p>
-      <button class="btn ghost" id="cpDoge">Copy Dogecoin address</button>`,
+      <button class="btn ghost" id="cpDoge">Copy Dogecoin address</button>
+      ${REUSE_NOTE}`,
     bitcoincash: `<p class="tag">Bitcoin Cash address:</p>
       <img class="qr" id="qrBch"><p class="mono">${bchAddr}</p>
-      <button class="btn ghost" id="cpBch">Copy Bitcoin Cash address</button>`,
+      <button class="btn ghost" id="cpBch">Copy Bitcoin Cash address</button>
+      ${REUSE_NOTE}`,
     cardano: `<p class="tag">Cardano address (ADA and Cardano native tokens):</p>
       <img class="qr" id="qrAda"><p class="mono">${adaAddr}</p>
       <button class="btn ghost" id="cpAda">Copy Cardano address</button>`,
     zcash: `<p class="tag">Zcash address (transparent — t1):</p>
       <img class="qr" id="qrZec"><p class="mono">${zecAddr}</p>
       <button class="btn ghost" id="cpZec">Copy Zcash address</button>
-      <p class="tag">Transparent addresses only — this wallet cannot receive shielded (zs…) or unified (ua…) payments.</p>`,
+      <p class="tag">Transparent addresses only — this wallet cannot receive shielded (zs…) or unified (ua…) payments.</p>
+      ${REUSE_NOTE}`,
     dash: `<p class="tag">Dash address:</p>
       <img class="qr" id="qrDash"><p class="mono">${dashAddr}</p>
-      <button class="btn ghost" id="cpDash">Copy Dash address</button>`,
+      <button class="btn ghost" id="cpDash">Copy Dash address</button>
+      ${REUSE_NOTE}`,
   };
   // Cosmos: seven prefixes (six over one shared account, Injective on the
   // Keplr path) — one panel per chain, as the family's own sheets show.
@@ -6729,6 +6743,7 @@ function openBtcSheet() {
     <p class="tag">Taproot (bc1p…) · ${btcTaprootFailed ? "couldn't load" : fmt(btcTrBal, 8) + " BTC"}</p>
     <img class="qr" id="qrBtcTr2"><p class="mono">${btcTrAddr}</p>
     <button class="btn ghost" id="cpBtcTr2">Copy Taproot address</button>
+    ${REUSE_NOTE}
     <hr style="border-color:var(--line)">
     <h3>Send BTC</h3>
     <p class="tag">Send from</p>
@@ -12067,25 +12082,34 @@ $("actSwap").onclick = () => {
   }
   // Bitcoin / Lightning destinations need a destination the wallet
   // can't derive from the seed alone: a Bitcoin address (defaulted
-  // to the user's own Fluid Taproot address) or a Lightning
-  // invoice / address / LNURL the user pastes.
+  // to the user's own Fluid SegWit address — quantum Phase 1,
+  // 2026-12-06: SegWit hides the public key behind a hash until
+  // first spend, Taproot publishes it in the address itself, so
+  // SegWit is the default landing address; Taproot stays fully
+  // available, and the Satora lanes' claim KEY is the Taproot key
+  // regardless of which address the Bitcoin lands at) or a
+  // Lightning invoice / address / LNURL the user pastes.
   function syncDestRow() {
     const tk = netSel.to;
     const wrap = $("wDestWrap"), inp = $("wDestAddr");
     if (tk === "bitcoin") {
       wrap.classList.remove("hidden");
-      $("wDestLabel").textContent = "Bitcoin address to receive at — your Fluid Taproot address by default; you claim the Bitcoin with your own key";
-      if (!inp.value || /^ln/i.test(inp.value)) { inp.value = ""; try { inp.value = bitcoinTaprootAddress(wallet.mnemonic.phrase); } catch { /* stays editable */ } }
-      inp.placeholder = "bc1p…";
+      $("wDestLabel").textContent = "Bitcoin address to receive at — your Fluid SegWit address by default; you claim the Bitcoin with your own key";
+      // A field still holding the OLD Taproot auto-fill (or an
+      // invoice, or nothing) takes the new default; anything the
+      // user typed or pasted themselves is left alone.
+      let ownTr = null; try { ownTr = bitcoinTaprootAddress(wallet.mnemonic.phrase); } catch { /* stays editable */ }
+      if (!inp.value || /^ln/i.test(inp.value) || (ownTr && inp.value === ownTr)) { inp.value = ""; try { inp.value = bitcoinAddress(wallet.mnemonic.phrase); } catch { /* stays editable */ } }
+      inp.placeholder = "bc1q…";
     } else if (tk === "lightning") {
       wrap.classList.remove("hidden");
       $("wDestLabel").textContent = "Lightning destination — an amount-bearing invoice, a Lightning address, or an LNURL";
-      if (/^bc1p/i.test(inp.value)) inp.value = "";
+      if (/^bc1[qp]/i.test(inp.value)) inp.value = "";
       inp.placeholder = "lnbc… invoice, name@domain, or lnurl…";
     } else if (tk === "arkade") {
       wrap.classList.remove("hidden");
       $("wDestLabel").textContent = "Arkade address to receive at — your own Arkade wallet by default; the sats arrive as a lock you claim into it";
-      if (/^bc1p/i.test(inp.value) || /^ln/i.test(inp.value)) inp.value = "";
+      if (/^bc1[qp]/i.test(inp.value) || /^ln/i.test(inp.value)) inp.value = "";
       inp.placeholder = "ark1…";
       if (!inp.value) {
         if (arkSession && arkSession.address) inp.value = arkSession.address;
@@ -13007,7 +13031,9 @@ $("actSwap").onclick = () => {
       // every family's address alongside the endpoints. EVERY
       // entry below is derived from THIS wallet's seed — the
       // EVM address, tronAddr / solAddr / suiAddr (derived at
-      // unlock), the wallet's own Taproot address, and the
+      // unlock), the wallet's own SegWit address (quantum
+      // Phase 1: composed routes settle BTC to the pubkey-hiding
+      // account by default, not Taproot), and the
       // Arkade session's address when that session has already
       // booted this session (the book never boots Arkade as a
       // side effect of a search, and carries no entry for it
@@ -13016,10 +13042,10 @@ $("actSwap").onclick = () => {
       // only from these derived values.
       const addressBook = { tron: tronAddr, solana: solAddr, sui: suiAddr, polkadot: dotAddr, ton: tonAddr, near: nearAddr, xrpl: xrpAddr, litecoin: ltcAddr, dogecoin: dogeAddr, bitcoincash: bchAddr, cardano: adaAddr, zcash: zecAddr, dash: dashAddr, algorand: algoAddr, tezos: tezAddr, hedera: hbaAddr, stellar: stellarAddr, aptos: aptosAddr, stacks: stacksAddr, cosmoshub: cosmosAddrs.cosmoshub, osmosis: cosmosAddrs.osmosis, noble: cosmosAddrs.noble, celestia: cosmosAddrs.celestia, injective: cosmosAddrs.injective, dydx: cosmosAddrs.dydx };
       for (const k of Object.keys(NETWORKS)) addressBook[k] = wallet.address;
-      if (btcTrAddr) addressBook.bitcoin = btcTrAddr;
+      if (btcAddr) addressBook.bitcoin = btcAddr;
       if (arkSession && arkSession.address) addressBook.arkade = arkSession.address;
       // Satora destinations take their destination from the input
-      // row: the Bitcoin address (defaulted to the user's Taproot
+      // row: the Bitcoin address (defaulted to the user's SegWit
       // address), the pasted Lightning invoice / address / LNURL,
       // or the Arkade address (defaulted to the user's own Arkade
       // wallet once its session has booted — the search itself
@@ -13027,7 +13053,7 @@ $("actSwap").onclick = () => {
       let destInput = "";
       if (toKey === "bitcoin" || toKey === "lightning" || toKey === "arkade") {
         destInput = ($("wDestAddr").value || "").trim();
-        if (toKey === "bitcoin" && !destInput) { try { destInput = bitcoinTaprootAddress(wallet.mnemonic.phrase); } catch { /* handled below */ } }
+        if (toKey === "bitcoin" && !destInput) { try { destInput = bitcoinAddress(wallet.mnemonic.phrase); } catch { /* handled below */ } }
         if (toKey === "arkade" && !destInput && arkSession && arkSession.address) destInput = arkSession.address;
         if (!destInput) return msg("wMsg", toKey === "bitcoin" ? "Enter the Bitcoin address to receive at." : toKey === "arkade" ? "Enter the Arkade address to receive at — your own Arkade address fills in here once the Arkade wallet loads." : "Paste the Lightning invoice, Lightning address or LNURL to pay first.");
         if (toKey === "lightning" && classifyLightningTarget(destInput).kind === "fluid-name") {
@@ -15320,7 +15346,7 @@ $("homeBackupBtn").onclick = () => {
     onLater: () => closeSheet(),
     onWords: () => {
       const box = $("backupQuizBox"); if (!box) return;
-      box.innerHTML = `<p>Your 12 words, in order — check them against your paper, then take the check again.</p>
+      box.innerHTML = `<p>Your ${wallet.mnemonic.phrase.trim().split(/\s+/).length} words, in order — check them against your paper, then take the check again.</p>
         <div class="seed">${seedGridHtml(wallet.mnemonic.phrase)}</div>
         <button class="btn" data-quiz-retry style="margin-top:10px">Back to the check</button>`;
       box.querySelector("[data-quiz-retry]").onclick = mount;
@@ -16201,6 +16227,60 @@ document.addEventListener("visibilitychange", () => {
   hiddenAt = null;
 });
 setInterval(() => { if (wallet && Date.now() - lastActivity > AUTOLOCK_MS) lockWallet(); }, 30 * 1000);
+
+// ---------- key exposure (quantum Phase 1) ----------
+// A plain-language inventory of which of this wallet's public keys
+// are already public. The threat is years out and this view says so
+// — it exists so long-term holders can see, per address, whether
+// the key is still hidden behind its hash, was revealed by a spend,
+// is public by the chain's own design, or could not be checked.
+// Classification is wallet-core's classifyKeyExposure over the
+// per-family exposure probes; a failed probe renders "couldn't
+// check" and assumes nothing. The view only informs — moving funds
+// is the user's own send, and automatic migration is Phase 3.
+$("exposureBtn").onclick = () => {
+  const stateLine = (state) => ({
+    "hidden": `<b style="color:var(--ok,#2e9e5b)">Key hidden</b> — only a hash of the public key is public.`,
+    "exposed-spent": `<b>Key public</b> — this address has sent before, which published its public key.`,
+    "exposed-design": `<b>Key public by design</b> — this address itself reveals the public key.`,
+    "unknown": `<b>Couldn't check</b> — the network read didn't answer, so nothing about this address is assumed.`,
+  })[state] || "";
+  const rows = [
+    { id: "btcSegwit", name: "Bitcoin · SegWit (bc1q…)", addr: btcAddr, symbol: "BTC", design: "hash", probe: () => getBitcoinExposure(btcAddr) },
+    { id: "btcTaproot", name: "Bitcoin · Taproot (bc1p…)", addr: btcTrAddr, symbol: "BTC", design: "carried", probe: () => getBitcoinExposure(btcTrAddr) },
+    { id: "ltc", name: "Litecoin", addr: ltcAddr, symbol: "LTC", design: "hash", probe: () => getLitecoinExposure(ltcAddr) },
+    { id: "doge", name: "Dogecoin", addr: dogeAddr, symbol: "DOGE", design: "hash", probe: () => getDogecoinExposure(dogeAddr) },
+    { id: "bch", name: "Bitcoin Cash", addr: bchAddr, symbol: "BCH", design: "hash", probe: () => getBitcoinCashExposure(bchAddr) },
+    { id: "zec", name: "Zcash (transparent)", addr: zecAddr, symbol: "ZEC", design: "hash", probe: () => getZcashExposure(zecAddr) },
+    { id: "dash", name: "Dash", addr: dashAddr, symbol: "DASH", design: "hash", probe: () => getDashExposure(dashAddr) },
+  ];
+  const byDesign = [
+    ["Solana", solAddr], ["Stellar", stellarAddr], ["Algorand", algoAddr], ["NEAR", nearAddr], ["Polkadot", dotAddr],
+  ];
+  openSheet(`<h3>Key exposure</h3>
+    <p class="tag">A quantum computer strong enough to work a private key out of a public one is years away — this is hygiene, not an emergency. What matters until then is simple: an address that has only ever published a <i>hash</i> of its public key gives such a machine nothing to work on. The key itself becomes public when an address sends, and on a few chains the address <i>is</i> the key from the start. Here is where each of yours stands.</p>
+    <div id="expRows">${rows.map(r => `<div class="hist" style="display:block"><b>${esc(r.name)}</b><br><small class="mono" style="word-break:break-all">${esc(r.addr || "")}</small><br><span data-exp="${r.id}"><small style="color:var(--dim)">Checking…</small></span></div>`).join("")}</div>
+    <h4 style="margin:14px 0 4px">Public by the chain's design</h4>
+    ${byDesign.map(([n, a]) => `<div class="hist" style="display:block"><b>${esc(n)}</b><br><small class="mono" style="word-break:break-all">${esc(a || "")}</small><br><small style="color:var(--dim)">The address itself carries the public key — that is how this chain works, for every wallet, not something Fluid chose.</small></div>`).join("")}
+    <h4 style="margin:14px 0 4px">Hidden until you send</h4>
+    <p class="tag">Your EVM networks, Tron, Cosmos, Cardano, Tezos, XRP Ledger, Stacks, TON, Sui, Aptos and Hedera addresses are hashes of your public key. The key itself only becomes public the first time an address signs a send — which is normal, and the same for every wallet on those chains.</p>
+    <h4 style="margin:14px 0 4px">Holding for the long term?</h4>
+    <p class="tag">For Bitcoin savings, receive to your SegWit address — Fluid already puts it first everywhere, and it stays hidden only while it has never sent. If your Taproot address holds money you mean to keep for years, the tidy move is a plain Bitcoin send of that balance to your SegWit address (while that one still shows hidden), from the Bitcoin screen. A key that is already public can't be made private again — the point of this page is knowing, and there is no deadline: the machines that make any of this matter do not exist yet. Fluid won't move funds for you.</p>
+    <button class="btn ghost" id="expReceiveBtn">See your addresses</button>`);
+  $("expReceiveBtn").onclick = () => { closeSheet(); $("actReceive").click(); };
+  for (const r of rows) {
+    const paint = (html) => { const el = document.querySelector(`[data-exp="${r.id}"]`); if (el) el.innerHTML = html; };
+    r.probe().then(({ balance, spent }) => {
+      const state = classifyKeyExposure({ design: r.design, spent });
+      paint(`<small style="color:var(--dim)">${stateLine(state)}</small><br><small style="color:var(--dim)">Balance ${fmt(balance, 8)} ${r.symbol}</small>`);
+    }).catch(() => {
+      // A failed probe proves nothing about the key — except for
+      // by-design addresses, whose exposure needs no network.
+      if (r.design === "carried") paint(`<small style="color:var(--dim)">${stateLine("exposed-design")}</small><br><small style="color:var(--dim)">Balance couldn't load</small>`);
+      else paint(`<small style="color:var(--dim)">${stateLine("unknown")}</small>`);
+    });
+  }
+};
 
 // ---------- token approvals ----------
 // Every approval Fluid makes for a swap is recorded on this device; this

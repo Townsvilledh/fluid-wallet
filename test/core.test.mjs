@@ -2,7 +2,7 @@
 import assert from "node:assert";
 import { readFileSync, statSync, readdirSync } from "node:fs";
 import { FetchRequest, FetchResponse } from "ethers";
-import { createVault, importVault, unlockVault, mtpelerinBuyUrl, mtpelerinSellUrl, MTPELERIN_FIATS, MTPELERIN_REFERRAL_CODE, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, buildNameEntry, findNameForAddresses, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
+import { createVault, importVault, unlockVault, classifyKeyExposure, parseEsploraExposure, parseBlockcypherExposure, getBitcoinExposure, mtpelerinBuyUrl, mtpelerinSellUrl, MTPELERIN_FIATS, MTPELERIN_REFERRAL_CODE, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, buildNameEntry, findNameForAddresses, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
 import { parseAcrossQuote, acrossSupportsPair, buildAcrossQuoteParams, checkAcrossDepositBounds, acrossExecutableSteps, acrossQuoteArgs, ACROSS_HANDLERS, ACROSS_MESSAGE_ADAPTERS, ACROSS_APP_FEE_RECIPIENT, ACROSS_CHAIN_IDS, ACROSS_SPOKE_POOLS } from "../src/wallet-core.js";
 import { checkCetusPtbSafety, composeCetusSwapTx, getCetusSwapRoute, parseCetusRoute, cetusCoinTypeOf, cetusSupportsPair, CETUS_AGGREGATOR_PACKAGE, CETUS_FEE_RECEIVER } from "../src/wallet-core.js";
 import { AGGREGATOR_V3_CONFIG as CETUS_SDK_CONFIG } from "@cetusprotocol/aggregator-sdk";
@@ -133,7 +133,14 @@ const fresh = await createVault("another-password");
 ok("created wallet address is valid", /^0x[0-9a-fA-F]{40}$/.test(fresh.address));
 const freshUnlocked = await unlockVault(fresh.keystore, "another-password");
 ok("created wallet unlocks to same address", freshUnlocked.address === fresh.address);
-ok("created phrase is 12 words", fresh.phrase.split(" ").length === 12);
+ok("created phrase is 24 words", fresh.phrase.split(" ").length === 24);
+// Quantum Phase 1 (2026-12-06): the 24-word default must not narrow
+// import — a created 24-word phrase re-imports to the same wallet,
+// and the classic 12-word import keeps working (the known-vector
+// test above already proves the 12-word path end to end).
+const freshReimported = await importVault(fresh.phrase, "another-password");
+ok("created 24-word phrase re-imports to the same address", freshReimported.address === fresh.address);
+ok("24-word creation derives the same EVM address on unlock as import does", freshUnlocked.address === freshReimported.address);
 
 // 5. Invalid mnemonic is refused
 await assert.rejects(() => importVault("not a real seed phrase at all no no no no no no", "password123"), /not valid BIP39/);
@@ -157,6 +164,62 @@ console.log(`\nAll ${passed} core tests passed.`);
 
 // 13. Bitcoin: same seed -> BIP84 address, cross-validated against bitcoinjs-lib
 ok("bitcoin address vector", bitcoinAddress("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about") === "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+
+// 13b. Quantum exposure (Phase 1, 2026-12-06): the classification
+// model the Key exposure view renders, pinned branch by branch —
+// by-design exposure needs no network and no spend; a hash-hidden
+// address is hidden only while it has never spent; an unproven
+// spend state is "unknown", never silently read as safe.
+ok("exposure: Taproot (key carried by the address) is exposed by design, spent or not",
+  classifyKeyExposure({ design: "carried", spent: false }) === "exposed-design"
+  && classifyKeyExposure({ design: "carried", spent: true }) === "exposed-design"
+  && classifyKeyExposure({ design: "carried", spent: null }) === "exposed-design");
+ok("exposure: SegWit unspent is hidden", classifyKeyExposure({ design: "hash", spent: false }) === "hidden");
+ok("exposure: SegWit spent-from is exposed", classifyKeyExposure({ design: "hash", spent: true }) === "exposed-spent");
+ok("exposure: unproven spend state is unknown, never hidden", classifyKeyExposure({ design: "hash", spent: null }) === "unknown"
+  && classifyKeyExposure({ design: "hash" }) === "unknown" && classifyKeyExposure({}) === "unknown");
+{
+  // Esplora parser: spent_txo_count across chain + mempool stats is
+  // the proof; a garbled body throws instead of rendering a verdict.
+  const unspent = parseEsploraExposure({ chain_stats: { funded_txo_sum: 50000, spent_txo_sum: 0, spent_txo_count: 0 }, mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0, spent_txo_count: 0 } });
+  ok("exposure: Esplora unspent address reads hidden with its balance", unspent.spent === false && unspent.balance === 0.0005);
+  const spent = parseEsploraExposure({ chain_stats: { funded_txo_sum: 90000, spent_txo_sum: 40000, spent_txo_count: 1 }, mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0, spent_txo_count: 0 } });
+  ok("exposure: Esplora spent-from address reads exposed", spent.spent === true && spent.balance === 0.0005);
+  const mempoolSpent = parseEsploraExposure({ chain_stats: { funded_txo_sum: 90000, spent_txo_sum: 0, spent_txo_count: 0 }, mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 90000, spent_txo_count: 1 } });
+  ok("exposure: a mempool spend already counts as spent", mempoolSpent.spent === true && mempoolSpent.balance === 0);
+  assert.throws(() => parseEsploraExposure({ chain_stats: {} }), /no usable stats/);
+  ok("exposure: garbled Esplora body throws, never a verdict", true);
+  // BlockCypher parser: total_sent is the proof; its ABSENCE is
+  // unproven (null), never read as zero.
+  ok("exposure: BlockCypher total_sent 0 reads unspent", parseBlockcypherExposure({ final_balance: 70000, total_sent: 0 }).spent === false);
+  ok("exposure: BlockCypher total_sent > 0 reads spent", parseBlockcypherExposure({ final_balance: 70000, total_sent: 1 }).spent === true);
+  ok("exposure: BlockCypher without total_sent is unproven, not unspent", parseBlockcypherExposure({ final_balance: 70000 }).spent === null);
+  // The BTC probe end to end over a stubbed fetch: first Esplora
+  // host answers, its stats decide.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/address/")) return { ok: true, json: async () => ({ chain_stats: { funded_txo_sum: 250000, spent_txo_sum: 0, spent_txo_count: 0 }, mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0, spent_txo_count: 0 } }) };
+    throw new Error("unexpected fetch in exposure probe test: " + url);
+  };
+  try {
+    const probe = await getBitcoinExposure("bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+    ok("exposure: BTC probe returns balance + unspent over a stubbed Esplora", probe.balance === 0.0025 && probe.spent === false);
+  } finally { globalThis.fetch = realFetch; }
+}
+{
+  // Copy + wiring pins: 24-word creation copy, the reuse note on
+  // every UTXO receive panel, and the More-tab entry to the view.
+  const appSrcQ = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const idxSrcQ = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  ok("quantum copy: creation says 24 words, nowhere 12",
+    idxSrcQ.includes("Write these 24 words down") && !idxSrcQ.includes("Write these 12 words"));
+  ok("quantum copy: the reuse note ships on the receive surfaces",
+    appSrcQ.includes("const REUSE_NOTE = ") && appSrcQ.includes("your public key becomes public too")
+    && (appSrcQ.match(/\$\{REUSE_NOTE\}/g) || []).length >= 7);
+  ok("quantum view: More tab carries the Key exposure entry and app.js wires it",
+    idxSrcQ.includes('id="exposureBtn"') && appSrcQ.includes('$("exposureBtn").onclick')
+    && appSrcQ.includes("classifyKeyExposure({ design: r.design, spent })"));
+}
 
 // 14. Network registry sanity: 15 networks, unique chainIds, https RPCs
 {
@@ -7058,7 +7121,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
       const route = (await getSwapRoutes(ARGS_BTC100_S7))[0];
       const intent = formatSatoraSwapIntent({ route, destInput: ARGS_BTC100_S7.toAddress });
       ok("satora: intent states the full fee stack in plain words", intent.includes("protocol fee 669 sats") && intent.includes("network fee 159 sats") && intent.includes("Fluid's fee 669 sats") && intent.includes("via Satora"));
-      ok("satora: intent names the Taproot destination + the refund truth", intent.includes("Taproot address you claim from with your own Fluid key") && intent.includes("If this swap fails, the refund comes back as WBTC/tBTC, not USDC."));
+      ok("satora: intent names the destination + the Taproot claim key + the refund truth", intent.includes("you claim it from the swap's lock with your own Fluid Taproot key") && intent.includes("If this swap fails, the refund comes back as WBTC/tBTC, not USDC."));
       const feeRoute = { ...route, satora: { ...route.satora, fluidFeeSats: 372 } };
       ok("satora: intent discloses Fluid's fee when one is charged", formatSatoraSwapIntent({ route: feeRoute, destInput: ARGS_BTC100_S7.toAddress }).includes("Fluid's fee 372 sats"));
       const lnIntent = formatSatoraSwapIntent({ route: { ...route, satora: { ...route.satora, destKey: "lightning", netSats: 26796 } }, destInput: invoiceS7 });
@@ -12313,8 +12376,20 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
       appBook.includes("addresses: addressBook")
       && appBook.includes("const addressBook = { tron: tronAddr, solana: solAddr, sui: suiAddr, polkadot: dotAddr, ton: tonAddr, near: nearAddr, xrpl: xrpAddr, litecoin: ltcAddr, dogecoin: dogeAddr, bitcoincash: bchAddr, cardano: adaAddr, zcash: zecAddr, dash: dashAddr, algorand: algoAddr, tezos: tezAddr, hedera: hbaAddr, stellar: stellarAddr, aptos: aptosAddr, stacks: stacksAddr, cosmoshub: cosmosAddrs.cosmoshub, osmosis: cosmosAddrs.osmosis, noble: cosmosAddrs.noble, celestia: cosmosAddrs.celestia, injective: cosmosAddrs.injective, dydx: cosmosAddrs.dydx }")
       && appBook.includes("addressBook[k] = wallet.address")
-      && appBook.includes("addressBook.bitcoin = btcTrAddr")
+      && appBook.includes("addressBook.bitcoin = btcAddr")
       && appBook.includes("addressBook.arkade = arkSession.address"));
+    // Quantum Phase 1 (2026-12-06): the swap sheet's own BTC
+    // destination defaults to the SegWit (pubkey-hiding) account —
+    // the address book above, the empty-field fallback in the
+    // search, and the destination row's pre-fill + label. Taproot
+    // remains the Satora CLAIM key (wallet-core's satoraClaimKey,
+    // untouched) and stays selectable everywhere it was.
+    ok("book: the swap BTC destination defaults to SegWit in the search fallback and the destination row",
+      appBook.includes("if (toKey === \"bitcoin\" && !destInput) { try { destInput = bitcoinAddress(wallet.mnemonic.phrase); } catch { /* handled below */ } }")
+      && appBook.includes("your Fluid SegWit address by default; you claim the Bitcoin with your own key")
+      && appBook.includes("inp.value = bitcoinAddress(wallet.mnemonic.phrase)")
+      && !appBook.includes("destInput = bitcoinTaprootAddress(wallet.mnemonic.phrase)")
+      && !appBook.includes("your Fluid Taproot address by default"));
   }
 }
 

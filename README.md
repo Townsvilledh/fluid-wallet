@@ -10,7 +10,7 @@ Fluid is a global, open-source, **non-custodial** wallet and one-stop shop for b
 
 ## Features
 
-- **Create or import** a wallet with a standard BIP39 seed phrase (12 words) — and pick your **Fluid username** at creation: people send to your name on every chain, verified live in the public registry before creation counts as complete (`names.README.md`)
+- **Create or import** a wallet with a standard BIP39 seed phrase (new wallets are created with 24 words; existing 12-word phrases import unchanged) — and pick your **Fluid username** at creation: people send to your name on every chain, verified live in the public registry before creation counts as complete (`names.README.md`)
 - **Encrypted on-device vault** — the standard Ethereum keystore format (scrypt + AES), password-protected, stored only in your browser. Keys never leave your device unencrypted
 - **15 EVM networks, one address** — Ethereum, BNB Chain, Base, Arbitrum, OP Mainnet, Polygon, Avalanche, zkSync Era, Linea, Scroll, Mantle, Gnosis, Celo, Fuse, plus Sepolia testnet — and router-supported networks (e.g. Arc) discovered automatically
 - **Bitcoin from the same seed** — BIP84 native SegWit **and** BIP86 Taproot accounts, balances, receive QRs, signed sends

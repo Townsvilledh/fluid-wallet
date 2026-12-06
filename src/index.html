@@ -452,7 +452,7 @@
       <button class="btn" id="createBtn">Create new wallet</button>
       <div class="hidden" id="seedBox">
         <div id="seedWordsView">
-          <p>⚠️ Write these 12 words down on paper, in order. They ARE the wallet — on every chain. Anyone with them has your money; nobody can recover them for you.</p>
+          <p>⚠️ Write these 24 words down on paper, in order. They ARE the wallet — on every chain. Anyone with them has your money; nobody can recover them for you.</p>
           <div class="seed" id="seedOut"></div>
           <label style="display:block;margin:12px 0"><input type="checkbox" id="seedCheck" style="width:auto"> I wrote my seed phrase down</label>
           <button class="btn" id="seedDoneBtn">Continue →</button>
@@ -677,6 +677,8 @@
         <p class="tag" style="margin:2px 0 8px">The backup file is only as strong as your password — anyone who gets the file can guess at it offline, for as long as it takes. Guard it like the seed phrase.</p>
         <button class="mrow" id="showSeedBtn"><span class="mwell"><svg class="ic"><use href="#i-eye"/></svg></span><span class="grow t-strong">Reveal seed phrase</span><svg class="ic ic-sm" style="color:var(--faint)"><use href="#i-chev-r"/></svg></button>
         <button class="mrow" id="approvalsBtn"><span class="mwell"><svg class="ic"><use href="#i-shield"/></svg></span><span class="grow t-strong">Token approvals</span><svg class="ic ic-sm" style="color:var(--faint)"><use href="#i-chev-r"/></svg></button>
+        <button class="mrow" id="exposureBtn"><span class="mwell"><svg class="ic"><use href="#i-shield"/></svg></span><span class="grow t-strong">Key exposure</span><svg class="ic ic-sm" style="color:var(--faint)"><use href="#i-chev-r"/></svg></button>
+        <p class="tag" style="margin:2px 0 8px">Which of your public keys are already public — the long-term quantum question, answered per address in plain language. Years-out hygiene, not an alarm.</p>
         <button class="mrow" id="wcBtn"><span class="mwell"><svg class="ic"><use href="#i-layers"/></svg></span><span class="grow t-strong">WalletConnect</span><svg class="ic ic-sm" style="color:var(--faint)"><use href="#i-chev-r"/></svg></button>
         <p class="tag" style="margin:2px 0 8px">Connect Fluid to other apps (dApps) that offer WalletConnect. You review and approve every connection and every signature here in Fluid — nothing is ever signed sight unseen.</p>
         <button class="mrow" id="lockBtn"><span class="mwell"><svg class="ic"><use href="#i-lock"/></svg></span><span class="grow t-strong">Lock wallet</span><svg class="ic ic-sm" style="color:var(--faint)"><use href="#i-chev-r"/></svg></button>
