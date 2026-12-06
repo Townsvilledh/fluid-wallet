@@ -61,7 +61,7 @@
 //   node tools/name-claims/process-name-claims.mjs [--dry-run]
 //   --dry-run: fetch + decide + print, no state writes, no git ops.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, copyFileSync, rmSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, copyFileSync, cpSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { NAME_CLAIM_KIND, NAME_CLAIM_D_PREFIX, NAME_CLAIM_RELAYS, verifyNameClaim, verifyNostrEventSignature, normalizeFluidName } from "../../src/wallet-core.js";
 import { queryEvents } from "./relay-client.mjs";
@@ -357,6 +357,40 @@ function syncGhPagesNames(label) {
   }
 }
 
+const CF_NAMES_URL = "https://fluid-wallet.pages.dev/names.json";
+const CF_DEPLOY_SCRIPT = "/home/hatch/workspace/cloudflare-pages/deploy_fluid.py";
+const CF_BUILD_DIST = "/home/hatch/workspace/fluid-wallet/dist";
+const CF_STAGE_DIR = "/tmp/fluid-names-cf-stage";
+/** Publish the repo's names.json to the Cloudflare Pages project
+ *  (fluid-wallet) — since 2026-12-06 that is the copy the app
+ *  actually reads (NAMES_REGISTRY_URL), so it must not wait for a
+ *  Fluid release to refresh. Mirrors the gh-pages sync's shape:
+ *  compare the served bytes first and no-op when already current.
+ *  The deploy reuses deploy_fluid.py (the release flow's own
+ *  machinery) over a staged copy of the build repo's current dist/
+ *  with this run's names.json dropped in — wrangler uploads only
+ *  the delta, so in practice only names.json changes. BEST-EFFORT
+ *  by contract: the caller logs any failure loudly and carries on;
+ *  a Cloudflare failure never fails the run, and the next run
+ *  re-checks and heals. */
+export async function syncCloudflareNames() {
+  const servedRes = await fetch(CF_NAMES_URL, { cache: "no-store" });
+  if (!servedRes.ok) throw new Error(`served registry fetch returned HTTP ${servedRes.status}`);
+  const served = await servedRes.text();
+  const current = readFileSync(NAMES_PATH, "utf8");
+  if (served === current) { console.log("name-claims: cloudflare names.json already current."); return; }
+  rmSync(CF_STAGE_DIR, { recursive: true, force: true });
+  try {
+    mkdirSync(CF_STAGE_DIR, { recursive: true });
+    cpSync(CF_BUILD_DIST, CF_STAGE_DIR, { recursive: true });
+    copyFileSync(NAMES_PATH, join(CF_STAGE_DIR, "names.json"));
+    execFileSync("python3", [CF_DEPLOY_SCRIPT, "fluid-wallet", CF_STAGE_DIR], { stdio: "inherit", timeout: 600_000 });
+    console.log("name-claims: cloudflare names.json published.");
+  } finally {
+    rmSync(CF_STAGE_DIR, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
   const now = Math.floor(Date.now() / 1000);
@@ -539,6 +573,17 @@ async function main() {
   } catch (e) {
     console.error("name-claims: gh-pages sync FAILED (decisions + state already recorded) —", e.message || e);
     process.exitCode = 1;
+  }
+
+  // The app reads the registry from Cloudflare Pages now — publish
+  // names.json there on every run too (it no-ops when the served
+  // copy already matches). Best-effort by contract: a failure is
+  // logged loudly but NEVER fails the run or undoes the commit /
+  // push / gh-pages sync above; the next run re-checks and heals.
+  try {
+    await syncCloudflareNames();
+  } catch (e) {
+    console.error("name-claims: CLOUDFLARE names publish FAILED (non-fatal — run still succeeds, will retry next run) —", e.message || e);
   }
 }
 
