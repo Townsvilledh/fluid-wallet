@@ -3594,10 +3594,10 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     r.result === null && r.calls.length === 1 && r.calls[0] === "https://example.com/names.json");
   const html = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
   ok("names-host: the page canonical and social images point at the Fluid domain",
-    html.includes('<link rel="canonical" href="https://fluidwallet.dpdns.org/">')
-    && html.includes('<meta property="og:url" content="https://fluidwallet.dpdns.org/">')
-    && html.includes('<meta property="og:image" content="https://fluidwallet.dpdns.org/og-card.png">')
-    && html.includes('<meta name="twitter:image" content="https://fluidwallet.dpdns.org/og-card.png">'));
+    html.includes('<link rel="canonical" href="https://www.fluidwallet.dpdns.org/">')
+    && html.includes('<meta property="og:url" content="https://www.fluidwallet.dpdns.org/">')
+    && html.includes('<meta property="og:image" content="https://www.fluidwallet.dpdns.org/og-card.png">')
+    && html.includes('<meta name="twitter:image" content="https://www.fluidwallet.dpdns.org/og-card.png">'));
 }
 
 // ---------- red-team F-08: route ranking / CHEAPEST badge capture ----------
@@ -10076,7 +10076,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   const { join: join97 } = await import("node:path");
   // --- the manifest ---
   const man97 = JSON.parse(rf97(new URL("../public/fluid-agent.json", import.meta.url), "utf8"));
-  ok("kit: manifest parses and names the product + site", man97.name === "fluid-agent" && man97.site === "https://fluidwallet.dpdns.org");
+  ok("kit: manifest parses and names the product + site", man97.name === "fluid-agent" && man97.site === "https://www.fluidwallet.dpdns.org");
   ok("kit: manifest carries the real claim protocol (string, kind, relays)",
     man97.claimProtocol.canonicalClaimString.startsWith("Fluid name claim v1") && man97.claimProtocol.canonicalClaimString.includes("sui: <Sui address>")
     && man97.claimProtocol.event.kind === 30078
@@ -22906,7 +22906,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
   ok("§142: the home page links the donate page (More-tab card, footer line, noscript intro)",
     (idxSrc142.match(/href="donate\.html"/g) || []).length >= 3 && idxSrc142.includes("Support Fluid"));
   ok("§142: sitemap lists /donate and _headers gives the page the must-revalidate HTML rule",
-    sitemapSrc.includes("https://fluidwallet.dpdns.org/donate") && headersSrc142.includes("/donate.html"));
+    sitemapSrc.includes("https://www.fluidwallet.dpdns.org/donate") && headersSrc142.includes("/donate.html"));
 }
 
 // ---------- §143: Fonbnk REMOVED IN FULL (2026-11-16, owner's escalated order 21:04 WAT) ----------

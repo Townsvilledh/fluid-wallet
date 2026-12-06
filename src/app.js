@@ -10578,8 +10578,8 @@ async function wcBoot() {
     metadata: {
       name: "Fluid",
       description: "Fluid — every chain, one wallet. Non-custodial, open source.",
-      url: "https://fluidwallet.dpdns.org",
-      icons: ["https://fluidwallet.dpdns.org/og-image.png"],
+      url: "https://www.fluidwallet.dpdns.org",
+      icons: ["https://www.fluidwallet.dpdns.org/og-image.png"],
     },
     onProposal: (p) => wcOnProposal(p),
     onRequest: (ev) => { wcOnRequest(ev).catch(() => {}); },
@@ -15402,7 +15402,7 @@ function showNameCreationWait(name, accepted, { startConflict = false } = {}) {
     <p class="tag" style="margin-top:12px"><b>Publish it yourself instead (fallback):</b> copy your entry, then add it into <b>names.json</b> in the GitHub repo:</p>
     <div class="seed" style="font-size:12px" id="ncEntryText">${entryText}</div>
     <button class="btn ghost" id="ncCopyEntry">Copy entry</button>
-    <a class="btn ghost" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="https://github.com/Townsvilledh/fluid-wallet/edit/main/names.json" target="_blank" rel="noopener">Open names.json on GitHub ↗</a>`);
+    <a class="btn ghost" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="https://codeberg.org/Townsvilledh/fluid-wallet/src/branch/main/names.json" target="_blank" rel="noopener">Open names.json on Codeberg ↗</a>`);
   sheetCloseHook = () => { if (!settled) { settled = true; stopTimers(); refreshGate(); } };
   if (startConflict) {
     // Import-conflict: this device submitted nothing — the name was
@@ -16399,7 +16399,7 @@ $("aboutBtn").onclick = () => {
     <p class="tag">Fluid is a free, open-source (MIT), non-custodial wallet for every blockchain. One seed phrase derives your accounts on EVM chains and L2s (15 built in, more auto-discovered), Bitcoin and Lightning, Stacks (the Bitcoin L2), Litecoin, Dogecoin, Bitcoin Cash, Cardano, Tron, Solana, Sui, seven Cosmos chains, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot Asset Hub and Aptos — and every chain both sends and receives.</p>
     <p class="tag">Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account and no sign-up — where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet.</p>
     <p class="tag">Buy and cash out worldwide at the cheapest available route, swap between chains, and send to a simple name — like you.fluid.is-a.dev — instead of a long address.</p>
-    <p class="tag">Source code: <a href="https://github.com/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">github.com/Townsvilledh/fluid-wallet</a></p>`);
+    <p class="tag">Source code: <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet</a></p>`);
 };
 
 // ---------- build stamp ----------
