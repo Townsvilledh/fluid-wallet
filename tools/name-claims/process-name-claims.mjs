@@ -476,9 +476,21 @@ async function main() {
     for (const u of updates) registry[u.name] = u.entry;
     writeFileSync(NAMES_PATH, JSON.stringify(registry, null, 2) + "\n");
     git(["add", "names.json"]);
-    git(["commit", "-m", `names: ${commitLabel}${claimSuffix}`], { stdio: "inherit" });
-    git(["push", "origin", "main"], { stdio: "inherit" });
-    console.log(`name-claims: names.json committed + pushed (${commitLabel}).`);
+    // A same-owner republish can merge byte-identically (e.g. the
+    // owner re-publishes their current offer): then nothing is
+    // staged and `git commit` would exit 1 with "nothing to
+    // commit", killing the run BEFORE the state/log writes below —
+    // the event is never recorded and fails again on every run
+    // until it ages out of the relay window (2026-12-06, ethuram).
+    // Commit only when the tree actually has staged changes.
+    const staged = git(["status", "--porcelain", "--", "names.json"]).trim();
+    if (staged) {
+      git(["commit", "-m", `names: ${commitLabel}${claimSuffix}`], { stdio: "inherit" });
+      git(["push", "origin", "main"], { stdio: "inherit" });
+      console.log(`name-claims: names.json committed + pushed (${commitLabel}).`);
+    } else {
+      console.log(`name-claims: registry unchanged after merge (${commitLabel}) — no commit needed.`);
+    }
   }
 
   // Record FIRST (audit P0-1): decisions, per-relay scan counts and
