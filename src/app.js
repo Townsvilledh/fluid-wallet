@@ -5,7 +5,7 @@ import QRCode from "qrcode";
 import {
   NETWORKS, createVault, importVault, unlockVault, validatePassword, needsKdfUpgrade, reencryptVault,
   KYC_COUNTRIES, KYC_COPY, kycCountry, kycVerificationAvailable, readKycRecords, walletVerifiedFor, withKycRecord, verifyIdNumber, rampVerificationRequirement, rampCellGated,
-  getBalances, estimateSend, executeSend, formatSendIntent,
+  getBalances, estimateSend, executeSend, prepareEvmSend, formatSendIntent,
   humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine,
   dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd,
   mtpelerinBuyUrl, mtpelerinSellUrl, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, RAMP_COUNTRIES, LINQ_SELL_GATE_NOTE, fetchPaycrestNgnBuyRate, fetchPaycrestRate, getPrices,
@@ -1568,8 +1568,15 @@ async function loadFamilyRows(allFn, fallbackFn, fam) {
  * instead of mass-timing-out together. A still-queued read
  * whose render has been superseded never starts — the new
  * render fires its own reads for every family, and the old
- * handlers stale-check before touching anything. */
-const FAMILY_LOAD_CONCURRENCY = 3;
+ * handlers stale-check before touching anything.
+ * Concurrency 4 since 2026-12-07 (owner's slow-load report):
+ * measured single-family reads run 2–17 s each on real links
+ * and the census carries ~22 reads, so at 3 the tail family
+ * settled minutes after open on the owner's phone. The
+ * families read independent hosts, and core's slot gate still
+ * caps the EVM fan-out at 6 — 4 keeps the census a queue, not
+ * a burst, while cutting the tail by a quarter. */
+const FAMILY_LOAD_CONCURRENCY = 4;
 const BALANCE_RETRY_DELAYS_MS = [1500, 4000];
 const famLoadQueue = [];
 let famLoadActive = 0;
@@ -1900,8 +1907,8 @@ async function renderMain() {
   // Per-network EVM reads (§147): every NON-active EVM chain
   // with on-device evidence — an ever-held or custom token
   // record, or last-known rows in the cache — joins the pending
-  // set now; hydrateEvmChains (fired at the end of this render)
-  // works the set with bounded concurrency.
+  // set now; hydrateEvmChains works the set with bounded
+  // concurrency.
   for (const k of Object.keys(NETWORKS)) {
     if (k === networkKey) continue;
     if (evmChainEvidence(k) || evmChainState.has(k)) evmChainsPending.add(k);
@@ -1912,6 +1919,16 @@ async function renderMain() {
   // chain joins the pending set so its page reads the smart
   // wallet live even when nothing else marks the chain held.
   if (networkKey !== "rootstock" && hasRifClaimEvidence()) evmChainsPending.add("rootstock");
+  // All-view start delay repair (2026-12-07): the per-network
+  // pass fires HERE, in the render's synchronous prefix — not at
+  // the end of the render, where it used to wait behind the
+  // ACTIVE chain's awaited balance read (a 20 s settle race on a
+  // slow link) before any other chain even STARTED loading. The
+  // owner's phone report: on All, balances only appeared after
+  // visiting each network — the pass now runs concurrently with
+  // everything else this render fires, so the All page's chains
+  // load at open like the families do.
+  evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq); // background: per-network reads for the All page (§147)
   // The ACTIVE chain's held/custom records are holding evidence
   // too (balance-speed round): its known-token reads gate the
   // header through evmKnownPending while they run.
@@ -2348,7 +2365,8 @@ async function renderMain() {
   paintAssets();
   hydrateEvmTokens(); // background: custom tokens + full scan of the active chain
   hydrateRifSmartWallet(w, myRenderSeq); // background: the RIF smart wallet's own read (§154; Rootstock only, no-ops elsewhere)
-  evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq); // background: per-network reads for the All page (§147)
+  // (The per-network pass for the All page fires in the sync
+  // prefix above — see the All-view start delay repair there.)
   renderHistory();
   discoverChains(); // background, non-blocking; no-ops while the cache is fresh
 }
@@ -4723,27 +4741,24 @@ async function readEvmChainRows(w, k) {
         address: t.address, decimals: t.decimals, verified: false, ...(t.custom ? { custom: true } : {}) }));
     }
   }
-  // Account-driven discovery (2026-11-28 repair): holdings no
-  // on-device record names — enumerated from the account itself
-  // (indexer + Transfer logs, verified on-chain in core) — join
-  // this chain's rows, and their identities persist as held
-  // records so later opens read them directly. A discovery that
-  // fails outright on a chain WITH held evidence must not let
-  // the partial list pose as complete: throw, and the caller
-  // shapes the couldn't-load rows. Without evidence, nothing is
-  // contradicted and the base read stands alone.
-  let discRows = [];
-  try {
-    const disc = await discoverEvmAccountHoldings(k, w.address);
-    const seen = new Set([...baseAddrs, ...knownByAddr.keys()]);
-    discRows = disc.holdings.filter(h => !seen.has(h.address.toLowerCase()))
-      .map(h => ({ symbol: h.symbol, name: h.name, amount: formatTokenAmount(BigInt(h.raw), h.decimals),
-        address: h.address, decimals: h.decimals, verified: false }));
-    if (disc.holdings.length) saveHeldTokens(chainId, disc.holdings);
-  } catch {
-    if (held.length || custom.length) throw new Error("Token discovery failed on " + net.name + ".");
-  }
-  const extraRows = [...knownRows, ...discRows];
+  // Account-driven discovery (2026-11-28 repair) NO LONGER
+  // rides this read (All-view paint repair, 2026-12-07): the
+  // discovery enumeration (indexer + Transfer-log scan, up to
+  // its 50 s deadline per chain) used to be awaited here, and a
+  // discovery failure on an evidence-bearing chain threw the
+  // WHOLE read away — so on the All page a chain's measured
+  // native + known-token rows painted only after a minutes-long
+  // log scan, or settled "couldn't load" when the scan failed,
+  // while visiting the network itself painted the same rows at
+  // once (the active path defers its discovery exactly this
+  // way). The measured rows below are this chain's read;
+  // discovery now runs as a merge tail behind the paint
+  // (mergeEvmChainDiscovery, fired by hydrateEvmChains) and
+  // only ever ADDS rows — the same discipline the active chain
+  // has always had. A failed discovery contradicts nothing that
+  // was measured, so it settles silently, never as a failed
+  // chain.
+  const extraRows = [...knownRows];
   // Held-row pricing + verification (§155): a known row's price
   // resolves on THIS pass — by-contract, with the balance read —
   // not from the symbol table (which cannot know long-tail
@@ -4761,8 +4776,45 @@ async function readEvmChainRows(w, k) {
   // through — every addressed row on the chain prices from
   // its own contract record or not at all.
   await priceHeldEvmRows(chainId, [...base.filter(r => r && r.address), ...knownRows]);
-  if (discRows.length) await priceHeldEvmRows(chainId, discRows);
   return withRifSmartWalletRow(mergeEvmChainRows(base, extraRows), w, k);
+}
+/** The per-network discovery merge tail (2026-12-07): account-
+ *  driven discovery for a chain whose measured rows have
+ *  ALREADY painted (readEvmChainRows). Holdings no on-device
+ *  record names — enumerated from the account itself (indexer
+ *  + Transfer logs, verified on-chain in core) — merge into the
+ *  chain's settled rows and repaint; their identities persist
+ *  as held records so later opens read them directly in the
+ *  known-token scan. Fire-and-forget from hydrateEvmChains: it
+ *  never blocks the chain's own paint or the next chain's read,
+ *  and any failure is silent — discovery only adds, and what
+ *  the balance read measured stands either way. */
+async function mergeEvmChainDiscovery(w, k, myRenderSeq) {
+  const stale = () => wallet !== w || renderSeq !== myRenderSeq;
+  const net = NETWORKS[k], chainId = net.chainId;
+  let disc;
+  try { disc = await discoverEvmAccountHoldings(k, w.address); }
+  catch { return; /* nothing measured is contradicted — see readEvmChainRows */ }
+  if (stale()) return;
+  if (disc.holdings.length) saveHeldTokens(chainId, disc.holdings);
+  const st = evmChainState.get(k);
+  if (!st || st.status !== "ok" || !Array.isArray(st.rows)) return;
+  const seen = new Set(st.rows.map(r => String((r && r.address) || "").toLowerCase()).filter(Boolean));
+  const fresh = disc.holdings.filter(h => !seen.has(h.address.toLowerCase()));
+  if (!fresh.length) return;
+  const rows = fresh.map(h => ({ symbol: h.symbol, name: h.name, amount: formatTokenAmount(BigInt(h.raw), h.decimals),
+    address: h.address, decimals: h.decimals, verified: false }));
+  const cgCached = cgCacheGet(chainId);
+  if (cgCached) {
+    const inList = new Set(cgCached.map(t => String(t.address || "").toLowerCase()));
+    for (const r of rows) if (inList.has(r.address.toLowerCase())) r.verified = true;
+  }
+  await priceHeldEvmRows(chainId, rows);
+  if (stale()) return;
+  const st2 = evmChainState.get(k);
+  if (!st2 || st2.status !== "ok" || !Array.isArray(st2.rows)) return;
+  st2.rows = mergeEvmChainRows(st2.rows, rows);
+  paintAssets();
 }
 /** Rootstock's per-network rows gain the RIF smart wallet's
  *  RBTC row (§154), read live on the same pass: a proven
@@ -4849,6 +4901,10 @@ async function hydrateEvmChains(w, myRenderSeq) {
       if (stale()) return;
       evmChainState.set(k, { status: "ok", rows });
       evmChainOk.add(k);
+      // Discovery merge tail (2026-12-07): fired, never awaited —
+      // the chain's measured rows paint now; holdings no record
+      // names merge in behind them when discovery lands.
+      mergeEvmChainDiscovery(w, k, myRenderSeq);
     } catch {
       if (stale()) return;
       const net = NETWORKS[k];
@@ -6615,16 +6671,33 @@ function openEvmSendSheet(prefer = null) {
     // the old float compare against the (possibly cache-painted)
     // row, which let a typed amount sail past a balance that
     // wasn't there and die as a raw revert string at estimation.
-    let exactBal = null;
-    try { exactBal = await getEvmTokenBalance(wallet, networkKey, b.address ? b : null); } catch { /* the row's exact string is the fallback */ }
+    // Send-speed repair (2026-12-07): the fresh read and the fee
+    // estimate are independent, so they run CONCURRENTLY — as
+    // two sequential hedged rounds the review waited on both
+    // round trips in series before the user could confirm. The
+    // gate still judges first, from the same figures; a failed
+    // read still falls back to the row's exact string.
+    msg("sMsg", "Estimating fee…", true);
+    const tokenArg = b.address ? b : null;
+    const [balRes, feeRes] = await Promise.allSettled([
+      getEvmTokenBalance(wallet, networkKey, tokenArg),
+      estimateSend(wallet, networkKey, { to, amount, token: tokenArg }),
+    ]);
+    const exactBal = balRes.status === "fulfilled" ? balRes.value : null;
     const balStr = exactBal != null ? exactBal : String(b.amount);
     const vs = amountVsBalance(amount, balStr, b.address ? b.decimals : 18);
     if (vs && vs.exceeds) return msg("sMsg", warnPrefix + resolvedNote
       + `That's ${vs.slight ? "slightly " : ""}more than you have — your exact balance is ${balStr} ${b.symbol}.`);
     try {
-      msg("sMsg", "Estimating fee…", true);
-      const fee = await estimateSend(wallet, networkKey, { to, amount, token: b.address ? b : null });
-      pendingSend = { to, amount, token: b.address ? b : null, symbol: b.symbol, name: sendName, feeNative: Number(fee) };
+      if (feeRes.status !== "fulfilled") throw feeRes.reason;
+      const fee = feeRes.value;
+      pendingSend = { to, amount, token: tokenArg, symbol: b.symbol, name: sendName, feeNative: Number(fee) };
+      // Review-time preparation (2026-12-07): the fee pin +
+      // population run NOW, while the user reads the intent
+      // sentence, so the confirm tap only signs and broadcasts.
+      // Never awaited here and never throws — a preparation that
+      // fails or goes stale is redone inside the broadcast.
+      pendingSend.preparedPromise = prepareEvmSend(wallet, networkKey, { to, amount, token: tokenArg });
       $("sIntentText").textContent = formatSendIntent({ amount, symbol: b.symbol, to, networkKey, feeNative: fmtFixed(fee), name: sendName })
         + (b.verified === false ? " ⚠ " + UNVERIFIED_CAUTION : "");
       setBalanceAfter($("sIntentText"), { balance: b.amount, amount, fee: b.address ? null : Number(fee), symbol: b.symbol });
@@ -6713,6 +6786,14 @@ function openEvmSendSheet(prefer = null) {
       setSendBusy(btn, true);
       msg("sMsg", "Sending…", true);
       sendEntry = journalSendStart(pendingSend);
+      // Consume the review-time preparation when it landed: the
+      // broadcast re-verifies its key, freshness and nonce, and
+      // redoes the work when any of those fail — so awaiting it
+      // here can only save time, never change the outcome.
+      if (pendingSend.preparedPromise) {
+        const prep = await pendingSend.preparedPromise.catch(() => null);
+        if (prep) pendingSend = { ...pendingSend, prepared: prep };
+      }
       const tx = await executeSend(wallet, networkKey, pendingSend);
       journalSendBroadcast(sendEntry, tx);
       const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");

@@ -2439,19 +2439,44 @@ export async function estimateSend(wallet, networkKey, { to, amount, token }) {
   });
 }
 
-export async function executeSend(wallet, networkKey, { to, amount, token }) {
+/** The exact transaction request a plain send signs — ONE
+ *  construction shared by executeSend and prepareEvmSend, so a
+ *  review-time preparation always names the transaction the
+ *  confirm tap will broadcast (broadcastEvmTxRotated re-checks
+ *  the key and the nonce before consuming a prepared handle). */
+function evmSendTxReq({ to, amount, token }) {
+  if (!token) return { to, value: ethers.parseEther(String(amount)) };
+  return { to: token.address, data: evmTokenTransferData(to, amount, token), value: 0n };
+}
+
+/** Review-time preparation for a plain send (2026-12-07
+ *  send-speed repair): the fee pin + population run while the
+ *  user is reading the review sheet, so the confirm tap only
+ *  checks the nonce, signs and broadcasts. The swap composition
+ *  path has ridden prepareEvmTxBroadcast since 2026-11-29 for
+ *  exactly this reason; the plain send never adopted it, so its
+ *  tap still paid the fee-pin and populate rounds in series
+ *  before the broadcast round even started — on the owner's
+ *  slow link that read as a send that "takes time to send".
+ *  NEVER throws: prepareEvmTxBroadcast records any failure on
+ *  the handle and the broadcast redoes the work. Returns null
+ *  for an unusable recipient, where executeSend's own refusal
+ *  is the surface that speaks. */
+export async function prepareEvmSend(wallet, networkKey, { to, amount, token }) {
+  if (!ethers.isAddress(to)) return null;
+  return prepareEvmTxBroadcast(wallet, networkKey, evmSendTxReq({ to, amount, token }));
+}
+
+export async function executeSend(wallet, networkKey, { to, amount, token, prepared = null }) {
   if (!ethers.isAddress(to)) throw new Error("That is not a valid wallet address.");
   // Broadcast through the rotated endpoint fleet (2026-11-28): a
   // plain send used to ride the one primary node, so one node's
-  // unreadable reply dead-ended sends exactly like swaps.
-  let txReq;
-  if (!token) {
-    txReq = { to, value: ethers.parseEther(String(amount)) };
-  } else {
-    const data = evmTokenTransferData(to, amount, token);
-    txReq = { to: token.address, data, value: 0n };
-  }
-  const sent = await broadcastEvmTxRotated(wallet, networkKey, txReq);
+  // unreadable reply dead-ended sends exactly like swaps. A
+  // review-time preparation (prepareEvmSend) rides along when
+  // the caller made one: the broadcast consumes it only while
+  // it is fresh and its nonce is still next.
+  const txReq = evmSendTxReq({ to, amount, token });
+  const sent = await broadcastEvmTxRotated(wallet, networkKey, txReq, { prepared });
   return { hash: sent.hash }; // callers use tx.hash only
 }
 

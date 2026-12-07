@@ -23553,9 +23553,11 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     unpackBalanceCache(JSON.stringify({ v: 2, address: ADDR147, fams: {}, evmChains: { arbitrum: "nope" } }), ADDR147) === null);
 
   // --- production wiring (source pins, the §134 discipline) ---
-  ok("§147: renderMain arms the pending set from evidence and fires the per-network pass at render end",
+  ok("§147: renderMain arms the pending set from evidence and fires the per-network pass ONCE, in the render's sync prefix — before the awaited active-chain read (2026-12-07: fired at render end it started up to a 20 s settle race late, the All-view start delay)",
     app147.includes("if (evmChainEvidence(k) || evmChainState.has(k)) evmChainsPending.add(k);")
-    && app147.includes("hydrateEvmChains(w, myRenderSeq); // background: per-network reads for the All page (§147)"));
+    && app147.includes("hydrateEvmChains(w, myRenderSeq); // background: per-network reads for the All page (§147)")
+    && app147.split("evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq);").length - 1 === 1
+    && app147.indexOf("evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq);") < app147.indexOf("const evmRead = getBalances(w, evmKey);"));
   ok("§147: a per-network read is the balance read + the small known-token scan — never the full CoinGecko list scan (§148: the known-token scan rides the balance attempt budget)",
     sl147("async function readEvmChainRows(").includes("const base = await getBalances(w, k);")
     && sl147("async function readEvmChainRows(").includes("scanEvmTokenBalances(k, w.address, known, { attemptTimeoutMs: BALANCE_READ_ATTEMPT_MS })")
@@ -26089,8 +26091,11 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   ok("discovery wiring: the per-network read (All view) merges discovered holdings and persists them as held records",
     inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "discoverEvmAccountHoldings(k, w.address)")
     && inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "saveHeldTokens(chainId, disc.holdings)"));
-  ok("discovery wiring: a failed discovery on an evidence-bearing non-active chain throws toward couldn't-load rows",
-    inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "if (held.length || custom.length) throw"));
+  ok("discovery wiring: a failed discovery on a non-active chain can no longer discard its measured rows (2026-12-07 All-view paint repair) — discovery is a merge tail behind the paint, never a throw toward couldn't-load rows",
+    inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "async function mergeEvmChainDiscovery(")
+    && inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "discoverEvmAccountHoldings(k, w.address)")
+    && !inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "if (held.length || custom.length) throw")
+    && appSrcD.includes("mergeEvmChainDiscovery(w, k, myRenderSeq);"));
   ok("discovery wiring: untouched indexer chains get the once-per-session no-evidence probe",
     inRegion(appSrcD, "async function hydrateEvmChains(", "async function runEvmDiscovery", "evmDiscoveryProbed"));
   ok("discovery wiring: the add sheet carries a network selector defaulting to the current network and reads meta on the selected one",
@@ -26366,7 +26371,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
       && core28.includes('encodeFunctionData("approve", [MAYAN_FORWARDER, need])')
       && core28.includes('await broadcastEvmTxRotated(wallet, "bsc", { to: encoded.to, data: encoded.calldata')
       && core28.includes("await broadcastEvmTxRotated(wallet, entry.chainKey, { to, value: BigInt(amountRaw) })")
-      && core28.includes("const sent = await broadcastEvmTxRotated(wallet, networkKey, txReq);")
+      && core28.includes("const sent = await broadcastEvmTxRotated(wallet, networkKey, txReq, { prepared });")
       && core28.includes("const tx = await broadcastEvmTxRotated(wallet, chainKey, txReq);"));
     ok("wrap28: the review sheet names the direct wrap/unwrap plainly",
       app28.includes('route.provider === "wrap") return route.wrap?.direction === "unwrap" ? "Direct unwrap" : "Direct wrap";'));
@@ -26755,6 +26760,32 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
       && appFix.includes("preparedFor: prep && prep.preparedFor ? prep.preparedFor : null")
       && coreFix.includes("opts.preparedFor(step, item, n)"));
   } finally { clearInterval(keepAliveFix); }
+}
+
+// ---------- 2026-12-07 send-speed repair: plain-send review preparation ----------
+// The plain EVM send adopts the review-time preparation the swap
+// path has ridden since 2026-11-29 (the slowfix (f)–(h) checks
+// above prove the consumption machinery itself): the review sheet
+// starts the fee pin + population, the confirm tap consumes the
+// handle, and the executor passes it to the rotated broadcast.
+// The review's two independent reads (the fresh exact-balance
+// read and the fee estimate) also run concurrently now instead
+// of as two sequential hedged rounds.
+{
+  const coreSend = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  const appSend = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  ok("sendspeed: core exposes prepareEvmSend over the ONE shared send tx construction",
+    coreSend.includes("export async function prepareEvmSend(wallet, networkKey, { to, amount, token })")
+    && coreSend.includes("return prepareEvmTxBroadcast(wallet, networkKey, evmSendTxReq({ to, amount, token }));")
+    && coreSend.includes("const txReq = evmSendTxReq({ to, amount, token });"));
+  ok("sendspeed: executeSend passes a caller's prepared handle to the rotated broadcast",
+    coreSend.includes("export async function executeSend(wallet, networkKey, { to, amount, token, prepared = null })")
+    && coreSend.includes("await broadcastEvmTxRotated(wallet, networkKey, txReq, { prepared });"));
+  ok("sendspeed: the review starts preparation and runs its balance read + estimate concurrently; the confirm tap consumes the handle",
+    appSend.includes("getBalances, estimateSend, executeSend, prepareEvmSend, formatSendIntent,")
+    && appSend.includes("pendingSend.preparedPromise = prepareEvmSend(wallet, networkKey, { to, amount, token: tokenArg });")
+    && appSend.includes("const [balRes, feeRes] = await Promise.allSettled([")
+    && appSend.includes("if (prep) pendingSend = { ...pendingSend, prepared: prep };"));
 }
 
 // ---------- 2026-11-28 NodeOps NODE bridge (LayerZero OFT, Arbitrum <-> BSC) ----------
@@ -29896,8 +29927,8 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     ok("§161: the gate never runs more than 6 reads at once and every queued read completes",
       maxSeen <= 6 && done === 14);
   }
-  ok("§161: family reads queue at 3 with visible-scope-first ranking and retry with 1.5 s / 4 s backoff before settling as failed",
-    app161.includes("const FAMILY_LOAD_CONCURRENCY = 3;")
+  ok("§161: family reads queue at 4 (2026-12-07: the ~22-read census tail at 3 settled minutes after open on the owner's phone) with visible-scope-first ranking and retry with 1.5 s / 4 s backoff before settling as failed",
+    app161.includes("const FAMILY_LOAD_CONCURRENCY = 4;")
     && app161.includes("const BALANCE_RETRY_DELAYS_MS = [1500, 4000];")
     && app161.includes("function famRead(key, seq, fn)") && app161.includes("function famReadRows(key, seq, fn)")
     && app161.includes("if (key === viewKey) return 0;"));
