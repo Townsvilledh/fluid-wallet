@@ -279,5 +279,21 @@
     "sol": "C4aRi7cdXrVNVqUe1Jehgji3UyMBgQywhxG7mb4cWsFz",
     "tron": "TEUKEPzWdE1RiKffKRFPSnuKcmR7SJVsxG",
     "sui": "0x634d99c9a43efa424239ce014a0db9bcba5014ad22bb4d085d586e690d0689a2"
+  },
+  "sirdeeeagle": {
+    "evm": "0xc28CC64B48a0DCDc09e2f79c2D5734C597406348",
+    "btc": "bc1qanyre6w6r8uwc7tduxzz7w9l4gezgwc73dgdml",
+    "algo": "QZVQPDFOXJK5XGMVPE6CVG36FLRXT7UOPW4KG4EOCRX2QIRILWQ2VSM6QM",
+    "sol": "5YTVegRDxqjcZbPzBrfyjWK7XXjtgmSWyVbWTHVTDLRK",
+    "tron": "TThtjTra9cvprAFwFWF8fDZ1UZBSCPhKfD",
+    "sui": "0x35fb2449fa54f4a728d64b5b3838506a030638a89c8f8cb402495c084f8dee94"
+  },
+  "ibrahim": {
+    "evm": "0xE1b9F486Ff4cD482b2Ed08883f602ad37ee62B9a",
+    "btc": "bc1qtsqmh7y32zqtan2rc3pvxtq5hyu5tfgjf670ts",
+    "algo": "3GIIWISKIBLMCGG263K4WM3OAXUZFCQX4WYSBL342ELQPR46SWOQMIASTI",
+    "sol": "4oz5M9R9ahXYzS3eocPj3JRZdjbyuNKTWgVH6Q2axEPW",
+    "tron": "TWYjocYQPJtZy2MGbtcaAzbxNJewCRSTzX",
+    "sui": "0x7d29e83fa929eb3eb224db64d402fe3537cd57a38ba18dfd40b3e3da7d66c415"
   }
 }
