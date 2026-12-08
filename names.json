@@ -296,5 +296,13 @@
     "sol": "4oz5M9R9ahXYzS3eocPj3JRZdjbyuNKTWgVH6Q2axEPW",
     "tron": "TWYjocYQPJtZy2MGbtcaAzbxNJewCRSTzX",
     "sui": "0x7d29e83fa929eb3eb224db64d402fe3537cd57a38ba18dfd40b3e3da7d66c415"
+  },
+  "kinglymagnate": {
+    "evm": "0x98c6E19D4F80795624B9FB7351a974771F4C0C66",
+    "btc": "bc1qjvjjgmq30te6m4l9qrsa6rvgr3762mnwwedzhf",
+    "algo": "W7O6OP6KKCRKIGBOWN5VFEM4FOX6ODDJKB5BUJ2LLFW6M7PHRTVUPNFT4U",
+    "sol": "8T63bC58eS79b38s4iEavf56uUUAwfEHKAzecycpmLNV",
+    "tron": "TPu1xjSvncZ1ATeMRunzyKaw1R36G1iGbp",
+    "sui": "0x4de19fd2f4c47677bc20a7e4364487a3a6bd98473f0358fad7b434c25947e0a3"
   }
 }
