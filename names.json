@@ -271,5 +271,13 @@
     "sol": "BTJbfApJSG5rZ2J8kFVh5hGQAEs3DWPGcR4c8pPip8an",
     "tron": "TUqAHsie1PKEcQLFgeqPx68U8ToeYWo6Lx",
     "sui": "0xb480a31f027f37f1022393c5ac442037cb40e3f5d718a03852ac160ed2502c77"
+  },
+  "lntip1208a": {
+    "evm": "0x3161C43c3273d0d69aB6930B82F6E11489e74578",
+    "btc": "bc1qarwuq0kh9gjh4ftuftrxp92cvyzdpzavznuue8",
+    "algo": "ZYJRPWG7IKVOTCA4K6TZICJVYTCTMLG6S5WHTKXMHVVIOMY4K3E2FEAWUY",
+    "sol": "C4aRi7cdXrVNVqUe1Jehgji3UyMBgQywhxG7mb4cWsFz",
+    "tron": "TEUKEPzWdE1RiKffKRFPSnuKcmR7SJVsxG",
+    "sui": "0x634d99c9a43efa424239ce014a0db9bcba5014ad22bb4d085d586e690d0689a2"
   }
 }
