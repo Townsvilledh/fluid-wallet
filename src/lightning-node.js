@@ -168,8 +168,15 @@ function drainSocket(connId) {
 // what vanished, then move the best block — in that order.
 // ---------------------------------------------------------------------------
 
-async function fetchText(url) {
-  const res = await fetch(url);
+async function fetchText(url, timeoutMs) {
+  // Optional per-call timeout (AbortSignal.timeout where the browser
+  // has it): an unbounded fetch on a hung network stalls boot forever
+  // instead of failing honestly — the keeper learned this 2026-12-03.
+  const opts = {};
+  if (timeoutMs && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    opts.signal = AbortSignal.timeout(timeoutMs);
+  }
+  const res = await fetch(url, opts);
   if (!res.ok) throw new Error(`Esplora ${res.status} for ${url}`);
   return res.text();
 }
@@ -261,18 +268,92 @@ function lnAssetStore() {
   }
 }
 
-async function fetchTip(net) {
-  // The tip read is two tiny requests; retry once before blaming the
-  // connection — on mobile networks single requests drop constantly.
+// ---------------------------------------------------------------------------
+// Chain-tip sources. The boot tip used to come from mempool.space
+// ALONE (net.esplora), two attempts, no fallback — a real user whose
+// network couldn't reach mempool.space got "couldn't read the Bitcoin
+// chain tip: Failed to fetch" and the node never started (field
+// evidence, 2026-12-08). The DripBot keeper hit this exact failure
+// class and was fixed the same way (dripbot-lightning/tip.mjs):
+// probe Esplora bases in order, validate the tip's shape, and keep a
+// non-Esplora last resort for the tip itself.
+//
+// The winning Esplora base serves the WHOLE session (returned as
+// esploraBase): the host bridge broadcasts and the sync driver read
+// chain data through active.esplora, so a base that can't answer the
+// tip would break sync too, not just the boot. Both bases implement
+// the same Esplora API. Blockstream's per-network paths (/signet,
+// /testnet) verified live 2026-12-08.
+// ---------------------------------------------------------------------------
+
+export const LN_ESPLORA_FALLBACKS = {
+  bitcoin: ["https://blockstream.info/api"],
+  signet: ["https://blockstream.info/signet/api"],
+  testnet: ["https://blockstream.info/testnet/api"],
+};
+
+const LN_TIP_TIMEOUT_MS = 10000;
+const BLOCKCHAIN_INFO_LATEST = "https://blockchain.info/latestblock";
+
+function validTip(tipHeight, tipHash) {
+  // An error body must never be read as a tip: height a positive
+  // integer, hash exactly 64 hex chars. (fetchText already throws on
+  // non-200, so a 429 body never reaches here as text — this guards
+  // the 200-with-garbage case.)
+  return Number.isInteger(tipHeight) && tipHeight > 0 && /^[0-9a-f]{64}$/i.test(tipHash);
+}
+
+async function fetchTipFromEsplora(base) {
+  const tipHeight = Number(await fetchText(`${base}/blocks/tip/height`, LN_TIP_TIMEOUT_MS));
+  const tipHash = (await fetchText(`${base}/blocks/tip/hash`, LN_TIP_TIMEOUT_MS)).trim();
+  if (!validTip(tipHeight, tipHash)) throw new Error(`bad tip from ${base}`);
+  return { tipHeight, tipHash };
+}
+
+// Mainnet-only last resort for the TIP ONLY (blockchain.info is not
+// an Esplora — it cannot serve the session's chain reads, so the
+// caller keeps active.esplora on the network default in this case).
+async function fetchTipFromBlockchainInfo() {
+  const opts = {};
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    opts.signal = AbortSignal.timeout(LN_TIP_TIMEOUT_MS);
+  }
+  const res = await fetch(BLOCKCHAIN_INFO_LATEST, opts);
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${BLOCKCHAIN_INFO_LATEST}`);
+  const body = await res.json();
+  const tipHeight = Number(body && body.height);
+  const tipHash = body && typeof body.hash === "string" ? body.hash.trim() : "";
+  if (!validTip(tipHeight, tipHash)) throw new Error(`bad tip from ${BLOCKCHAIN_INFO_LATEST}`);
+  return { tipHeight, tipHash };
+}
+
+export async function fetchTip(net, network = "bitcoin") {
+  // The tip read is two tiny requests per base; retry once per base
+  // before moving on — on mobile networks single requests drop
+  // constantly, but a dead host must not stall boot either.
+  const bases = [net.esplora, ...(LN_ESPLORA_FALLBACKS[network] || [])]
+    .filter((b, i, a) => b && a.indexOf(b) === i);
   let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const tipHeight = Number(await fetchText(`${net.esplora}/blocks/tip/height`));
-      const tipHash = (await fetchText(`${net.esplora}/blocks/tip/hash`)).trim();
-      return { tipHeight, tipHash };
-    } catch (e) {
-      lastErr = e;
-      if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+  for (const base of bases) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const tip = await fetchTipFromEsplora(base);
+        return { ...tip, esploraBase: base };
+      } catch (e) {
+        lastErr = e;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
+      }
+    }
+  }
+  if (network === "bitcoin") {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const tip = await fetchTipFromBlockchainInfo();
+        return { ...tip, esploraBase: net.esplora };
+      } catch (e) {
+        lastErr = e;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
+      }
     }
   }
   throw lastErr;
@@ -322,10 +403,16 @@ export async function bootLightning({ phrase, network = "bitcoin", wsProxy = "",
   onProgress("chain", {});
   let tip;
   try {
-    tip = await fetchTip(net);
+    tip = await fetchTip(net, network);
   } catch (e) {
     throw new LnBootError("chain", "Your node program loaded, but Fluid couldn't read the Bitcoin chain tip to start it: " + (e && e.message ? e.message : e), e);
   }
+  // The Esplora base that answered the tip serves the whole session:
+  // the bridge broadcasts and the sync driver read through
+  // active.esplora, so a base that couldn't answer here would break
+  // sync too. (Tip-only fallback via blockchain.info leaves
+  // esploraBase on the network default — fetchTip handles that.)
+  if (tip.esploraBase) active.esplora = tip.esploraBase;
   // Stage 3 — construct the node over its persisted state.
   onProgress("node", {});
   const nowSecs = Math.floor(Date.now() / 1000);
@@ -354,7 +441,7 @@ export async function bootLightning({ phrase, network = "bitcoin", wsProxy = "",
   const session = {
     node,
     network,
-    esplora: net.esplora,
+    esplora: active.esplora,
     nodeId: node.node_id(),
     balance: () => JSON.parse(node.balance()),
     channels: () => JSON.parse(node.channels()),

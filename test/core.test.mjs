@@ -27,6 +27,7 @@ import { GAME_HONOUR_LADDER, gameHonoursForCounts, gameTitleForCounts, fluidStor
 import { TOKEN_TRUST_SCAM_LIST, TOKEN_TRUST_ALLOW_LIST, tokenTrustTtlMs, tokenTrustFresh, tokenTrustKey, tokenTrustIsNative, tokenTrustPinned, tokenTrustOverrideVerdict, tokenTrustScamApplies, goplusMaliciousFlagPresent, parseGoPlusEvmTokenSecurity, parseHoneypotIsResult, parseGoPlusSolanaTokenSecurity, parseGoPlusSuiTokenSecurity, parseJupiterTokenVerdict, parseRugCheckRisks, parseTonApiJetton, parseStellarExpertDirectory, tokenTrustRefusalMessage, resolveTokenTrustSync, fetchTokenTrust, fetchTokenTrustBatch, tokenTrustSwapCheck, assertSwapTokensNotScam, resetTokenTrustCache, getSwapRoutesDirect } from "../src/wallet-core.js";
 import { satoraSwapClaimKey, parseLnArkadePair, estimateLnArkadeFeeSats, buildLnArkadeCreateRequest, checkLnArkadeCreateResponse, parseLnArkadeCreation, parseArkadeIntentFees, arkadeOffboardFeeSats, composeBridgeQuote, formatBridgeQuoteLines, loadBridgeRecords, saveBridgeRecord, bridgeCreationIndex, bumpBridgeCreationIndex, bridgePhaseLabel, bridgeHistoryLine, BRIDGE_ROUTE_COST_CAP_SATS } from "../src/wallet-core.js";
 import { fetchPinnedAsset, LnAssetError, sha256Hex } from "../src/ln-download.js";
+import { fetchTip as fetchLnTip, LN_ESPLORA_FALLBACKS } from "../src/lightning-node.js";
 import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanSolanaSolOutlay, mayanSolanaFailureText, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
 import { DEST_GAS_ENOUGH, destGasSpec, destGasPlanFromBalance, planDestGas, isDestNativeToken, destChainName, formatDestGasLine, relayTopupOriginRaw, mayanSupportsSuiGasDropPair, suiCoinTypeEq, GAS_FALLBACK_STORAGE_KEY, loadGasFallbackRecords, saveGasFallbackRecord, newGasFallbackRecord, gasFallbackLeg2AmountRaw, gasFallbackNeedsAction, gasFallbackHistoryLine, executeGasFallbackRoute, isNoQuoteSwapError, swapFloorProbeRungs, findSwapRouteFloor, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapFromTokenIsHubAsset, SWAP_FLOOR_PROBE_USD, milestoneShapes, milestoneLabelFor, searchMilestoneCompositions, MILESTONE_SWAPS_STORAGE_KEY, loadMilestoneRecords, saveMilestoneRecord, newMilestoneRecord, milestoneNeedsAction, milestoneHistoryLine, hubTokenForChain, milestoneAddressFor, swapAddressBookEntry, swapOwnAddressFor, familyRowsTotalUsd, ERC20_ABI, milestoneTwoCrossingShapes, milestoneAltAnchorFor, MILESTONE_TWO_CROSSING_MAX_LEG_QUOTES, MILESTONE_TWO_CROSSING_HUBS, executeMilestoneRoute, milestoneAnchoredShapes, MILESTONE_ANCHORED_MAX_LEG_QUOTES, MILESTONE_LEG_DOWN_THRESHOLD, milestoneLegVerification, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, familyRollupTotalUsd } from "../src/wallet-core.js";
 import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit, acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_TTL_MS, createIntentJournalEntry, loadIntentJournal, transitionIntentJournalEntry, claimIntentForSource, releaseIntentJournalLease, intentJournalSentence, unfinishedIntentJournalEntries, recordLeaseRefusal, reconcileIntentJournal, INTENT_JOURNAL_STORAGE_KEY } from "../src/wallet-core.js";
@@ -10337,6 +10338,85 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   ok("pins: the app imports the in-bundle asset pins", appLz.includes("ln-asset-pins.generated.js") && appLz.includes("LN_WASM_PIN"));
   ok("pins: the loaded chunk must carry the pinned-boot marker (stale chunk refused)", appLz.includes("LN_PINNED_BOOT") && nodeLz.includes("export const LN_PINNED_BOOT = true") && appLz.includes('import("./lightning.chunk.js")'));
   ok("defaults: ws-proxy ships the deployed Cloudflare Worker template, relay still empty (not yet deployed), LSP is Megalith", nodeLz.includes('LN_DEFAULT_WS_PROXY = "wss://fluid-ws-proxy.kanugideontownsville.workers.dev/{host}/{port}"') && nodeLz.includes('LN_DEFAULT_RELAY_URL = ""') && nodeLz.includes("034066e29e402d9cf55af1ae1026cc5adf92eed1e0e421785442f53717ad1453b0"));
+}
+
+// --- chain-tip source selection (lightning-node.js fetchTip) ---
+// Field bug 2026-12-08: boot read the tip from mempool.space alone;
+// a user whose network couldn't reach it never got a node. The fix
+// mirrors the keeper's tip.mjs: probe Esplora bases in order, the
+// winner serves the session, blockchain.info is the tip-only last
+// resort on mainnet, and every tip is shape-validated.
+{
+  const TIP_HASH = "00000000000000000001d85f00bc51484248e5cda7b820a728b3a57f3d663cf0";
+  const realFetch = globalThis.fetch;
+  const esploraStub = (height, hash) => async (url) => {
+    if (url.endsWith("/blocks/tip/height")) return new Response(String(height), { status: 200 });
+    if (url.endsWith("/blocks/tip/hash")) return new Response(hash, { status: 200 });
+    throw new Error("unexpected url " + url);
+  };
+  const routeFetch = (handlers) => async (url, opts) => {
+    for (const [prefix, fn] of handlers) if (String(url).startsWith(prefix)) return fn(url, opts);
+    throw new Error("no stub for " + url);
+  };
+  const dead = async () => { throw new TypeError("Failed to fetch"); };
+  try {
+    // (a) primary answers → it serves the session
+    globalThis.fetch = routeFetch([["https://mempool.space/api", esploraStub(979274, TIP_HASH)]]);
+    const a = await fetchLnTip({ esplora: "https://mempool.space/api" }, "bitcoin");
+    ok("ln tip: primary Esplora answers → tip + session base = primary",
+      a.tipHeight === 979274 && a.tipHash === TIP_HASH && a.esploraBase === "https://mempool.space/api");
+    // (b) primary unreachable → Blockstream answers and serves the session
+    globalThis.fetch = routeFetch([
+      ["https://mempool.space/api", dead],
+      ["https://blockstream.info/api", esploraStub(979275, TIP_HASH)],
+    ]);
+    const b = await fetchLnTip({ esplora: "https://mempool.space/api" }, "bitcoin");
+    ok("ln tip: mempool.space dead → Blockstream tip, session base switches to Blockstream",
+      b.tipHeight === 979275 && b.esploraBase === "https://blockstream.info/api");
+    // (c) primary 429s, then serves a 200 garbage body → never read as a tip
+    let mpCalls = 0;
+    globalThis.fetch = routeFetch([
+      ["https://mempool.space/api", async (url) => {
+        mpCalls++;
+        if (mpCalls <= 2) return new Response("Too Many Requests", { status: 429 });
+        return esploraStub("not-a-height", "rate limited")(url);
+      }],
+      ["https://blockstream.info/api", esploraStub(979276, TIP_HASH)],
+    ]);
+    const c = await fetchLnTip({ esplora: "https://mempool.space/api" }, "bitcoin");
+    ok("ln tip: 429 / garbage-body tips are rejected, never consumed",
+      c.tipHeight === 979276 && c.esploraBase === "https://blockstream.info/api");
+    // (d) both Esploras dead on mainnet → blockchain.info tip, session base stays default
+    globalThis.fetch = routeFetch([
+      ["https://mempool.space/api", dead],
+      ["https://blockstream.info/api", dead],
+      ["https://blockchain.info/latestblock", async () => new Response(JSON.stringify({ hash: TIP_HASH, height: 979277 }), { status: 200, headers: { "Content-Type": "application/json" } })],
+    ]);
+    const d = await fetchLnTip({ esplora: "https://mempool.space/api" }, "bitcoin");
+    ok("ln tip: all Esplora dead → blockchain.info tip-only fallback, session base stays on default",
+      d.tipHeight === 979277 && d.tipHash === TIP_HASH && d.esploraBase === "https://mempool.space/api");
+    // (e) everything dead → honest throw (boot turns it into the chain-stage error)
+    globalThis.fetch = dead;
+    let errE = null;
+    try { await fetchLnTip({ esplora: "https://mempool.space/api" }, "bitcoin"); } catch (e) { errE = e; }
+    ok("ln tip: all sources dead → throws instead of inventing a tip", errE instanceof TypeError);
+    // (f) signet: Blockstream's /signet base is the fallback; blockchain.info is never consulted
+    let bciCalled = false;
+    globalThis.fetch = routeFetch([
+      ["https://mempool.space/signet/api", dead],
+      ["https://blockstream.info/signet/api", esploraStub(334304, TIP_HASH)],
+      ["https://blockchain.info", async () => { bciCalled = true; throw new Error("must not be called"); }],
+    ]);
+    const f = await fetchLnTip({ esplora: "https://mempool.space/signet/api" }, "signet");
+    ok("ln tip: signet falls back to blockstream.info/signet, blockchain.info untouched",
+      f.tipHeight === 334304 && f.esploraBase === "https://blockstream.info/signet/api" && bciCalled === false);
+    ok("ln tip: fallback table carries the per-network Blockstream bases",
+      LN_ESPLORA_FALLBACKS.bitcoin[0] === "https://blockstream.info/api"
+      && LN_ESPLORA_FALLBACKS.signet[0] === "https://blockstream.info/signet/api"
+      && LN_ESPLORA_FALLBACKS.testnet[0] === "https://blockstream.info/testnet/api");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 }
 
 // ---------- Audit batch 4: Lightning panel honesty (F1–F3) ----------

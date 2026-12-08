@@ -263,5 +263,13 @@
     "sol": "Hd3gPBuupwdG4a8S2msWxjSPDkHuxmrApVia2pHtJQYo",
     "tron": "TXeTxnPZhdMc4AEP7ToWcRLdD7tMiHgQXX",
     "sui": "0x75b4e7351274399acfc60918b206886c1ecab04a9e87a53c494100d0959e9645"
+  },
+  "harkinzcopy4u": {
+    "evm": "0xCEE4cCC97F68158450DB53B2e68263eFF0a77F1a",
+    "btc": "bc1qkaz0zn666rq8r628qtrs5k3k46vkmhnm29a9y9",
+    "algo": "S5QVHGGQZW3RFTT3OUFZR6ZYPJQXLLMDUMCXCACHUO6QRKKCPVIBPRVNLI",
+    "sol": "BTJbfApJSG5rZ2J8kFVh5hGQAEs3DWPGcR4c8pPip8an",
+    "tron": "TUqAHsie1PKEcQLFgeqPx68U8ToeYWo6Lx",
+    "sui": "0xb480a31f027f37f1022393c5ac442037cb40e3f5d718a03852ac160ed2502c77"
   }
 }
