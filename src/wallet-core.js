@@ -45378,14 +45378,59 @@ export function wcSessionSummary(session) {
     }
     for (const c of (nsVal && nsVal.chains) || []) { const id = wcCaipChainId(c); if (id != null) chainIds.add(id); }
   }
+  const eip155Ns = (session && session.namespaces && session.namespaces.eip155) || {};
+  const methods = [...new Set((Array.isArray(eip155Ns.methods) ? eip155Ns.methods : []).filter(m => typeof m === "string"))];
   return {
     topic: session && session.topic ? String(session.topic) : "",
     name: typeof md.name === "string" ? md.name : "",
     url: typeof md.url === "string" ? md.url : "",
     icon: Array.isArray(md.icons) && typeof md.icons[0] === "string" ? md.icons[0] : "",
     chainIds: [...chainIds],
+    methods,
     expiry: session && session.expiry ? Number(session.expiry) : null,
   };
+}
+
+/** Is a session request inside what the user actually granted when
+ *  they approved this session? Reads session.namespaces.eip155:
+ *  granted chains come from its `chains` entries ("eip155:<id>")
+ *  PLUS the chain ids in its `accounts` entries, and granted
+ *  methods from its `methods`. A missing session or eip155
+ *  namespace leaves nothing to check against, so it passes
+ *  (legacy/defensive) — every other check here fails closed with
+ *  a user-readable reason naming what was asked for outside the
+ *  grant. chainId accepts 1, "1", "0x1" or "eip155:1". */
+export function wcRequestWithinGrant(session, method, chainId) {
+  const ns = session && session.namespaces && typeof session.namespaces === "object"
+    ? session.namespaces.eip155 : null;
+  if (!session || !ns || typeof ns !== "object") return { ok: true };
+  if (typeof method === "string" && method && Array.isArray(ns.methods) && !ns.methods.includes(method)) {
+    return {
+      ok: false, kind: "method", method,
+      reason: `This app's connection doesn't include the method ${method} — it asked for a request outside what you approved.`,
+    };
+  }
+  let cid = wcCaipChainId(chainId);
+  if (cid == null && chainId != null && chainId !== "") {
+    const s = String(chainId).trim();
+    if (/^\d+$/.test(s)) cid = Number(s);
+    else if (/^0x[0-9a-fA-F]+$/.test(s)) { try { cid = Number(BigInt(s)); } catch { cid = null; } }
+  }
+  if (cid != null && Number.isFinite(cid)) {
+    const grantedChains = new Set();
+    for (const c of Array.isArray(ns.chains) ? ns.chains : []) { const id = wcCaipChainId(c); if (id != null) grantedChains.add(id); }
+    for (const acct of Array.isArray(ns.accounts) ? ns.accounts : []) {
+      const parts = String(acct).split(":");
+      if (parts[0] === "eip155") { const id = Number(parts[1]); if (Number.isFinite(id)) grantedChains.add(id); }
+    }
+    if (grantedChains.size && !grantedChains.has(cid)) {
+      return {
+        ok: false, kind: "chain", chainId: cid,
+        reason: `This app's connection doesn't include chain ${cid} — it asked for a request outside what you approved.`,
+      };
+    }
+  }
+  return { ok: true };
 }
 
 const WC_MAX_REVIEW_CHARS = 10000;

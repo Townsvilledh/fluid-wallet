@@ -70,7 +70,7 @@ import { detectScanFamily, detectScanTxid, isValidBitcoinAddress, scanTargetsFor
   SCAN_EVM_NETWORKS, SCAN_BLOCKSCOUT_APIS, SCAN_TX_LIMIT } from "../src/wallet-core.js";
 import { withDeadline, dotApi, installCosmosSdk, installPolkadotSdk, loadCosmosSdk, loadPolkadotSdk } from "../src/wallet-core.js";
 import { installPeerSdk, loadPeerSdk, PEER_REFERRAL_CODE, PEER_BASE_USDC, PEER_MIN_SELL_USDC, PEER_BUY_NOTE, peerReferralConfigured, peerSellCorridor, peerPlatformName, peerPlatformsForCurrency, peerPairFillStats, peerFillSecondsLabel, peerFillTimeLine, peerUsdcToRaw, peerRawToUsdc, peerAttributionCheck, peerErrorCopy, peerCashClient, peerCapabilities, peerPrepareSell, peerExecuteSell, peerExecuteWithdraw, peerExecuteTopUp, peerViemReceipt, peerCurrencyHash, parsePeerBook, peerBookFloorLine } from "../src/wallet-core.js";
-import { WALLETCONNECT_PROJECT_ID, walletConnectConfigured, WALLETCONNECT_RELAY_URL, WC_EIP155_METHODS, parseWcUri, planWcNamespaces, describeWcProposal, buildWcNamespaces, wcSessionSummary, decodeWcRequest, signWcMessage, signWcTypedData, wcTxFeeQuote, evmNetworkKeyForChainId, wcSupportedChainIds } from "../src/wallet-core.js";
+import { WALLETCONNECT_PROJECT_ID, walletConnectConfigured, WALLETCONNECT_RELAY_URL, WC_EIP155_METHODS, parseWcUri, planWcNamespaces, describeWcProposal, buildWcNamespaces, wcSessionSummary, wcRequestWithinGrant, decodeWcRequest, signWcMessage, signWcTypedData, wcTxFeeQuote, evmNetworkKeyForChainId, wcSupportedChainIds } from "../src/wallet-core.js";
 import { sortHomeFamilies, sortHomeRows, rankPickerTokens, pickerListState } from "../src/wallet-core.js";
 import { ONECLICK_API, ONECLICK_FEE_RECIPIENT, ONECLICK_SWAPS_STORAGE_KEY, NEAR_SWAP_CHAIN_ID, XRPL_SWAP_CHAIN_ID, LITECOIN_SWAP_CHAIN_ID, DOGECOIN_SWAP_CHAIN_ID, BITCOINCASH_SWAP_CHAIN_ID, APTOS_SWAP_CHAIN_ID, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, oneClickConfig, oneClickAssetFor, oneClickSupportsPair, oneClickFeeRequest, verifyOneClickFeeEcho, buildOneClickQuoteBody, parseOneClickQuote, getOneClickSwapRoute, loadOneClickSwapRecords, saveOneClickSwapRecord, oneClickSwapPhase, oneClickSwapHistoryLine, oneClickRecordDeadlineMs, isOrphanedOneClickRecord, fetchOneClickStatus, pollOneClickSwapStatuses, submitOneClickDeposit, executeOneClickSwapRoute, tokenSymbolOn, readDestNativeRaw } from "../src/wallet-core.js";
 import { CARDANO_SWAP_CHAIN_ID, CARDANO_SWAP_NATIVE_TOKEN, CARDANO_EXPLORER, CARDANO_BLOCKFROST_PROJECT_ID, CARDANO_ONECLICK_MIN_DURATION_SEC, CARDANO_KOIOS_READ_BASES, cardanoAddress, cardanoStakeAddress, cardanoPaymentNode, cardanoMasterKeyFromEntropy, cardanoSignExtended, cardanoAddressToBytes, isValidCardanoAddress, cborEncode, parseKoiosTip, parseKoiosEpochParams, parseKoiosUtxos, getCardanoTip, getCardanoAccount, getCardanoBalance, getCardanoBalanceLovelace, cardanoFeeForTxSize, cardanoMinUtxoLovelace, buildCardanoPaymentTx, planCardanoSend, submitCardanoTx, cardanoSubmitConfig, formatCardanoSendIntent } from "../src/wallet-core.js";
@@ -5260,6 +5260,25 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   const sum = wcSessionSummary({ topic: "topic123", expiry: 1899999999, peer: { metadata: { name: "D", url: "https://d.example", icons: [] } }, namespaces: { eip155: { accounts: [`eip155:1:${ME}`, `eip155:8453:${ME}`], chains: ["eip155:1"], methods: [], events: [] } } });
   ok("WC: session summary extracts identity + chains", sum.topic === "topic123" && sum.chainIds.join() === "1,8453" && sum.name === "D");
   ok("WC: evmNetworkKeyForChainId resolves + refuses", evmNetworkKeyForChainId(8453) === "base" && evmNetworkKeyForChainId(1) === "ethereum" && evmNetworkKeyForChainId(999999) === null);
+
+  // -- session summary: granted methods + expiry (panel list) --
+  const sumM = wcSessionSummary({ topic: "topicM", expiry: 1899999999, peer: { metadata: { name: "M", url: "", icons: [] } }, namespaces: { eip155: { accounts: [`eip155:1:${ME}`], chains: ["eip155:1"], methods: ["personal_sign", "eth_sendTransaction", "personal_sign"], events: [] } } });
+  ok("WC: session summary returns the granted methods, deduped", Array.isArray(sumM.methods) && sumM.methods.join() === "personal_sign,eth_sendTransaction");
+  ok("WC: session summary keeps the expiry", sumM.expiry === 1899999999 && sum.expiry === 1899999999);
+  ok("WC: session summary with no eip155 methods returns an empty list, not undefined", Array.isArray(wcSessionSummary({ topic: "t", namespaces: {} }).methods) && wcSessionSummary({ topic: "t", namespaces: {} }).methods.length === 0 && wcSessionSummary(null).expiry === null);
+
+  // -- request-vs-grant check (a request may only use what the
+  //    user approved for that session) --
+  const grantSession = { topic: "gt", namespaces: { eip155: { chains: ["eip155:1", "eip155:8453"], accounts: [`eip155:1:${ME}`, `eip155:8453:${ME}`], methods: ["personal_sign", "eth_sendTransaction", "eth_accounts"], events: [] } } };
+  ok("WC grant: granted method + granted chain passes", wcRequestWithinGrant(grantSession, "personal_sign", 8453).ok === true && wcRequestWithinGrant(grantSession, "eth_sendTransaction", "eip155:1").ok === true);
+  const badMethod = wcRequestWithinGrant(grantSession, "eth_signTypedData_v4", 1);
+  ok("WC grant: ungranted method fails, naming the method", badMethod.ok === false && badMethod.kind === "method" && /eth_signTypedData_v4/.test(badMethod.reason || ""));
+  const badChain = wcRequestWithinGrant(grantSession, "personal_sign", 137);
+  ok("WC grant: ungranted chain fails, naming the chain", badChain.ok === false && badChain.kind === "chain" && /137/.test(badChain.reason || "") && /doesn't include chain 137/.test(badChain.reason || ""));
+  ok("WC grant: missing session / namespaces passes (nothing to check against)", wcRequestWithinGrant(null, "personal_sign", 1).ok === true && wcRequestWithinGrant({}, "personal_sign", 1).ok === true && wcRequestWithinGrant({ namespaces: {} }, "personal_sign", 1).ok === true);
+  const acctOnlySession = { namespaces: { eip155: { accounts: [`eip155:137:${ME}`], methods: ["personal_sign"] } } };
+  ok("WC grant: chains derived from accounts entries work", wcRequestWithinGrant(acctOnlySession, "personal_sign", 137).ok === true && wcRequestWithinGrant(acctOnlySession, "personal_sign", 1).ok === false);
+  ok("WC grant: no chain asked for skips the chain check", wcRequestWithinGrant(grantSession, "personal_sign").ok === true && wcRequestWithinGrant(grantSession, "personal_sign", null).ok === true);
 }
 
 // 61. EVM silent-zero fix (domain-flip walk, 2026-11-08): when the
@@ -11896,6 +11915,15 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && app.includes("if (!parseWcUri(uri)) return;") && app.includes("paintWcPanel(uri);") && app.includes("wcConnect();")
     && app.includes('window.addEventListener("hashchange", () => { consumeWcDeepLink(); })')
     && app.includes("if (wallet) consumeWcDeepLink();") && app.includes("function paintWcPanel(prefillUri)"));
+  ok("WC QR scan: the panel leads with a Scan button, loads the qrscan chunk lazily, and the scan view carries video + cancel",
+    app.includes('id="wcScanBtn"') && app.includes("Scan QR code") && app.includes('await import("./qrscan.chunk.js")')
+    && app.includes('id="wcScanVideo"') && app.includes('id="wcScanCancel"') && app.includes('id="wcScanMsg"')
+    && app.includes("That QR code isn't a WalletConnect pairing code.") && app.includes("scan its QR code with Fluid")
+    && !app.includes("Fluid has no camera scanner yet"));
+  ok("WC grant + review sheets: requests are checked against the session grant, the signing account is shown, and pending items drain after a resolution",
+    app.includes("wcRequestWithinGrant(session, req.method, chainId)") && app.includes("Account <span class=\"mono\">${esc(wallet.address)}</span>")
+    && app.includes("function wcDrainPending(skip)") && app.includes("wcDrainPending({ topic, id })") && app.includes("wcDrainPending({ proposalId: proposal.id })")
+    && core.includes("export function wcRequestWithinGrant(session, method, chainId)"));
   ok("repair: the swap balance check is wei-exact (moved to the execution gate — route-preview decision, §99)",
     app.includes("swapBalanceGate(amount, have, fromTok.decimals)")
     && core.includes("export function swapBalanceGate"));
@@ -25399,7 +25427,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     const LADYS158 = "0x3b60FF35D3f7F62d636b067dD0dC0dFdAd670E4E";
     const bundleRes158 = await esbuild158({
       entryPoints: [new URL("../src/app.js", import.meta.url).pathname], bundle: true, minify: true, write: false,
-      format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
+      format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./qrscan.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
       alias: { zod: new URL("../node_modules/zod/index.js", import.meta.url).pathname },
     });
     const bundle158 = bundleRes158.outputFiles[0].text;
@@ -25703,7 +25731,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
   const NAMED = "verifyd" + Math.floor(100000 + Math.random() * 899999);
   const bundleResD = await esbuildD({
     entryPoints: [new URL("../src/app.js", import.meta.url).pathname], bundle: true, minify: true, write: false,
-    format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
+    format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./qrscan.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
     alias: { zod: new URL("../node_modules/zod/index.js", import.meta.url).pathname },
   });
   const bundleD = bundleResD.outputFiles[0].text;
@@ -28301,7 +28329,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   let reqCount160 = 0;
   const bundleRes160 = await esbuild160({
     entryPoints: [new URL("../src/app.js", import.meta.url).pathname], bundle: true, minify: true, write: false,
-    format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
+    format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./qrscan.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
     alias: { zod: new URL("../node_modules/zod/index.js", import.meta.url).pathname },
   });
   const bundle160 = bundleRes160.outputFiles[0].text;
@@ -29118,7 +29146,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   const NAMEKD = "verifykyc" + Math.floor(100000 + Math.random() * 899999);
   const bundleResKD = await esbuildKD({
     entryPoints: [new URL("../src/app.js", import.meta.url).pathname], bundle: true, minify: true, write: false,
-    format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
+    format: "iife", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./qrscan.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"],
     alias: { zod: new URL("../node_modules/zod/index.js", import.meta.url).pathname },
   });
   const bundleKD = bundleResKD.outputFiles[0].text;

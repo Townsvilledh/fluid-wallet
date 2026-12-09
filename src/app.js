@@ -72,8 +72,8 @@ import {
   classifyLightningTarget, resolveBip353Address, parseBolt11, holdWindowCopy, fundingAddressFromScript,
   detectScanFamily, detectScanTxid, fetchScanTxid, scanTargetsForName, scanTargetsForAddress, fetchScan, mergeScanRows,
   formatScanFeedEntry, scanChainStatusText, scanChainBadge, scanTxUrl, scanAddressUrl,
-  WALLETCONNECT_PROJECT_ID, walletConnectConfigured, parseWcUri, describeWcProposal, buildWcNamespaces,
-  decodeWcRequest, wcSessionSummary, signWcMessage, signWcTypedData, executeWcTransaction, estimateWcTxFee, evmNetworkKeyForChainId,
+  WALLETCONNECT_PROJECT_ID, walletConnectConfigured, parseWcUri, describeWcProposal, buildWcNamespaces, planWcNamespaces,
+  decodeWcRequest, wcSessionSummary, wcRequestWithinGrant, signWcMessage, signWcTypedData, executeWcTransaction, estimateWcTxFee, evmNetworkKeyForChainId,
   sortHomeFamilies, sortHomeRows, splitHomeRows, countUnpricedHoldings, mergeCgFallbackPrices,
   heldScopes, withJumpedScopes, flattenHeldRows, pendingGateScopes,
   evmChainFailureRows, mergeEvmChainRows, sumEvmChainsUsd,
@@ -10648,6 +10648,51 @@ function writeArkadeAutoExitHistory(record) {
 // key. While Fluid is locked, requests are refused to the dApp —
 // the keys only exist in memory while unlocked.
 let wcChunk = null, wcClient = null;
+// True while a WC proposal/request review sheet is on screen —
+// wcDrainPending never paints over one. Cleared when the item
+// resolves (approve / reject / refusal dismissed).
+let wcReviewActive = false;
+// The running QR scanner's stop() (qrscan chunk) + a generation
+// counter so a scan started before the sheet moved on can never
+// resurrect the camera afterwards.
+let wcScanStop = null, wcScanChunk = null, wcScanGen = 0;
+function wcStopActiveScan() {
+  wcScanGen++;
+  const s = wcScanStop; wcScanStop = null;
+  if (s) { try { s(); } catch { /* stopping is best-effort */ } }
+}
+
+/** After a proposal/request resolves, present the FIRST item that
+ *  is still pending (proposals first) through the same review
+ *  sheets — one per drain, never over a sheet already showing a
+ *  WC review, and never the item that just resolved. Defensive:
+ *  any failure here is silent; live events still arrive. */
+function wcDrainPending(skip) {
+  try {
+    if (!wcClient) return;
+    if (wcReviewActive) {
+      // Only a WC sheet actually on screen blocks the drain — a
+      // flag left behind by a sheet the user closed by hand must
+      // not wedge pending replay forever.
+      const root = $("sheetRoot");
+      const showing = !!(root && !root.classList.contains("hidden") && ($("wcProposal") || $("wcRequest") || $("wcRefusal")));
+      if (showing) return;
+      wcReviewActive = false;
+    }
+    const skipProp = skip && skip.proposalId != null ? String(skip.proposalId) : null;
+    const skipReq = skip && skip.topic != null && skip.id != null ? String(skip.topic) + ":" + String(skip.id) : null;
+    for (const p of Object.values(wcClient.pendingProposals() || {})) {
+      if (skipProp != null && String(p.id) === skipProp) continue;
+      wcOnProposal(p);
+      return;
+    }
+    for (const r of Object.values(wcClient.pendingRequests() || {})) {
+      if (skipReq != null && String(r.topic) + ":" + String(r.id) === skipReq) continue;
+      wcOnRequest(r).catch(() => {});
+      return;
+    }
+  } catch { /* pending replay is a courtesy — never break the flow */ }
+}
 
 $("wcBtn").onclick = () => openWcPanel();
 
@@ -10695,8 +10740,10 @@ async function openWcPanel() {
 }
 
 function paintWcPanel(prefillUri) {
+  wcStopActiveScan();
   openSheet(`<div id="wcPanel"><h3>${icon("layers", "ic ic-brand")} WalletConnect</h3>
-    <p class="tag">Connect Fluid to an app: open the app, choose WalletConnect, copy its pairing code (it starts with <span class="mono">wc:</span>) and paste it here. You'll review the connection before anything is shared. (Pairing codes are copied text for now — Fluid has no camera scanner yet.)</p>
+    <p class="tag">Connect Fluid to an app: open the app, choose WalletConnect, and scan its QR code with Fluid — or paste its pairing code below. You'll review the connection before anything is shared.</p>
+    <div class="stickyfoot"><button class="btn" id="wcScanBtn">Scan QR code</button></div>
     <textarea id="wcUri" spellcheck="false" autocomplete="off" autocorrect="off" data-autofocus rows="3" placeholder="wc:… pairing code from the app" autocapitalize="none"></textarea>
     <div class="stickyfoot"><button class="btn" id="wcConnectBtn">Connect</button></div>
     <p class="msg err" id="wcMsg"></p>
@@ -10704,8 +10751,74 @@ function paintWcPanel(prefillUri) {
     <div id="wcSessions"></div>
     </div>`);
   if (prefillUri) $("wcUri").value = prefillUri;
+  $("wcScanBtn").onclick = () => { wcStartScan().catch(() => {}); };
   $("wcConnectBtn").onclick = wcConnect;
   paintWcSessions();
+}
+
+/** QR pairing: swap the panel for a live camera view (qrscan
+ *  chunk, loaded lazily like the WalletConnect chunk). A decoded
+ *  WalletConnect URI goes straight into the normal paste flow; a
+ *  decoded non-WC code is named as such and scanning continues.
+ *  Cancel, a sheet close/replace (via sheetCloseHook), a paste
+ *  panel repaint, and a successful decode all stop the camera. */
+async function wcStartScan() {
+  wcStopActiveScan();
+  const gen = wcScanGen;
+  openSheet(`<div id="wcScan"><h3>${icon("layers", "ic ic-brand")} Scan QR code</h3>
+    <p class="tag">Point Fluid at the app's WalletConnect QR code.</p>
+    <video id="wcScanVideo" autoplay playsinline muted style="width:100%;border-radius:12px;background:#000"></video>
+    <p class="msg" id="wcScanMsg">Starting the camera…</p>
+    <div class="stickyfoot"><button class="btn danger" id="wcScanCancel">Cancel</button>
+    <button class="btn" id="wcScanBack" style="display:none">Back</button></div>
+    </div>`);
+  sheetCloseHook = () => { wcStopActiveScan(); };
+  const back = () => { wcStopActiveScan(); sheetCloseHook = null; paintWcPanel(); };
+  $("wcScanCancel").onclick = back;
+  $("wcScanBack").onclick = back;
+  const scanFailed = (text) => {
+    if (gen !== wcScanGen) return;
+    const m = $("wcScanMsg"); if (m) m.textContent = text;
+    const b = $("wcScanBack"); if (b) b.style.display = "";
+  };
+  if (!wcScanChunk) {
+    try { wcScanChunk = await import("./qrscan.chunk.js"); }
+    catch {
+      scanFailed("Scanning needs the hosted build of Fluid — this build couldn't load the scanner. You can paste the pairing code instead.");
+      return;
+    }
+  }
+  if (gen !== wcScanGen || !$("wcScanVideo")) return;
+  const m0 = $("wcScanMsg"); if (m0) m0.textContent = "Looking for a QR code…";
+  await wcRunScanner(gen, scanFailed);
+}
+
+async function wcRunScanner(gen, scanFailed) {
+  if (!wcScanChunk || gen !== wcScanGen || !$("wcScanVideo")) return;
+  let stop = null;
+  try {
+    stop = await wcScanChunk.startQrScan($("wcScanVideo"), {
+      onCode: (text) => {
+        wcScanStop = null;
+        if (parseWcUri(text)) {
+          sheetCloseHook = null;
+          paintWcPanel(text);
+          wcConnect();
+        } else {
+          const m = $("wcScanMsg");
+          if (m) m.textContent = "That QR code isn't a WalletConnect pairing code.";
+          // Keep scanning: restart the loop for the next code.
+          wcRunScanner(gen, scanFailed).catch(() => {});
+        }
+      },
+      onFail: (message) => { wcScanStop = null; scanFailed(message); },
+    });
+  } catch (e) {
+    scanFailed("Scanning couldn't start (" + ((e && e.message) || e) + ") — paste the pairing code instead.");
+    return;
+  }
+  if (gen !== wcScanGen) { if (stop) { try { stop(); } catch { /* already stopped */ } } return; }
+  wcScanStop = stop;
 }
 
 /** Deep-link pairing: fluidwallet.dpdns.org/#wc=<url-encoded wc: URI>
@@ -10765,7 +10878,7 @@ function paintWcSessions() {
     const sum = wcSessionSummary(s);
     const chainNames = sum.chainIds.map(id => { const k = evmNetworkKeyForChainId(id); return k ? NETWORKS[k].name : `Chain ${id}`; });
     return `<div class="hist" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-      <span><b>${esc(sum.name || "Unnamed app")}</b>${sum.url ? `<br><small class="mono">${esc(sum.url)}</small>` : ""}<br><small style="color:var(--dim)">${esc(chainNames.join(", ") || "No chains")}</small></span>
+      <span><b>${esc(sum.name || "Unnamed app")}</b>${sum.url ? `<br><small class="mono">${esc(sum.url)}</small>` : ""}<br><small style="color:var(--dim)">${esc(chainNames.join(", ") || "No chains")}</small>${sum.methods && sum.methods.length ? `<br><small class="mono" style="color:var(--dim)">${esc(sum.methods.join(", "))}</small>` : ""}${sum.expiry ? `<br><small style="color:var(--dim)">Expires ${esc(new Date(sum.expiry * 1000).toLocaleDateString())}</small>` : ""}</span>
       <button class="btn ghost" data-wc-disconnect="${esc(sum.topic)}" style="width:auto;padding:6px 12px;flex:none">Disconnect</button>
     </div>`;
   }).join("");
@@ -10778,7 +10891,16 @@ function paintWcSessions() {
 }
 
 function wcOnProposal(proposal) {
+  wcReviewActive = true;
   const d = describeWcProposal(proposal);
+  // The ACTUAL grant (planWcNamespaces) is what approval would
+  // hand over — trimmed to what Fluid supports — so the sheet
+  // lists that, not the app's raw ask. When planning throws
+  // (the refusal case), fall back to the raw describe rendering.
+  let wcPlan = null;
+  try { wcPlan = planWcNamespaces(proposal); } catch { wcPlan = null; }
+  const planChainsHtml = wcPlan ? (wcPlan.chains.length ? wcPlan.chains.map(id => { const k = evmNetworkKeyForChainId(id); return `<p class="tag">${esc(k ? NETWORKS[k].name : `Chain ${id}`)} <span class="mono">(chain ${id})</span></p>`; }).join("") : `<p class="tag">All Fluid EVM chains</p>`) : null;
+  const planMethodsHtml = wcPlan ? (wcPlan.methods.length ? wcPlan.methods.map(m => `<p class="tag mono">${esc(m)}</p>`).join("") : `<p class="tag">View your address</p>`) : null;
   const iconHtml = d.icon ? `<img src="${esc(d.icon)}" alt="" width="44" height="44" style="border-radius:10px;vertical-align:middle;margin-right:10px" referrerpolicy="no-referrer">` : "";
   openSheet(`<div id="wcProposal"><h3>${icon("layers", "ic ic-brand")} Connection request</h3>
     <p>${iconHtml}<b style="font-size:17px">${esc(d.name || "Unnamed app")}</b></p>
@@ -10786,9 +10908,9 @@ function wcOnProposal(proposal) {
     ${d.description ? `<p class="tag">${esc(d.description)}</p>` : ""}
     <p class="tag">This app is asking to connect to your Fluid wallet. If you approve, it can see your EVM address and ask you to sign messages and transactions — every request still comes back here for your review before anything is signed.</p>
     <h4>Chains</h4>
-    ${d.chains.length ? d.chains.map(c => `<p class="tag">${esc(c.name)} <span class="mono">(chain ${c.chainId})</span>${c.required ? "" : " · optional"}${c.supported ? "" : " · NOT supported by Fluid"}</p>`).join("") : `<p class="tag">All Fluid EVM chains</p>`}
+    ${planChainsHtml !== null ? planChainsHtml : (d.chains.length ? d.chains.map(c => `<p class="tag">${esc(c.name)} <span class="mono">(chain ${c.chainId})</span>${c.required ? "" : " · optional"}${c.supported ? "" : " · NOT supported by Fluid"}</p>`).join("") : `<p class="tag">All Fluid EVM chains</p>`)}
     <h4>It may ask you to</h4>
-    ${d.methods.length ? d.methods.map(m => `<p class="tag mono">${esc(m)}</p>`).join("") : `<p class="tag">View your address</p>`}
+    ${planMethodsHtml !== null ? planMethodsHtml : (d.methods.length ? d.methods.map(m => `<p class="tag mono">${esc(m)}</p>`).join("") : `<p class="tag">View your address</p>`)}
     ${d.otherNamespaces.length ? `<p class="tag">It also asks for: ${esc(d.otherNamespaces.join(", "))} — Fluid doesn't support ${d.otherNamespaces.length === 1 ? "that family" : "those families"} yet.</p>` : ""}
     ${d.refusal ? `<p class="banner err">${icon("alert", "ic ic-sm")}<span>${esc(d.refusal)}</span></p>
       <div class="stickyfoot"><button class="btn danger" id="wcPropReject">Reject</button></div>`
@@ -10798,7 +10920,9 @@ function wcOnProposal(proposal) {
   $("wcPropReject").onclick = async () => {
     try { await wcClient.rejectSession(proposal.id); } catch { /* already expired — nothing to tell the dApp */ }
     toast("Connection rejected");
+    wcReviewActive = false;
     paintWcPanel();
+    wcDrainPending({ proposalId: proposal.id });
   };
   const ap = $("wcPropApprove");
   if (ap) ap.onclick = async () => {
@@ -10808,7 +10932,9 @@ function wcOnProposal(proposal) {
       const namespaces = buildWcNamespaces({ proposal, address: wallet.address });
       await wcClient.approveSession(proposal.id, namespaces);
       toast("Connected to " + (d.name || "the app"));
+      wcReviewActive = false;
       paintWcPanel();
+      wcDrainPending({ proposalId: proposal.id });
     } catch (e) {
       ap.disabled = false;
       msg("wcPropMsg", "Couldn't connect: " + ((e && e.message) || e));
@@ -10825,17 +10951,36 @@ async function wcOnRequest(event) {
   const dappName = (sum && sum.name) || "A connected app";
   if (!wallet) {
     try { await wcClient.respondError(topic, id, 4100, "Fluid is locked — unlock it to review requests."); } catch { /* relay gone */ }
+    wcDrainPending({ topic, id });
+    return;
+  }
+  // Shared refusal sheet (decode refusals + grant refusals): the
+  // dApp has already been told, nothing was signed, and dismissing
+  // the sheet returns to the panel and drains the next pending item.
+  const showWcRefusal = (reason) => {
+    wcReviewActive = true;
+    openSheet(`<div id="wcRefusal"><h3>${icon("alert", "ic ic-brand")} Request refused</h3>
+      <p class="tag"><b>${esc(dappName)}</b> asked Fluid to run <span class="mono">${esc(String(req.method || "an unknown method"))}</span>.</p>
+      <p class="banner err">${icon("alert", "ic ic-sm")}<span>${esc(reason)}</span></p>
+      <p class="tag">Nothing was signed. The refusal has been sent back to the app.</p>
+      <div class="stickyfoot"><button class="btn" id="wcRefusedOk">OK</button></div></div>`);
+    $("wcRefusedOk").onclick = () => { wcReviewActive = false; paintWcPanel(); wcDrainPending({ topic, id }); };
+    wcDrainPending({ topic, id });
+  };
+  // Grant check: a request may only use the methods/chains the
+  // user approved for THIS session — including the read-only
+  // auto-answers, which must never silently answer for an
+  // ungranted chain or method.
+  const grant = session ? wcRequestWithinGrant(session, req.method, chainId) : { ok: true };
+  if (!grant.ok) {
+    try { await wcClient.respondError(topic, id, 4200, grant.reason); } catch { /* relay gone */ }
+    showWcRefusal(grant.reason);
     return;
   }
   const decoded = decodeWcRequest({ method: req.method, params: req.params, chainId, ownAddress: wallet.address });
   if (!decoded.ok) {
     try { await wcClient.respondError(topic, id, 4200, decoded.reason); } catch { /* relay gone */ }
-    openSheet(`<h3>${icon("alert", "ic ic-brand")} Request refused</h3>
-      <p class="tag"><b>${esc(dappName)}</b> asked Fluid to run <span class="mono">${esc(String(req.method || "an unknown method"))}</span>.</p>
-      <p class="banner err">${icon("alert", "ic ic-sm")}<span>${esc(decoded.reason)}</span></p>
-      <p class="tag">Nothing was signed. The refusal has been sent back to the app.</p>
-      <div class="stickyfoot"><button class="btn" id="wcRefusedOk">OK</button></div>`);
-    $("wcRefusedOk").onclick = () => paintWcPanel();
+    showWcRefusal(decoded.reason);
     return;
   }
   if (decoded.auto) {
@@ -10850,8 +10995,10 @@ async function wcOnRequest(event) {
   const rowsHtml = decoded.rows.map(r => r.label === "Message"
     ? `<p class="tag" style="margin:10px 0 2px">${esc(r.label)}</p><p class="seed" style="white-space:pre-wrap">${esc(r.value)}</p>`
     : `<div class="txrow"><span>${esc(r.label)}</span><b>${esc(r.value)}</b></div>`).join("");
+  wcReviewActive = true;
   openSheet(`<div id="wcRequest"><h3>${icon("layers", "ic ic-brand")} ${decoded.kind === "transaction" ? "Transaction request" : "Sign request"}</h3>
     <p class="tag">From <b>${esc(dappName)}</b>${sum && sum.url ? ` · <span class="mono">${esc(sum.url)}</span>` : ""}${netName ? ` · on ${esc(netName)}` : ""}</p>
+    <p class="tag">Account <span class="mono">${esc(wallet.address)}</span></p>
     <p class="seed" style="white-space:pre-wrap">${esc(decoded.intent)}</p>
     ${rowsHtml}
     ${decoded.kind === "transaction" ? `<div class="txrow"><span>Estimated network fee</span><b id="wcFeeVal">estimating…</b></div>` : ""}
@@ -10881,7 +11028,9 @@ async function wcOnRequest(event) {
   $("wcReqReject").onclick = async () => {
     try { await wcClient.respondError(topic, id, 4001, "User rejected the request."); } catch { /* relay gone */ }
     toast("Request rejected");
+    wcReviewActive = false;
     paintWcPanel();
+    wcDrainPending({ topic, id });
   };
   $("wcReqApprove").onclick = async () => {
     const btn = $("wcReqApprove");
@@ -10892,22 +11041,29 @@ async function wcOnRequest(event) {
         const sig = await signWcMessage(wallet, decoded.sign);
         await wcClient.respondResult(topic, id, sig);
         toast("Message signed");
+        wcReviewActive = false;
         paintWcPanel();
+        wcDrainPending({ topic, id });
       } else if (decoded.kind === "typed_data") {
         const sig = await signWcTypedData(wallet, decoded.sign);
         await wcClient.respondResult(topic, id, sig);
         toast("Typed data signed");
+        wcReviewActive = false;
         paintWcPanel();
+        wcDrainPending({ topic, id });
       } else if (decoded.kind === "transaction") {
         const tx = await executeWcTransaction(wallet, decoded.sign);
         await wcClient.respondResult(topic, id, tx.hash);
         setSendBusy(btn, false);
+        wcReviewActive = false;
         showTxSuccess({ verb: "Sent", amount: null, symbol: "", to: decoded.sign.tx.to, familyName: netName, txid: tx.hash, pending: true });
+        wcDrainPending({ topic, id });
       }
     } catch (e) {
       if (decoded.kind === "transaction") setSendBusy(btn, false); else btn.disabled = false;
       try { await wcClient.respondError(topic, id, 5000, "Fluid couldn't complete it: " + ((e && (e.shortMessage || e.message)) || e)); } catch { /* relay gone */ }
       showSheetError("Failed: " + ((e && (e.shortMessage || e.message)) || e));
+      wcDrainPending({ topic, id });
     }
   };
 }

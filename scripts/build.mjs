@@ -24,6 +24,10 @@ await build({ entryPoints: ["src/lightning-node.js"], bundle: true, minify: true
 // WalletConnect chunk: the Reown/WalletKit SDK, built separately and
 // loaded lazily by app.js only when the WalletConnect panel opens.
 await build({ entryPoints: ["src/walletconnect.js"], bundle: true, minify: true, format: "esm", outfile: "dist/walletconnect.chunk.js" });
+// QR scanner chunk: the camera + jsQR decoder, built separately
+// and loaded lazily by app.js only when the user taps "Scan QR
+// code" in the WalletConnect panel.
+await build({ entryPoints: ["src/qrscan.js"], bundle: true, minify: true, format: "esm", outfile: "dist/qrscan.chunk.js" });
 // Arkade chunk: the Arkade SDK (wallet, VHTLC claim, offboard),
 // built separately and loaded lazily by app.js only when the
 // Lightning -> Bitcoin bridge tab opens.
@@ -67,7 +71,7 @@ copyFileSync("lightning/pkg-web/fluid_lightning_bg.wasm", "dist/fluid_lightning_
 // two copies of the same library. The alias points the bare "zod"
 // specifier at the ESM entry, so only one copy ships.
 const ZOD_ESM_ENTRY = new URL("../node_modules/zod/index.js", import.meta.url).pathname;
-await build({ entryPoints: ["src/app.js"], bundle: true, minify: true, outfile: "dist/app.bundle.js", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"], alias: { zod: ZOD_ESM_ENTRY } });
+await build({ entryPoints: ["src/app.js"], bundle: true, minify: true, outfile: "dist/app.bundle.js", external: ["./lightning.chunk.js", "./walletconnect.chunk.js", "./qrscan.chunk.js", "./arkade.chunk.js", "./cosmos.chunk.js", "./polkadot.chunk.js", "./peer.chunk.js"], alias: { zod: ZOD_ESM_ENTRY } });
 copyFileSync("src/index.html", "dist/index.html");
 copyFileSync("tools/recovery.html", "dist/recovery.html");
 copyFileSync("names.json", "dist/names.json");
