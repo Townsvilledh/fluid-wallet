@@ -22,25 +22,31 @@ honest empty state — rather than a bad route.
 
 ## What is wired today
 
-- **Mt Pelerin — sell only, 40 countries.** Referral wired
-  (`rfr=Fp3dGFX3`; Mt Pelerin pays 25% of its fees).
-  **Sell floor is CHF 50 (≈ $57)** — disclosed in the sheet, not hidden.
-  The buy row was CUT 2026-12-03 under the minimal-KYC standard for buy
-  routes (no provider-side buyer check at the served tier): buy is honestly
-  empty in its corridors (GB, CA, NZ, SG, JP, HK, ZA, DK/SE/IS) until a
-  qualifying replacement proves out. Some corridors pay out over SWIFT —
-  disclosed in-sheet. Mt Pelerin does **not** serve US residents:
-  for the US it appears only as a flagged-unavailable row.
+- **Linq — Nigeria only.** Buy (Stellar: XLM or USDC) and sell
+  (deposits on eight chains), completed in Linq's own app. The
+  buy carries Linq's own one-time NIN check (the number goes
+  straight to Linq; Fluid never holds it); the sell is gated on
+  that buy-side confirmation.
+- **Mt Pelerin was CUT in full on 2026-12-09** under the
+  minimal-KYC standard: its buy row was cut 2026-12-03 (no
+  provider-side buyer check at the served tier), and its sell
+  leg followed when the gating scan found no number-only check
+  on any Mt Pelerin leg to gate it with. **Peer (ZKP2P) was CUT
+  in full the same day** — buy (no taker attribution, no buyer
+  identity check) and sell (the protocol verifies payments,
+  never identities; not gatable, and independently too slow).
+  The Paychant and Flipeet embedded adapters were removed the
+  same day; neither was ever wired live.
 ## Honest empty states today
 
-- **Nigeria buy and sell** — no route currently passes the price bar
-  *and* the capture gate. Both sheets say so plainly. (The sell side's
-  last route was removed in full on 2026-11-10 on the owner's order.)
+- **Every country except Nigeria, both sides** — after the
+  2026-12-09 cuts, no route outside Linq's NG corridors passes
+  the bars. All 60 non-NG buy sessions and all 60 non-NG sell
+  sessions show the honest empty state.
 - **Kenya, Ghana, Uganda, Tanzania, Cameroon, Senegal, Côte d'Ivoire
-  and Zambia sell** — their only sell route was removed in the same
+  and Zambia sell** — their only sell route was removed in the
   2026-11-10 removal; honestly empty until a qualifying route exists.
-  South Africa keeps Mt Pelerin on the sell side only (buy cut 2026-12-03).
-- **US buy and sell** — no wired route yet (see below).
+- **US buy and sell** — no wired route.
 - **India, Brazil, Philippines, Indonesia** — no route passes the bars
   yet; honestly empty.
 
@@ -66,11 +72,8 @@ honest empty state — rather than a bad route.
   funded settlement micro-tests are queued before it wires.
   Corridors with no provider at any size (Tanzania, Uganda) will stay
   honestly empty.
-- **Peer Cash (ZKP2P protocol, driven inside Fluid)** — US sell and buy
-  via Venmo / Cash App / Zelle / X Money / Wise / PayPal, with the
-  protocol's 50 bps integration share carried by attribution. Buy
-  minimums are per-maker (many intents fill at $5; Cash App's book
-  starts higher) — the sheet will show the live book's real floor.
+- **Peer Cash (ZKP2P protocol)** — CUT in full 2026-12-09 (see
+  "What is wired today"); it no longer ships in any form.
 
 Until a build lands and passes live QA, it is not part of the product —
 this page will be updated when it ships.

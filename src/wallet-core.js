@@ -55,28 +55,9 @@ function cosmosSdkSync() {
   if (!cosmosSdk) throw new Error("The Cosmos module hasn't loaded yet — try again in a moment.");
   return cosmosSdk;
 }
-// Peer (ZKP2P) Cash chunk: the @zkp2p/cash SDK surface, loaded
-// lazily on the first Peer cash-out path (Peer sell launch,
-// 2026-11-16) under the same marker discipline as the families
-// above — src/peer.js is a separate esbuild entry
-// (dist/peer.chunk.js), absent from the single-file build.
-let peerSdk = null, peerSdkPromise = null;
-export function installPeerSdk(mod) { if (mod && mod.PEER_CHUNK_MARKER === true) peerSdk = mod; }
-export function loadPeerSdk() {
-  if (peerSdk) return Promise.resolve(peerSdk);
-  if (!peerSdkPromise) {
-    peerSdkPromise = (async () => {
-      let mod;
-      try { mod = await import("./peer.chunk.js"); }
-      catch { throw new Error("The Peer module isn't included in this build (the single-file build doesn't carry it). Open Fluid from fluidwallet.dpdns.org to sell with Peer."); }
-      if (!mod || mod.PEER_CHUNK_MARKER !== true) throw new Error("The Peer module loaded but doesn't match this build — hard-refresh the page and try again.");
-      peerSdk = mod;
-      return mod;
-    })();
-    peerSdkPromise.catch(() => { peerSdkPromise = null; });
-  }
-  return peerSdkPromise;
-}
+// Peer (ZKP2P) Cash chunk loader REMOVED 2026-12-09 with the
+// whole Peer integration (owner's cut ruling — see the ramp
+// section). The @zkp2p/cash dependency is now unused.
 let polkadotSdk = null, polkadotSdkPromise = null;
 export function installPolkadotSdk(mod) { if (mod && mod.POLKADOT_CHUNK_MARKER === true) polkadotSdk = mod; }
 export function loadPolkadotSdk() {
@@ -1337,9 +1318,9 @@ export const KYC_COPY = Object.freeze({
 export const RAMP_VERIFICATION_REQUIREMENTS = Object.freeze([
   { provider: "Linq", mode: "buy", verifier: "linq", country: "NG" },
   { provider: "Linq", mode: "sell", verifier: null, country: "NG", reuseVerifier: "linq" },
-  { provider: "Mt Pelerin", mode: "sell", verifier: null, country: null },
-  { provider: "Peer", mode: "buy", verifier: null, country: null },
-  { provider: "Peer", mode: "sell", verifier: null, country: null },
+  // Mt Pelerin sell and Peer buy+sell rows REMOVED 2026-12-09
+  // (owner's cut ruling): both legs failed the minimal-KYC
+  // standard and are cut in full — see the ramp section.
 ].map((r) => Object.freeze(r)));
 /** The verification a ramp cell requires, or null when the cell
  *  needs none (the common case — most of the wallet never asks). */
@@ -9090,34 +9071,12 @@ export const RAMP_COUNTRIES = [
   // at all, so — like RW/MW before them — their picker entries
   // come out with it. Picker: 67 → 61.
 ];
-// Mt Pelerin: the consumer site IS the checkout (no account, no partner
-// key). URL params prefill the fiat + crypto pair (bsc/bdc buy, ssc/sdc
-// sell — official parameter docs). Only 18 fiats are supported; any other
-// currency returns null so the sheet can say so honestly instead of
-// linking to a broken prefill.
-export const MTPELERIN_FIATS = ["AUD", "CAD", "CHF", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "JPY", "MXN", "NOK", "NZD", "PLN", "SEK", "SGD", "USD", "ZAR"];
-const MTPELERIN_SLUGS = {
-  USDT: { buy: "buy-tether-usdt", sell: "sell-tether-usdt" },
-  USDC: { buy: "buy-usdc", sell: "sell-usdc" },
-};
-// Mt Pelerin referral code (Ethuram's own account, supplied 2026-11-07).
-// Mt Pelerin pays 25% of the fees it charges referred users back to the
-// referrer, taken from ITS cut — the user's price never changes. Paid
-// monthly in USDC on Polygon to the address registered in his Bridge
-// Wallet. Keyless: just the rfr param on the links Fluid already builds.
-export const MTPELERIN_REFERRAL_CODE = "Fp3dGFX3";
-export function mtpelerinBuyUrl(asset = "USDT", fiat = "EUR") {
-  const slugs = MTPELERIN_SLUGS[asset];
-  if (!slugs || !MTPELERIN_FIATS.includes(fiat)) return null;
-  const p = new URLSearchParams({ bsc: fiat, bdc: asset, rfr: MTPELERIN_REFERRAL_CODE });
-  return `https://www.mtpelerin.com/${slugs.buy}?${p.toString()}`;
-}
-export function mtpelerinSellUrl(asset = "USDT", fiat = "EUR") {
-  const slugs = MTPELERIN_SLUGS[asset];
-  if (!slugs || !MTPELERIN_FIATS.includes(fiat)) return null;
-  const p = new URLSearchParams({ ssc: asset, sdc: fiat, rfr: MTPELERIN_REFERRAL_CODE });
-  return `https://www.mtpelerin.com/${slugs.sell}?${p.toString()}`;
-}
+// Mt Pelerin REMOVED IN FULL 2026-12-09 (owner's cut ruling):
+// its sell leg failed the minimal-KYC standard — no number-only
+// check exists on any Mt Pelerin leg, so there was nothing to
+// gate it with. The fiat list, URL builders and referral code
+// left with the plan rows below. Its buy leg was already cut
+// 2026-12-03.
 // ---------- Per-country ramp plan: ranked on MEASURED price ----------
 // Evidence base: price research of 6 Nov 2026 (benchmarks: USD/NGN
 // mid-market ₦1,374, P2P street ₦1,376–1,380; KES 129.91; GHS 11.66;
@@ -9219,7 +9178,8 @@ export function mtpelerinSellUrl(asset = "USDT", fiat = "EUR") {
 // reads it — a provider with no entry assembles no route.
 // Only embedded routes remain: Mt Pelerin (its links are
 // built per selection above, never from this table) and the
-// in-app Peer rows.
+// in-app rows rampRoutesFor appends (Peer until its 2026-12-09
+// cut; Linq now).
 export const RAMP_STATIC_LINKS = {};
 // A default note is either one string (used on both sheets) or a
 // per-mode { buy, sell } object — rampRoutesFor selects by mode so
@@ -9230,20 +9190,10 @@ export const RAMP_STATIC_LINKS = {};
 // by the owner's capture-gate removal of both providers — they
 // never shipped.)
 const RAMP_DEFAULT_NOTES = {
-  "Mt Pelerin": {
-    buy: "No ID needed for bank transfers up to ~CHF 999/month · 0% fee on your first CHF 500/year · then 0–1.3% by bank · buys start at CHF 1 · unverified purchases are held 7 days before delivery",
-    sell: "Sells start at CHF 50 (about $61) — or any amount if you hold a free personal Mt Pelerin IBAN · sell fee 0–1.3% by bank · no ID needed for bank transfers up to ~CHF 999/month",
-  },
+  // Mt Pelerin's entry left with its rows in the 2026-12-09 cut.
 };
-// The SWIFT addendum (audit P1-12): on the 12 own-fiat Mt Pelerin
-// corridors flagged `swift: true` in the plan, a bank-transfer buy
-// from a bank outside the currency's home area usually rides
-// SWIFT, and the user's own bank + intermediaries take "a few $
-// to several dozen $" — a fixed cost that can exceed a small
-// purchase. rampRoutesFor appends this to the Mt Pelerin BUY
-// note only, on flagged corridors only; the SEPA corridors are
-// exempt by fact (SEPA/SIC transfers are free/cheap).
-const RAMP_SWIFT_BUY_NOTE = "paying from a bank outside this currency's home area usually rides SWIFT — your bank's international transfer fee applies and can exceed a small purchase";
+// The SWIFT buy addendum (audit P1-12) left with the Mt Pelerin
+// rows in the 2026-12-09 cut — no surviving route carried it.
 /** How each provider takes the destination address on a BUY:
  *  "paste" = the user can type/paste their Fluid address and the
  *  route delivers there; "walletconnect" = the flow forces a
@@ -9260,9 +9210,9 @@ const RAMP_SWIFT_BUY_NOTE = "paying from a bank outside this currency's home are
  *  missed; the override is per-row, never global, and every route
  *  object carries its effective entry as `addressEntry`. */
 export const RAMP_ADDRESS_ENTRY = {
-  "Mt Pelerin": "paste",
+  // Mt Pelerin's entry left with its rows in the 2026-12-09 cut.
   // Linq (2026-11-30): its rows are appended by rampRoutesFor
-  // like Peer's, not planned; the user pastes their Fluid
+  // not planned; the user pastes their Fluid
   // address in Linq's app, so it passes the buy gate.
   "Linq": "paste",
   // Every external provider entry that stood here left
@@ -9276,10 +9226,11 @@ export const RAMP_ADDRESS_ENTRY = {
 // the fee law and disclosed in-sheet. Otherwise the route is
 // REMOVED and the side shows the honest empty state — the old
 // "Fluid earns nothing from it" fallback class is abolished.
-// Application in this plan: Mt Pelerin keeps its SELL side via (a)
-// (rfr=Fp3dGFX3 pays 25% of its fees); its buy side was CUT
-// 2026-12-03 (owner's decision, minimal-KYC standard — see the
-// plan note above RAMP_COUNTRY_PLAN). LocalCoinSwap's surviving
+// Application in this plan (history): Mt Pelerin kept its SELL
+// side via (a) (its referral paid 25% of its fees) after its buy
+// side was CUT 2026-12-03 — until the whole provider was CUT
+// 2026-12-09 (see the plan note above RAMP_COUNTRY_PLAN).
+// LocalCoinSwap's surviving
 // sell rows also qualify via (a) — its ambassador referral pays
 // 10% of platform fees in BTC — and only in the sanctioned
 // labelled-external-marketplace shape (external:true, plainly
@@ -9318,8 +9269,10 @@ export const RAMP_ADDRESS_ENTRY = {
 // comments below — LocalCoinSwap, Settu, Sendra and the
 // eighteen batch-2 rows — was REMOVED the same evening the
 // last of them shipped. The comments stand as history; the
-// plan itself now carries Mt Pelerin alone (plus the in-app
-// Peer rows rampRoutesFor appends). Corridors whose only
+// plan itself then carried Mt Pelerin alone (plus the in-app
+// rows rampRoutesFor appends) — and since the 2026-12-09 cut
+// removed Mt Pelerin too, the plan now carries no rows at all
+// and Linq (appended, NG-only) is the only ramp left. Corridors whose only
 // rows were external — NG, KE, GH, UG, TZ, ZM, PK, AR, CO,
 // AE — resolve to the honest empty state.
 // BUY CUT (2026-12-03, owner's decision ~17:14 WAT — minimal-KYC
@@ -9337,13 +9290,12 @@ export const RAMP_ADDRESS_ENTRY = {
 // buy route meeting the standard — GB, CA, NZ, SG, JP, HK,
 // ZA-buy, DK/SE/IS — until near-line replacements (DFX, Mykobo,
 // HardBlock, SettleRamp, Bare Bitcoin — all asked 2026-12-03)
-// prove out. The buy-only artefacts (mtpelerinBuyUrl, the buy
-// default note, the SWIFT buy addendum) stay in the module
-// unused by any route: sell still rides the same builder and
-// the referral, and deleting the builder would break the pinned
-// URL shapes a future re-add would need. A re-add needs the
-// owner to accept a provider that runs its own minimal buyer
-// check — never a silent un-cutting of these rows.
+// prove out. (SUPERSEDED 2026-12-09: the sell leg failed the
+// same standard — no number-only check exists on any Mt Pelerin
+// leg, so it could not be gated — and the whole provider was
+// cut: all 41 plan rows, the URL builders, the referral and the
+// notes are gone. A re-add needs a provider that runs its own
+// minimal check — never a silent un-cutting of these rows.)
 export const RAMP_COUNTRY_PLAN = {
   // NG: BUY has no qualifying route (its last route was removed
   // 2026-11-09 as a dead platform — see the REMOVED note above;
@@ -9471,9 +9423,7 @@ export const RAMP_COUNTRY_PLAN = {
   // directions, labelled EXTERNAL, queues behind Mt
   // Pelerin's badged lead on both sheets — no capture yet,
   // no badge (no measured price evidence). §16c3 pins it.
-  ZA: [
-    ["Mt Pelerin", { modes: ["sell"] }],
-  ],
+  ZA: [],
   // UG: BUY resolves empty (the LocalCoinSwap buy book was
   // junk / +19% to +29% over market on the 2026-11-10 live
   // check; Paycrest lists UGX but had zero provider quotes at
@@ -9530,19 +9480,9 @@ export const RAMP_COUNTRY_PLAN = {
   // honestly empty (Settu's only verified buy market is
   // Nigeria).
   ZM: [],
-  US: [
-    // Mt Pelerin EXCLUDES US persons, so it stays listed, flagged,
-    // for non-US users paying in USD — it can never lead or badge
-    // here. The corridor's two paying-nothing routes were removed
-    // under the capture gate (2026-11-09), so the US sheet
-    // otherwise resolves to the honest empty state on both sides.
-    // Sell-only since the 2026-12-03 Mt Pelerin buy cut (owner's
-    // decision, minimal-KYC standard): the buy half of this notice
-    // left with the buy row — the row below is the sell notice.
-    ["Mt Pelerin", { unavailable: true, modes: ["sell"], note: "Not available to US residents — if you're outside the US: sells start at CHF 50 (about $61) — or any amount if you hold a free personal Mt Pelerin IBAN · sell fee 0–1.3% by bank · no ID needed for bank transfers up to ~CHF 999/month" }],
-  ],
-  GB: [["Mt Pelerin", { modes: ["sell"] }]],
-  DE: [["Mt Pelerin", { modes: ["sell"] }]],
+  US: [],
+  GB: [],
+  DE: [],
   // IN, ID: their only route was removed under the capture
   // gate (2026-11-09) — both sides resolve to the honest
   // empty state until a capture-clean route exists.
@@ -9581,7 +9521,7 @@ export const RAMP_COUNTRY_PLAN = {
   // research_notes/fluid-lcs-size-correction-20261110/.
   PH: [],
   ID: [],
-  MX: [["Mt Pelerin", { modes: ["sell"] }]],
+  MX: [],
   // Corridor extensions (global ramp scout, 2026-11-09; approved
   // by the owner's standing rule the same day): the existing Mt
   // Pelerin referral preset extended beyond DE — the remaining
@@ -9600,38 +9540,38 @@ export const RAMP_COUNTRY_PLAN = {
   // caution alone (a supported fiat is not, by itself, a route);
   // the 2026-11-10 re-verification retired that caution — see
   // batch 2 below.
-  CA: [["Mt Pelerin", { modes: ["sell"] }]],
-  AU: [["Mt Pelerin", { modes: ["sell"] }]],
-  SG: [["Mt Pelerin", { modes: ["sell"] }]],
-  AT: [["Mt Pelerin", { modes: ["sell"] }]],
-  BE: [["Mt Pelerin", { modes: ["sell"] }]],
-  BG: [["Mt Pelerin", { modes: ["sell"] }]],
-  CY: [["Mt Pelerin", { modes: ["sell"] }]],
-  CZ: [["Mt Pelerin", { modes: ["sell"] }]],
-  DK: [["Mt Pelerin", { modes: ["sell"] }]],
-  EE: [["Mt Pelerin", { modes: ["sell"] }]],
-  ES: [["Mt Pelerin", { modes: ["sell"] }]],
-  FI: [["Mt Pelerin", { modes: ["sell"] }]],
-  FR: [["Mt Pelerin", { modes: ["sell"] }]],
-  GR: [["Mt Pelerin", { modes: ["sell"] }]],
-  HR: [["Mt Pelerin", { modes: ["sell"] }]],
-  HU: [["Mt Pelerin", { modes: ["sell"] }]],
-  IE: [["Mt Pelerin", { modes: ["sell"] }]],
-  IS: [["Mt Pelerin", { modes: ["sell"] }]],
-  IT: [["Mt Pelerin", { modes: ["sell"] }]],
-  LI: [["Mt Pelerin", { modes: ["sell"] }]],
-  LT: [["Mt Pelerin", { modes: ["sell"] }]],
-  LU: [["Mt Pelerin", { modes: ["sell"] }]],
-  LV: [["Mt Pelerin", { modes: ["sell"] }]],
-  MT: [["Mt Pelerin", { modes: ["sell"] }]],
-  NL: [["Mt Pelerin", { modes: ["sell"] }]],
-  NO: [["Mt Pelerin", { modes: ["sell"] }]],
-  PL: [["Mt Pelerin", { modes: ["sell"] }]],
-  PT: [["Mt Pelerin", { modes: ["sell"] }]],
-  RO: [["Mt Pelerin", { modes: ["sell"] }]],
-  SE: [["Mt Pelerin", { modes: ["sell"] }]],
-  SI: [["Mt Pelerin", { modes: ["sell"] }]],
-  SK: [["Mt Pelerin", { modes: ["sell"] }]],
+  CA: [],
+  AU: [],
+  SG: [],
+  AT: [],
+  BE: [],
+  BG: [],
+  CY: [],
+  CZ: [],
+  DK: [],
+  EE: [],
+  ES: [],
+  FI: [],
+  FR: [],
+  GR: [],
+  HR: [],
+  HU: [],
+  IE: [],
+  IS: [],
+  IT: [],
+  LI: [],
+  LT: [],
+  LU: [],
+  LV: [],
+  MT: [],
+  NL: [],
+  NO: [],
+  PL: [],
+  PT: [],
+  RO: [],
+  SE: [],
+  SI: [],
+  SK: [],
   // Corridor extensions batch 2 (global ramp coverage matrix,
   // 2026-11-10): the same Mt Pelerin referral preset extended
   // to CH, JP, HK and NZ, re-verified on the provider's own
@@ -9647,10 +9587,10 @@ export const RAMP_COUNTRY_PLAN = {
   // discipline identical to batch 1: the provider default note
   // only (buy leads on the CHF 1 start; sell leads on the free
   // personal-IBAN zero-minimum path).
-  CH: [["Mt Pelerin", { modes: ["sell"] }]],
-  JP: [["Mt Pelerin", { modes: ["sell"] }]],
-  HK: [["Mt Pelerin", { modes: ["sell"] }]],
-  NZ: [["Mt Pelerin", { modes: ["sell"] }]],
+  CH: [],
+  JP: [],
+  HK: [],
+  NZ: [],
   // LocalCoinSwap sell rows batch 2 + picker additions
   // (2026-11-10, after GH and batch 1): seven countries enter
   // the plan — and the picker — on their LocalCoinSwap SELL
@@ -9793,16 +9733,9 @@ export const RAMP_COUNTRY_PLAN = {
 // entry here contributes NO picker networks (fail closed): to
 // be listed, its support must be recorded here first.
 // Sources, per provider:
-// - Mt Pelerin: the per-asset network lists published on the
-//   provider's own asset pages (the USDC bridge routes; the
-//   USDT delivery table), fetched 2026-11-30. Sonic and Tempo
-//   appear in those lists but are not Fluid chains, so they
-//   never surface. The fiat gate stays MTPELERIN_FIATS and the
-//   corridor gate stays the plan (a row names the provider
-//   for that country).
-// - Peer (ZKP2P): Base only, USDC only — its escrow lives on
-//   Base (PEER_BASE_USDC); its corridors are fiat-defined
-//   (PEER_SELL_CORRIDORS: USD / EUR / GBP).
+// - Mt Pelerin and Peer (ZKP2P) stood here until the 2026-12-09
+//   cut removed both providers in full (see the plan history
+//   and the Peer section note).
 // - Linq: Nigeria only (the API is NGN-only; Fluid's business
 //   account + funded order proven 2026-11-27/28). BUY (the B2B
 //   onramp) is Stellar-only by the provider's own docs — XLM
@@ -9818,13 +9751,9 @@ export const RAMP_COUNTRY_PLAN = {
 //   Settu/Sendra order; the Lubrica provider module is its
 //   capture path.
 export const RAMP_PROVIDER_SUPPORT = {
-  "Mt Pelerin": {
-    networks: {
-      USDC: ["arbitrum", "avalanche", "base", "bsc", "celo", "ethereum", "gnosis", "optimism", "polygon", "zksync"],
-      USDT: ["arbitrum", "bsc", "celo", "ethereum", "gnosis", "optimism", "polygon", "rootstock", "tezos"],
-    },
-  },
-  Peer: { networks: { USDC: ["base"] } },
+  // Mt Pelerin and Peer entries REMOVED 2026-12-09 (owner's cut
+  // ruling — both providers are cut in full; Linq is the only
+  // surviving ramp provider).
   Linq: {
     countries: ["NG"],
     networks: {
@@ -9867,7 +9796,6 @@ export function rampLinqCoins(mode, networkKey) {
  *  the same fiats). A provider with no per-chain data in
  *  RAMP_PROVIDER_SUPPORT stays corridor-wide, as before. */
 function rampProviderServesChain(name, country, networkKey, asset) {
-  if (name === "Mt Pelerin" && !MTPELERIN_FIATS.includes(country.fiat)) return false;
   const sup = RAMP_PROVIDER_SUPPORT[name];
   if (!sup || !sup.networks) return true;
   return (sup.networks[asset] || []).includes(networkKey);
@@ -9876,19 +9804,16 @@ function rampProviderServesChain(name, country, networkKey, asset) {
  *  { name, networks: { asset: [chainKey] } } — plan rows first
  *  (skipping unavailable-flagged rows: a corridor notice is
  *  not a chain offer), then the appended corridor providers
- *  (Peer by fiat, Linq by country). Mode-shaped providers
+ *  (Linq by country — Peer's fiat push left in the 2026-12-09
+ *  cut). Mode-shaped providers
  *  (Linq) expose only the requested mode's table. */
 function rampServingProviders(country, mode) {
   const out = [];
   for (const [name, opts] of (RAMP_COUNTRY_PLAN[country.code] || [])) {
     if (opts.unavailable) continue;
     if (Array.isArray(opts.modes) && !opts.modes.includes(mode)) continue;
-    if (name === "Mt Pelerin" && !MTPELERIN_FIATS.includes(country.fiat)) continue;
     const sup = RAMP_PROVIDER_SUPPORT[name];
     if (sup && sup.networks) out.push({ name, networks: sup.networks });
-  }
-  if (peerReferralConfigured() && peerSellCorridor(country.fiat)) {
-    out.push({ name: "Peer", networks: RAMP_PROVIDER_SUPPORT.Peer.networks });
   }
   if (RAMP_PROVIDER_SUPPORT.Linq.countries.includes(country.code)) {
     // Linq's table is recorded chain-first ({ chain: [coins] },
@@ -9987,14 +9912,9 @@ export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", ass
     if (!opts.unavailable && !rampProviderServesChain(name, c, networkKey, asset)) {
       continue;
     }
-    if (name === "Mt Pelerin") {
-      url = mode === "buy" ? mtpelerinBuyUrl(asset, c.fiat) : mtpelerinSellUrl(asset, c.fiat);
-      if (!url) continue;
-    } else {
-      const links = RAMP_STATIC_LINKS[name];
-      if (!links) continue;
-      url = mode === "buy" ? links.buy : links.sell;
-    }
+    const links = RAMP_STATIC_LINKS[name];
+    if (!links) continue;
+    url = mode === "buy" ? links.buy : links.sell;
     // Note assembly: a row override wins (and may itself be a
     // per-mode { buy, sell } object — the US row is, audit
     // §1.11); otherwise the provider default, which may be
@@ -10006,7 +9926,6 @@ export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", ass
       const dflt = RAMP_DEFAULT_NOTES[name];
       note = (dflt && typeof dflt === "object") ? (dflt[mode] || "") : (dflt || "");
     }
-    if (opts.swift && name === "Mt Pelerin" && mode === "buy") note = `${note} · ${RAMP_SWIFT_BUY_NOTE}`;
     routes.push({
       name,
       // A plan row flagged unavailable (QA F8: Mt Pelerin in the US
@@ -10027,44 +9946,21 @@ export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", ass
       rank: routes.length,
     });
   }
-  // Peer (ZKP2P) rows (Peer launch, 2026-11-16): an in-app route,
-  // not a link — url stays null and the sheet opens the Peer flow
-  // on the row's `peer` marker. Corridors are fiat-defined (USD /
-  // EUR / GBP, Peer's covered launch corridors; see the Peer
-  // section below). The row exists only while the referral
-  // constant is well-formed — fail closed: no capture configured,
-  // no route shown. Sell leads its sheet and carries CHEAPEST on
-  // the pinned badge rule: Class 1 (completes inside Fluid), 0.00%
-  // spread, and it completes at the corridor's $1 small-ticket
-  // size, which no other row on these sheets does. Buy carries no
-  // badge: its sheet surfaces the live book and completes no trade
-  // in-app yet (PEER_BUY_NOTE states why, on the row itself).
-  // Peer serves Base + USDC only (RAMP_PROVIDER_SUPPORT.Peer):
-  // its row is assembled only for that (network, asset).
-  if (peerReferralConfigured() && peerSellCorridor(c.fiat) && networkKey === "base" && asset === "USDC") {
-    const peerRow = mode === "sell"
-      ? { name: "Peer", url: null, note: peerSellCorridor(c.fiat).note, badge: true, external: false, unavailable: false, addressEntry: "paste", pasteAddress: false, peer: "sell" }
-      : { name: "Peer", url: null, note: PEER_BUY_NOTE, badge: false, external: false, unavailable: false, addressEntry: "paste", pasteAddress: false, peer: "buy" };
-    // Sell: Peer leads (it is the badged route). Buy: the book
-    // row completes no trade, so a badged completable route
-    // keeps the lead where one exists (the badge invariant: the
-    // badged route leads its sheet); where none does (the US
-    // sheet, whose only other row is unavailable-flagged), the
-    // Peer row leads.
-    if (mode === "buy" && routes.some(r => r.badge)) routes.push(peerRow);
-    else routes.unshift(peerRow);
-    routes.forEach((r, i) => { r.rank = i; });
-  }
+  // Peer (ZKP2P) rows REMOVED 2026-12-09 (owner's cut ruling):
+  // both Peer legs failed the minimal-KYC standard (buy: no taker
+  // attribution, no buyer identity check; sell: the protocol
+  // verifies payments, never identities, and is not gatable) —
+  // no Peer row is ever assembled.
   // Linq rows (provider-driven picker build, 2026-11-30):
-  // Nigeria only, appended like Peer's — the plan stays
-  // Mt Pelerin-only and the static-links table stays empty.
+  // Nigeria only, appended programmatically — the plan itself
+  // carries no rows since the 2026-12-09 cuts and the
+  // static-links table stays empty.
   // Support is RAMP_PROVIDER_SUPPORT.Linq (the provider's own
   // published tables): BUY is Stellar-only (XLM or USDC on
   // Stellar); SELL takes deposits on eight chains. The row
-  // links to Linq's own app (the Mt Pelerin shape — the user
-  // completes the trade with the provider, pasting their
-  // Fluid address); the in-app API flow is the Lubrica
-  // provider module's work.
+  // links to Linq's own app (the user completes the trade with
+  // the provider, pasting their Fluid address); the in-app API
+  // flow is the Lubrica provider module's work.
   if (RAMP_PROVIDER_SUPPORT.Linq.countries.includes(c.code)) {
     const coins = rampLinqCoins(mode, networkKey);
     if (coins && coins.includes(asset)) {
@@ -10081,444 +9977,19 @@ export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", ass
       });
     }
   }
-  return { country: c, routes, mtpUnavailable: !MTPELERIN_FIATS.includes(c.fiat) };
+  return { country: c, routes };
 }
 
-/* ================= Peer (ZKP2P) — sell in-app, buy book (2026-11-16) =================
- * Peer's cash-out protocol (peer.xyz / ZKP2P): the seller's USDC
- * waits in Peer's on-chain escrow on Base; a buyer pays the
- * seller's handle in their own payment app and proves the payment
- * (zkTLS/TEE proof), and the escrow releases. No Peer account, no
- * signup, no KYC for the Fluid user; Fluid never touches the fiat.
- *
- * Capture (UNIVERSAL CAPTURE law): the client is constructed
- * with PEER_REFERRAL_CODE, and the SDK stamps every prepared
- * transaction with the ERC-8021 markers `peer-cash` then
- * `peer-ref-<CODE>`; when a deposit carrying the marker fills,
- * Curator pays the code owner 50 bps. The constant is Ethuram's
- * own Peer referral code (one-time signup, 2026-11-15). If the
- * constant is ever absent or malformed the route hides (fail
- * closed), and peerAttributionCheck refuses to broadcast a
- * prepared plan whose markers are missing — a sale that would
- * earn Fluid nothing is never sent.
- *
- * Floors (owner launch policy, 2026-11-16): sell minimum is the
- * SDK's recommended 1 USDC (the protocol hard floor is $0.01);
- * buy is a $1 product floor — the buy sheet surfaces the live
- * book, $1 offers wherever the book has them and the real
- * smallest offer where it doesn't, never a faked $1 fill.
- * Corridors at launch: USD / EUR / GBP — Peer's covered corridors
- * with measured books (2026-11-15). Nigeria is NOT on Peer (no
- * NGN in the production catalog, no book), so NG rows are
- * untouched. Prep evidence: research_notes/fluid-peer-prep-20261115/.
+/* ================= Peer (ZKP2P) — REMOVED IN FULL (2026-12-09, owner's cut ruling) =================
+ * The entire Peer integration (sell flow, buy book, Cash SDK
+ * loader, escrow order reads) is gone: the buy leg failed the
+ * minimal-KYC standard (no taker attribution, no buyer identity
+ * check) and the sell leg is not gatable (the protocol verifies
+ * payments, never identities — and fails the speed bar
+ * independently). src/peer.js and the peer.chunk.js build entries
+ * left with it; the @zkp2p/cash dependency remains in package.json
+ * unused. Linq (NG buy + gated NG sell) is the only ramp left.
  */
-export const PEER_REFERRAL_CODE = "IHCLL9";
-export const PEER_BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-export const PEER_MIN_SELL_USDC = 0.5; // product floor (owner
-// ruling 2026-11-16 ~14:40 WAT: $1 is too high for sell). The
-// protocol hard floor is 0.01 USDC; Peer's 1 USDC is only a
-// fill-reliability recommendation — sub-$1 sells ship with
-// honest wait copy, never a hard block at $1.
-export const PEER_INDEXER_URL = "https://indexer.zkp2p.xyz/v1/graphql";
-export const PEER_FIAT_SYMBOLS = { USD: "$", EUR: "€", GBP: "£" };
-
-/** The referral constant is well-formed (six alphanumerics, the
- *  shape Peer's codes take). Anything else hides the route. */
-export function peerReferralConfigured(code = PEER_REFERRAL_CODE) {
-  return typeof code === "string" && /^[A-Za-z0-9]{6}$/.test(code.trim());
-}
-
-export const PEER_SELL_CORRIDORS = {
-  USD: { currency: "USD", lead: ["venmo", "cashapp", "zelle", "xmoney"], note: "Sell USDC on Base at the live market rate — no spread — paid to your Venmo, Cash App, Zelle or X Money · minimum 0.50 USDC · sells under $1 can wait longer for a taker until Fluid's own desk is live to take them · a Peer buyer pays your handle directly: Zelle lands in your bank account, the others land in the app · your USDC waits in Peer's escrow contract and you can withdraw it back at any time until a buyer pays · Fluid earns 50 bps, paid by Peer — it costs you nothing extra" },
-  EUR: { currency: "EUR", lead: ["revolut", "wise"], note: "Sell USDC on Base at the live market rate — no spread — paid to your Revolut or Wise · minimum 0.50 USDC · sells under $1 can wait longer for a taker until Fluid's own desk is live to take them · a Peer buyer pays your handle directly · your USDC waits in Peer's escrow contract and you can withdraw it back at any time until a buyer pays · Fluid earns 50 bps, paid by Peer — it costs you nothing extra" },
-  GBP: { currency: "GBP", lead: ["revolut", "wise", "monzo"], note: "Sell USDC on Base at the live market rate — no spread — paid to your Revolut, Wise or Monzo · minimum 0.50 USDC · sells under $1 can wait longer for a taker until Fluid's own desk is live to take them · a Peer buyer pays your handle directly · your USDC waits in Peer's escrow contract and you can withdraw it back at any time until a buyer pays · Fluid earns 50 bps, paid by Peer — it costs you nothing extra" },
-};
-export function peerSellCorridor(fiat) { return PEER_SELL_CORRIDORS[fiat] || null; }
-
-export const PEER_BUY_NOTE = "Live Peer order book, shown inside Fluid — sellers offer USDC on Base at market rates and Fluid's floor is $1: $1 offers are shown wherever the book has them, and where it doesn't, the smallest real offer is shown as it is · completing a Peer buy today needs Peer's browser extension for the payment proof, which can't run inside Fluid — so this sheet shows the book only: it takes no money and places no order";
-
-export const PEER_PLATFORM_NAMES = { venmo: "Venmo", cashapp: "Cash App", zelle: "Zelle", xmoney: "X Money", paypal: "PayPal", revolut: "Revolut", wise: "Wise", monzo: "Monzo", chime: "Chime", alipay: "Alipay", upi: "UPI" };
-export function peerPlatformName(id) {
-  if (PEER_PLATFORM_NAMES[id]) return PEER_PLATFORM_NAMES[id];
-  const s = String(id || "");
-  return s ? s[0].toUpperCase() + s.slice(1) : "";
-}
-
-/** "12.5" → 12500000n; null for anything that isn't a clean
- *  USDC amount (max 6 dp). */
-export function peerUsdcToRaw(text) {
-  const t = String(text ?? "").trim();
-  if (!/^\d+(\.\d{1,6})?$/.test(t)) return null;
-  const [w, f = ""] = t.split(".");
-  return BigInt(w) * 1000000n + BigInt((f + "000000").slice(0, 6));
-}
-/** Raw base units → trimmed human string ("12500000" → "12.5"). */
-export function peerRawToUsdc(raw) {
-  const v = BigInt(raw);
-  const w = v / 1000000n, f = (v % 1000000n).toString().padStart(6, "0").replace(/0+$/, "");
-  return f ? `${w}.${f}` : `${w}`;
-}
-
-/** The §2.11 promotion gate's pair lookup: exact `platform:CUR`
- *  first, then the platform's multi-currency sets containing the
- *  currency (largest fill count wins). Null when the pair has no
- *  measured stats — the sheet then shows no fill-time line rather
- *  than an invented one. */
-export function peerPairFillStats(stats, platform, currency) {
-  if (!stats || typeof stats !== "object") return null;
-  const exact = stats[`${platform}:${currency}`];
-  if (exact && Number.isFinite(exact.fills)) return { fills: exact.fills, medianFillSeconds: exact.medianFillSeconds };
-  let best = null;
-  for (const [k, v] of Object.entries(stats)) {
-    const [p, curs] = k.split(":");
-    if (p !== platform || !curs || !v || !Number.isFinite(v.fills)) continue;
-    if (curs.split("+").includes(currency) && (!best || v.fills > best.fills)) best = { fills: v.fills, medianFillSeconds: v.medianFillSeconds };
-  }
-  return best;
-}
-export function peerFillSecondsLabel(sec) {
-  if (!Number.isFinite(sec) || sec <= 0) return null;
-  if (sec < 90) return "about a minute";
-  if (sec < 3600) return `about ${Math.round(sec / 60)} minutes`;
-  if (sec < 86400) { const h = sec / 3600; return h < 2 ? "about an hour" : `about ${Math.round(h)} hours`; }
-  const d = Math.round((sec / 86400) * 2) / 2;
-  return d <= 1 ? "about a day" : `about ${d} days`;
-}
-/** The fill-time line for one platform:currency pair, with the
- *  gate verdicts the sheet needs: `gated` = passes the §2.11
- *  promotion gate (fills ≥ 10 AND median ≤ 48h); `slow` = median
- *  over 24h (the Venmo shape — labelled, never hidden). */
-export function peerFillTimeLine(stats, platform, currency) {
-  const s = peerPairFillStats(stats, platform, currency);
-  if (!s || !Number.isFinite(s.medianFillSeconds) || s.medianFillSeconds <= 0) return null;
-  const label = peerFillSecondsLabel(s.medianFillSeconds);
-  if (!label) return null;
-  return {
-    fills: s.fills, medianFillSeconds: s.medianFillSeconds,
-    gated: s.fills >= 10 && s.medianFillSeconds <= 48 * 3600,
-    slow: s.medianFillSeconds > 24 * 3600,
-    line: `Buyers took orders like this in ${label} over the last 30 days — an average, not a promise`,
-  };
-}
-
-/** Corridor platforms from a live capabilities() payload: the
- *  corridor's lead platforms first (in corridor order), then any
- *  other platform the catalog offers for the currency. Each entry
- *  carries the catalog's own payee hint and its
- *  identity-attestation flag (platforms that need an
- *  already-registered handle). */
-export function peerPlatformsForCurrency(caps, currency) {
-  const corridor = peerSellCorridor(currency);
-  if (!caps || !Array.isArray(caps.platforms) || !corridor) return [];
-  const usable = caps.platforms.filter(p => p && Array.isArray(p.currencies) && p.currencies.includes(currency));
-  const byId = new Map(usable.map(p => [p.platform, p]));
-  const out = [];
-  for (const id of corridor.lead) { const p = byId.get(id); if (p) { out.push(p); byId.delete(id); } }
-  for (const p of byId.values()) out.push(p);
-  return out;
-}
-
-const peerAsciiHex = (s) => [...s].map(ch => ch.charCodeAt(0).toString(16).padStart(2, "0")).join("");
-/** Capture guard, run on EVERY prepared plan before Fluid signs
- *  anything: each transaction's calldata must carry exactly one
- *  `peer-ref-<CODE>` ERC-8021 marker, preceded by the `peer-cash`
- *  marker. A plan that fails is refused, never broadcast — the
- *  route exists to earn the 50 bps, and a silent marker drop by
- *  an SDK update must fail loud here, not at payout time. */
-export function peerAttributionCheck(txs, code = PEER_REFERRAL_CODE) {
-  if (!peerReferralConfigured(code)) return { ok: false, reason: "the referral code is missing or malformed" };
-  if (!Array.isArray(txs) || txs.length === 0) return { ok: false, reason: "no transactions were prepared" };
-  const cashHex = peerAsciiHex("peer-cash"), refHex = peerAsciiHex("peer-ref-" + code.trim());
-  for (const tx of txs) {
-    const data = String((tx && tx.data) || "").toLowerCase();
-    const refCount = data.split(refHex).length - 1;
-    const cashCount = data.split(cashHex).length - 1;
-    if (refCount !== 1) return { ok: false, reason: `a prepared transaction carries ${refCount} referral markers (exactly one expected)` };
-    if (cashCount < 1) return { ok: false, reason: "a prepared transaction is missing the peer-cash marker" };
-    if (data.indexOf(cashHex) > data.indexOf(refHex)) return { ok: false, reason: "the referral marker precedes the peer-cash marker" };
-  }
-  return { ok: true };
-}
-
-/** Plain-language copy for every Peer failure the sheet can hit.
- *  SDK error codes map to their honest sentence; a raw SDK error
- *  string never reaches the user. */
-export function peerErrorCopy(err) {
-  const code = (err && (err.code || (err.cause && err.cause.code))) || "";
-  switch (code) {
-    case "AMOUNT_BELOW_MINIMUM": return "Peer cash-outs start at 0.50 USDC — increase the amount.";
-    case "PAYEE_VERIFICATION_REQUIRED": return "Peer can't take a new handle for this app yet — use a handle you've already registered with Peer, or pick another app.";
-    case "PAYEE_REGISTRATION_FAILED": return "Peer couldn't register that handle — check it matches your handle on that app exactly, then try again.";
-    case "INVALID_REFERRAL_CODE": return "Peer's referral setup isn't available right now — the route is paused rather than run without it.";
-    case "ORDER_NOT_FOUND": case "INDEXER_LAG": return "Peer is still indexing this order — give it a few seconds and refresh.";
-    case "INDEXER_UNAVAILABLE": return "Peer's order index isn't answering right now — try again in a moment.";
-    case "INSUFFICIENT_TOKEN_BALANCE": return "Your Base USDC balance is below the amount entered.";
-    case "ACTIVE_INTENT_BLOCKS_WITHDRAWAL": return "A buyer is mid-payment on this order — withdrawal opens again once their window closes.";
-    case "NOTHING_TO_WITHDRAW": return "There's nothing left to withdraw on this order.";
-    case "ATTRIBUTION_MISSING": return "Fluid stopped before sending: the prepared transactions were missing Fluid's referral marker, so this sale would have earned nothing. Nothing was sent.";
-    case "UNSUPPORTED_PLATFORM": case "UNSUPPORTED_PLATFORM_CURRENCY": return "Peer doesn't offer that app for this currency — pick another app.";
-    default: break;
-  }
-  const msg = String((err && err.message) || "");
-  if (/user rejected|user denied|ACTION_REJECTED/i.test(msg)) return "You cancelled the signature — nothing was sent.";
-  return "Something went wrong with Peer just now — nothing more was sent. Try again in a moment.";
-}
-
-export const PEER_ORDER_STATE_COPY = {
-  "awaiting-buyer": "Waiting for a buyer — your USDC sits in Peer's escrow contract, and you can withdraw it back at any time.",
-  "matched": "A buyer has taken your order and is sending the payment to your handle.",
-  "delivering": "The payment is being proven and the escrow is releasing your USDC to the buyer.",
-  "delivered": "Delivered — the buyer paid, the proof checked out, and the escrow released your USDC.",
-  "returned": "Closed with no completed payment — withdraw whatever remains back to your wallet.",
-};
-
-let peerClientCache = null;
-/** The production Peer Cash client (chunk-loaded, referral
- *  configured). A clientOverride is the test seam — unit pins
- *  drive the prepare/send paths against a stubbed client with
- *  the same surface. Construction fails closed on a malformed
- *  referral constant: no client, no route. */
-export async function peerCashClient(clientOverride) {
-  if (clientOverride) return clientOverride;
-  if (!peerReferralConfigured()) { const e = new Error("Peer's referral code is not configured."); e.code = "INVALID_REFERRAL_CODE"; throw e; }
-  const mod = await loadPeerSdk();
-  if (!peerClientCache) {
-    peerClientCache = mod.createCashClient({ environment: "production", referralCode: PEER_REFERRAL_CODE, rpcUrl: NETWORKS.base.rpc });
-  }
-  return peerClientCache;
-}
-export async function peerCapabilities(clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  return c.capabilities();
-}
-export async function peerFillStats(clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  return c.fillStats();
-}
-/** Oracle estimate for a cash-out (no payee, no side effects).
- *  The rate binds at the moment a buyer signals — the sheet
- *  renders it with the ≈ binding note, never as a locked quote. */
-export async function peerEstimate({ amountRaw, currency, platform }, clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  return c.estimate({ amount: BigInt(amountRaw), currency, platform }, { includeEta: false });
-}
-
-/** Prepare a cash-out WITHOUT signing: the SDK registers the
- *  payee with the Curator (a new handle on an
- *  identity-attestation platform throws PAYEE_VERIFICATION_REQUIRED
- *  here — before any transaction exists) and returns the unsigned
- *  plan [approve, createDeposit]. The plan is attribution-checked
- *  before it is handed back; a marker-less plan throws
- *  ATTRIBUTION_MISSING and nothing is ever signed from it. */
-export async function peerPrepareSell({ amountRaw, currency, platform, payee }, clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  const prep = await c.prepare({ amount: BigInt(amountRaw), receive: { platform, currency, payee } });
-  const check = peerAttributionCheck(prep.txs);
-  if (!check.ok) { const e = new Error("Prepared Peer transactions failed the attribution check: " + check.reason); e.code = "ATTRIBUTION_MISSING"; throw e; }
-  return prep;
-}
-
-/** Send prepared Peer transactions with Fluid's own signer, in
- *  order, each confirmed before the next (the CCTP discipline:
- *  populate → sign → hash → broadcast → wait; a broadcast the
- *  network provably never saw is the only retryable failure, and
- *  it is not retried here — the caller surfaces it). */
-export async function peerSendPrepared(wallet, txs) {
-  const signer = wallet.connect(providerFor("base"));
-  const out = [];
-  for (const tx of txs) {
-    const populated = await signer.populateTransaction({ to: tx.to, data: tx.data, value: BigInt(tx.value ?? 0), chainId: 8453 });
-    const signed = await signer.signTransaction(populated);
-    const hash = ethers.keccak256(signed);
-    try { await signer.provider.broadcastTransaction(signed); }
-    catch (e) {
-      let known = false;
-      try { known = !!(await signer.provider.getTransaction(hash)); } catch { /* unknown is the answer we need */ }
-      if (!known) throw e;
-    }
-    const receipt = await signer.provider.waitForTransaction(hash).catch(() => null);
-    if (!receipt || Number(receipt.status) !== 1) throw new Error("A Peer transaction failed on-chain — check your Base balances and try again.");
-    out.push({ hash, receipt });
-  }
-  return out;
-}
-
-/** An ethers receipt → the viem-shaped receipt
- *  finalizePreparedCashout parses for the deposit event. */
-export function peerViemReceipt(hash, ethersReceipt) {
-  return {
-    transactionHash: hash,
-    status: Number(ethersReceipt.status) === 1 ? "success" : "reverted",
-    logs: (ethersReceipt.logs || []).map(l => ({
-      address: l.address,
-      topics: [...(l.topics || [])],
-      data: l.data,
-      blockHash: l.blockHash,
-      blockNumber: BigInt(l.blockNumber),
-      logIndex: l.index ?? l.logIndex ?? 0,
-      transactionHash: l.transactionHash || hash,
-      transactionIndex: l.transactionIndex ?? 0,
-      removed: false,
-    })),
-  };
-}
-
-/** The full sell execution: prepare → attribution check → Fluid
- *  signs each step → finalize from the createDeposit receipt →
- *  persistable depositId → any restricted-leg access-policy
- *  follow-ups the prepare flagged (Peer Pay merchant-group
- *  policy; without it those buyers must stake, with it they
- *  skip staking — the deposit works either way, so a policy
- *  failure is reported in the result, never fatal to the order). */
-export async function peerExecuteSell(wallet, { amountRaw, currency, platform, payee }, clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  const prep = await peerPrepareSell({ amountRaw, currency, platform, payee }, c);
-  const depIdx = prep.steps.findIndex(s => s && s.kind === "createDeposit");
-  const sent = await peerSendPrepared(wallet, prep.txs);
-  const depSent = sent[depIdx >= 0 ? depIdx : sent.length - 1];
-  const result = c.finalizePreparedCashout(peerViemReceipt(depSent.hash, depSent.receipt));
-  const policyHashes = [];
-  let policyError = null;
-  if (prep.accessPolicyRequired && Array.isArray(prep.accessPolicyPaymentMethods)) {
-    for (const method of prep.accessPolicyPaymentMethods) {
-      try {
-        const ptx = c.prepareAccessPolicy(result.depositId, method);
-        const ps = await peerSendPrepared(wallet, [ptx]);
-        policyHashes.push(ps[0].hash);
-      } catch (e) { policyError = e; break; }
-    }
-  }
-  return { depositId: result.depositId, txHash: depSent.hash, order: result.order, policyHashes, policyError };
-}
-
-/** Withdraw (full close when amountRaw is null, partial
- *  otherwise) through the unsigned prepare path, attribution
- *  checked like every Peer plan. */
-export async function peerExecuteWithdraw(wallet, depositId, amountRaw, clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  const prep = await c.prepareWithdraw(depositId, amountRaw != null ? { amount: BigInt(amountRaw) } : {});
-  const check = peerAttributionCheck(prep.txs);
-  if (!check.ok) { const e = new Error("Prepared Peer withdrawal failed the attribution check: " + check.reason); e.code = "ATTRIBUTION_MISSING"; throw e; }
-  const sent = await peerSendPrepared(wallet, prep.txs);
-  return { txHashes: sent.map(s => s.hash) };
-}
-/** Top up a live order (same payee, same market rate) through
- *  the unsigned prepare path. */
-export async function peerExecuteTopUp(wallet, depositId, amountRaw, clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  const prep = await c.prepareTopUp(depositId, BigInt(amountRaw));
-  const check = peerAttributionCheck(prep.txs);
-  if (!check.ok) { const e = new Error("Prepared Peer top-up failed the attribution check: " + check.reason); e.code = "ATTRIBUTION_MISSING"; throw e; }
-  const sent = await peerSendPrepared(wallet, prep.txs);
-  return { txHashes: sent.map(s => s.hash) };
-}
-
-export async function peerOrder(depositId, clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  return c.order(depositId);
-}
-export async function peerOrders(owner, clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  return c.orders(owner, { limit: 25 });
-}
-export async function peerBuyerProfile(address, clientOverride) {
-  const c = await peerCashClient(clientOverride);
-  return c.buyer(address);
-}
-
-/** The sheet's Base balances, read fresh on Base itself (the
- *  home list may be showing another network): USDC available to
- *  sell, and the ETH that pays the network fees. */
-export async function peerBaseBalances(wallet) {
-  return withEvmProvider("base", async (provider) => {
-    const usdc = new ethers.Contract(PEER_BASE_USDC, ERC20_ABI, provider);
-    const [usdcRaw, ethRaw] = await Promise.all([usdc.balanceOf(wallet.address), provider.getBalance(wallet.address)]);
-    return { usdcRaw: usdcRaw.toString(), ethRaw: ethRaw.toString() };
-  });
-}
-
-/* ---------- Peer BUY book (read-only, public indexer) ----------
- * The buy side's honest surface: Peer's live order book from its
- * public indexer (the same read the 2026-11-15 prep measured).
- * A deposit counts as a live offer for a currency when it is
- * accepting intents, still holds at least its own minimum, and a
- * MethodCurrency row prices it in that currency. Rates are the
- * deposits' own conversion rates (fiat per USDC, 1e18-scaled) —
- * hostile remote data: non-finite or non-positive values are
- * dropped, never displayed. */
-export function peerCurrencyHash(currency) {
-  return ethers.keccak256(ethers.toUtf8Bytes(String(currency || "").toUpperCase()));
-}
-export function parsePeerBook(deposits, methodCurrencies, currency) {
-  const hash = peerCurrencyHash(currency).toLowerCase();
-  const mcByDep = new Map();
-  for (const mc of methodCurrencies || []) {
-    if (!mc || String(mc.currencyCode || "").toLowerCase() !== hash) continue;
-    if (!mcByDep.has(mc.depositId)) mcByDep.set(mc.depositId, mc);
-  }
-  const offers = [];
-  for (const d of deposits || []) {
-    if (!d || d.acceptingIntents !== true) continue;
-    const mc = mcByDep.get(d.id);
-    if (!mc) continue;
-    const min = Number(d.intentAmountMin) / 1e6, max = Number(d.intentAmountMax) / 1e6, rem = Number(d.remainingDeposits) / 1e6;
-    const rate = Number(mc.conversionRate ?? mc.effectiveOracleRate ?? mc.oracleRate) / 1e18;
-    if (![min, max, rem, rate].every(Number.isFinite) || rate <= 0 || rem <= 0 || rem < Math.max(min, 0.000001)) continue;
-    offers.push({ minUsdc: min, maxUsdc: max, remainingUsdc: rem, rate });
-  }
-  offers.sort((a, b) => a.rate - b.rate);
-  const fillable = offers.filter(o => o.minUsdc <= PEER_MIN_SELL_USDC);
-  return {
-    currency,
-    offers: offers.slice(0, 8),
-    offerCount: offers.length,
-    fillable1Count: fillable.length,
-    fillable1Usdc: fillable.reduce((s, o) => s + o.remainingUsdc, 0),
-    smallestMinUsdc: offers.length ? Math.min(...offers.map(o => o.minUsdc)) : null,
-    totalRemainingUsdc: offers.reduce((s, o) => s + o.remainingUsdc, 0),
-  };
-}
-/** The floor-policy line for the buy sheet, from a parsed book:
- *  the $1 floor is stated as LIVE only when the book actually
- *  holds $1-fillable offers; otherwise the real smallest offer
- *  is named. Never rounds a $5 book down to a $1 claim. */
-export function peerBookFloorLine(book) {
-  if (!book || !book.offerCount) return "No live offers on Peer's book for this currency right now.";
-  if (book.fillable1Count > 0) return `${book.fillable1Count} live offer${book.fillable1Count === 1 ? "" : "s"} take orders from $1 right now — Fluid's $1 floor is live on this book.`;
-  const sym = PEER_FIAT_SYMBOLS[book.currency] || "";
-  const smallest = book.offers && book.offers.length ? Math.min(...book.offers.map(o => o.minUsdc * o.rate)) : null;
-  return `No $1 offers on the book right now — the smallest live offer starts at about ${sym}${smallest != null ? (Math.round(smallest * 100) / 100) : "?"} of fiat. Fluid's floor stays $1: the moment a $1 offer exists, it shows here.`;
-}
-export async function fetchPeerBuyBook(currency, fetchImpl) {
-  const doFetch = fetchImpl || fetch;
-  const gql = async (query, variables) => {
-    const r = await doFetch(PEER_INDEXER_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ query, variables }),
-      signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined,
-    });
-    const j = await r.json();
-    if (!j || j.errors || !j.data) throw new Error("Peer's book didn't answer cleanly.");
-    return j.data;
-  };
-  // The book's smallest-minimum deposits first (500 is far past
-  // the measured $1-fillable counts: USD 152, EUR 24, GBP 17).
-  const depData = await gql(
-    `query ($limit: Int) { Deposit(where: {chainId: {_eq: 8453}, acceptingIntents: {_eq: true}}, order_by: {intentAmountMin: asc}, limit: $limit) { id depositId escrowAddress remainingDeposits intentAmountMin intentAmountMax acceptingIntents timestamp } }`,
-    { limit: 500 });
-  const deposits = depData.Deposit || [];
-  const ids = deposits.map(d => d.id);
-  const mcs = [];
-  for (let i = 0; i < ids.length; i += 200) {
-    const batch = ids.slice(i, i + 200);
-    const mcData = await gql(
-      `query ($ids: [String!]) { MethodCurrency(where: {depositId: {_in: $ids}}) { depositId currencyCode conversionRate oracleRate effectiveOracleRate spreadBps } }`,
-      { ids: batch });
-    mcs.push(...(mcData.MethodCurrency || []));
-  }
-  return { ...parsePeerBook(deposits, mcs, currency), asOf: Date.now(), capped: deposits.length >= 500 };
-}
 
 /* ================= A form-style ramp provider — REMOVED IN FULL (2026-11-16, owner's order) =================
  * A merchant-API form route for one provider shipped on

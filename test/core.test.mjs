@@ -2,7 +2,7 @@
 import assert from "node:assert";
 import { readFileSync, statSync, readdirSync } from "node:fs";
 import { FetchRequest, FetchResponse } from "ethers";
-import { createVault, importVault, unlockVault, classifyKeyExposure, parseEsploraExposure, parseBlockcypherExposure, getBitcoinExposure, mtpelerinBuyUrl, mtpelerinSellUrl, MTPELERIN_FIATS, MTPELERIN_REFERRAL_CODE, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, buildNameEntry, findNameForAddresses, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
+import { createVault, importVault, unlockVault, classifyKeyExposure, parseEsploraExposure, parseBlockcypherExposure, getBitcoinExposure, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, buildNameEntry, findNameForAddresses, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
 import { parseAcrossQuote, acrossSupportsPair, buildAcrossQuoteParams, checkAcrossDepositBounds, acrossExecutableSteps, acrossQuoteArgs, ACROSS_HANDLERS, ACROSS_MESSAGE_ADAPTERS, ACROSS_APP_FEE_RECIPIENT, ACROSS_CHAIN_IDS, ACROSS_SPOKE_POOLS } from "../src/wallet-core.js";
 import { checkCetusPtbSafety, composeCetusSwapTx, getCetusSwapRoute, parseCetusRoute, cetusCoinTypeOf, cetusSupportsPair, CETUS_AGGREGATOR_PACKAGE, CETUS_FEE_RECEIVER } from "../src/wallet-core.js";
 import { AGGREGATOR_V3_CONFIG as CETUS_SDK_CONFIG } from "@cetusprotocol/aggregator-sdk";
@@ -69,7 +69,6 @@ import { detectScanFamily, detectScanTxid, isValidBitcoinAddress, scanTargetsFor
   normalizeSolanaTx, normalizeTronTxs, normalizeTronTrc20Txs, normalizeSuiTxPage, mergeScanRows,
   SCAN_EVM_NETWORKS, SCAN_BLOCKSCOUT_APIS, SCAN_TX_LIMIT } from "../src/wallet-core.js";
 import { withDeadline, dotApi, installCosmosSdk, installPolkadotSdk, loadCosmosSdk, loadPolkadotSdk } from "../src/wallet-core.js";
-import { installPeerSdk, loadPeerSdk, PEER_REFERRAL_CODE, PEER_BASE_USDC, PEER_MIN_SELL_USDC, PEER_BUY_NOTE, peerReferralConfigured, peerSellCorridor, peerPlatformName, peerPlatformsForCurrency, peerPairFillStats, peerFillSecondsLabel, peerFillTimeLine, peerUsdcToRaw, peerRawToUsdc, peerAttributionCheck, peerErrorCopy, peerCashClient, peerCapabilities, peerPrepareSell, peerExecuteSell, peerExecuteWithdraw, peerExecuteTopUp, peerViemReceipt, peerCurrencyHash, parsePeerBook, peerBookFloorLine } from "../src/wallet-core.js";
 import { WALLETCONNECT_PROJECT_ID, walletConnectConfigured, WALLETCONNECT_RELAY_URL, WC_EIP155_METHODS, parseWcUri, planWcNamespaces, describeWcProposal, buildWcNamespaces, wcSessionSummary, wcRequestWithinGrant, decodeWcRequest, signWcMessage, signWcTypedData, wcTxFeeQuote, evmNetworkKeyForChainId, wcSupportedChainIds } from "../src/wallet-core.js";
 import { sortHomeFamilies, sortHomeRows, rankPickerTokens, pickerListState } from "../src/wallet-core.js";
 import { ONECLICK_API, ONECLICK_FEE_RECIPIENT, ONECLICK_SWAPS_STORAGE_KEY, NEAR_SWAP_CHAIN_ID, XRPL_SWAP_CHAIN_ID, LITECOIN_SWAP_CHAIN_ID, DOGECOIN_SWAP_CHAIN_ID, BITCOINCASH_SWAP_CHAIN_ID, APTOS_SWAP_CHAIN_ID, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, oneClickConfig, oneClickAssetFor, oneClickSupportsPair, oneClickFeeRequest, verifyOneClickFeeEcho, buildOneClickQuoteBody, parseOneClickQuote, getOneClickSwapRoute, loadOneClickSwapRecords, saveOneClickSwapRecord, oneClickSwapPhase, oneClickSwapHistoryLine, oneClickRecordDeadlineMs, isOrphanedOneClickRecord, fetchOneClickStatus, pollOneClickSwapStatuses, submitOneClickDeposit, executeOneClickSwapRoute, tokenSymbolOn, readDestNativeRaw } from "../src/wallet-core.js";
@@ -112,7 +111,8 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log("✓", name); pa
 // the app after its first-use load.
 installCosmosSdk(await import("../src/cosmos.js"));
 installPolkadotSdk(await import("../src/polkadot.js"));
-installPeerSdk(await import("../src/peer.js"));
+// (No Peer SDK install: src/peer.js was deleted with the whole
+// Peer integration in the 2026-12-09 cut.)
 
 // 1. Known-vector import: Hardhat's well-known test mnemonic → known address
 const KNOWN_PHRASE = "test test test test test test test test test test test junk";
@@ -320,15 +320,29 @@ ok("ramp countries include NG+US", RAMP_COUNTRIES.some(c => c.code === "NG") && 
 ok("ramp countries carry fiats", RAMP_COUNTRIES.every(c => typeof c.fiat === "string" && c.fiat.length >= 3)
   && RAMP_COUNTRIES.find(c => c.code === "NG").fiat === "NGN" && RAMP_COUNTRIES.find(c => c.code === "ZA").fiat === "ZAR");
 
-// 16b. Mt Pelerin: param-prefilled links, 18-fiat gate
-ok("mtpelerin fiat table has 18", MTPELERIN_FIATS.length === 18 && MTPELERIN_FIATS.includes("ZAR") && !MTPELERIN_FIATS.includes("NGN"));
-ok("mtpelerin buy USDT/EUR", mtpelerinBuyUrl("USDT", "EUR") === "https://www.mtpelerin.com/buy-tether-usdt?bsc=EUR&bdc=USDT&rfr=Fp3dGFX3");
-ok("mtpelerin sell USDT/ZAR", mtpelerinSellUrl("USDT", "ZAR") === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=ZAR&rfr=Fp3dGFX3");
-ok("mtpelerin buy USDC/USD", mtpelerinBuyUrl("USDC", "USD") === "https://www.mtpelerin.com/buy-usdc?bsc=USD&bdc=USDC&rfr=Fp3dGFX3");
-ok("mtpelerin sell USDC/GBP", mtpelerinSellUrl("USDC", "GBP") === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=GBP&rfr=Fp3dGFX3");
-ok("mtpelerin referral code rides every link", MTPELERIN_REFERRAL_CODE === "Fp3dGFX3" && mtpelerinBuyUrl("USDT", "EUR").includes("rfr=Fp3dGFX3") && mtpelerinSellUrl("USDC", "ZAR").includes("rfr=Fp3dGFX3"));
-ok("mtpelerin null for unsupported fiat", mtpelerinBuyUrl("USDT", "NGN") === null && mtpelerinSellUrl("USDC", "KES") === null);
-ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
+// 16b. Mt Pelerin REMOVED IN FULL (2026-12-09, owner's cut
+// ruling): its buy leg was cut 2026-12-03 and its sell leg
+// failed the same minimal-KYC standard with no number-only
+// check to gate it with. No URL builder, no fiat table, no
+// referral, no plan row, no assembled route anywhere.
+{
+  const coreSrc16b = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  const appSrc16b = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  ok("§16b removal: no Mt Pelerin route is assembled in any country × mode × network × asset",
+    RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m =>
+      [...Object.keys(NETWORKS), "stellar", "solana", "sui", "aptos", "tron", "tezos"].every(net =>
+        ["USDC", "USDT", "XLM", "USDSUI"].every(asset =>
+          rampRoutesFor(c.code, m, net, asset).routes.every(r => r.name !== "Mt Pelerin"))))));
+  ok("§16b removal: Mt Pelerin holds no plan row, static link, caps entry or address-entry entry",
+    !("Mt Pelerin" in RAMP_STATIC_LINKS) && !("Mt Pelerin" in RAMP_PROVIDER_SUPPORT) && !("Mt Pelerin" in RAMP_ADDRESS_ENTRY)
+    && RAMP_COUNTRIES.every(c => RAMP_COUNTRY_PLAN[c.code].every(([n]) => n !== "Mt Pelerin")));
+  ok("§16b removal: no Mt Pelerin link, referral or builder survives in core or app source",
+    !coreSrc16b.includes("mtpelerin.com") && !coreSrc16b.includes("Fp3dGFX3") && !coreSrc16b.includes("mtpelerinBuyUrl") && !coreSrc16b.includes("mtpelerinSellUrl")
+    && !appSrc16b.includes("mtpelerin") && !appSrc16b.includes("Mt Pelerin"));
+  ok("§16b removal: the 41 former plan countries render no sell route (their plans are empty; NG keeps Linq only)",
+    Object.entries(RAMP_COUNTRY_PLAN).filter(([, rows]) => rows.length === 0).length >= 41
+    && ["GB", "DE", "ZA", "US", "CA", "FR"].every(code => rampRoutesFor(code, "sell", "bsc", "USDC").routes.length === 0));
+}
 
 // 16b2. NG live benchmark: Paycrest as a price SOURCE only (research
 // 7 Nov 2026 — Paycrest is not a route: its consumer face is
@@ -479,7 +493,8 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // future provider added to a plan without a caps entry — or
   // flipped to "walletconnect" — fails here instead of silently
   // reaching a buy sheet.
-  ok("address-entry caps are recorded truthfully", RAMP_ADDRESS_ENTRY["Mt Pelerin"] === "paste"
+  ok("address-entry caps are recorded truthfully", RAMP_ADDRESS_ENTRY["Linq"] === "paste"
+    && !("Mt Pelerin" in RAMP_ADDRESS_ENTRY) && !("Peer" in RAMP_ADDRESS_ENTRY)
     && !("Fonbnk" in RAMP_ADDRESS_ENTRY) && !("Mercuryo" in RAMP_ADDRESS_ENTRY) && !("NoOnes" in RAMP_ADDRESS_ENTRY)
     && !("Paybis" in RAMP_ADDRESS_ENTRY) && !("Spritz" in RAMP_ADDRESS_ENTRY) && !("Noblocks" in RAMP_ADDRESS_ENTRY));
   ok("every planned provider has a caps entry", RAMP_COUNTRIES.every(c =>
@@ -626,7 +641,7 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // buy resolves to the honest empty state; ZA sell keeps Mt
   // Pelerin alone, unbadged as before.)
   ok("ZA lineup", JSON.stringify(names("ZA")) === JSON.stringify([])
-    && JSON.stringify(names("ZA", "sell")) === JSON.stringify(["Mt Pelerin"]));
+    && JSON.stringify(names("ZA", "sell")) === JSON.stringify([]));
   ok("ZA badges: no badge on either side now (the buy badge left with the cut buy row; sell never badged)", JSON.stringify(badged("ZA")) === JSON.stringify([])
     && JSON.stringify(badged("ZA", "sell")) === JSON.stringify([]));
 
@@ -637,17 +652,15 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // The eight corridors with no buy route meeting the standard
   // (GB, CA, NZ, SG, JP, HK, ZA-buy, DK/SE/IS) resolve to the
   // honest empty state on buy; their sell sheets are unchanged.
-  ok("Mt Pelerin buy cut: no buy route is Mt Pelerin in any country × network × asset; every plan country still sells", (() => {
-    const MTP_PLAN = Object.entries(RAMP_COUNTRY_PLAN).filter(([, rows]) => rows.some(([n]) => n === "Mt Pelerin")).map(([code]) => code);
+  ok("Mt Pelerin full cut (2026-12-09): no Mt Pelerin route in any country × mode × network × asset; the 41 former plan countries render no sell route", (() => {
+    const MTP_FORMER = ["US", "GB", "DE", "MX", "ZA", "CA", "AU", "SG", "AT", "BE", "BG", "CY", "CZ", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IS", "IT", "LI", "LT", "LU", "LV", "MT", "NL", "NO", "PL", "PT", "RO", "SE", "SI", "SK", "CH", "JP", "HK", "NZ"];
     const NETS_C = [...new Set([...Object.keys(NETWORKS), "stellar", "solana", "sui", "aptos", "tron", "tezos"])];
     const ASSETS_C = ["USDC", "USDT", "XLM", "USDSUI"];
-    return MTP_PLAN.length === 41
-      && RAMP_COUNTRIES.every(c => NETS_C.every(net => ASSETS_C.every(asset =>
-        rampRoutesFor(c.code, "buy", net, asset).routes.every(r => r.name !== "Mt Pelerin"))))
-      && MTP_PLAN.every(code =>
-        rampRoutesFor(code, "sell", "bsc", "USDC").routes.some(r => r.name === "Mt Pelerin"))
-      && ["GB", "CA", "NZ", "SG", "JP", "HK", "ZA", "DK", "SE", "IS"].every(code =>
-        rampRoutesFor(code, "buy", "bsc", "USDC").routes.length === 0);
+    return MTP_FORMER.length === 41
+      && RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m => NETS_C.every(net => ASSETS_C.every(asset =>
+        rampRoutesFor(c.code, m, net, asset).routes.every(r => r.name !== "Mt Pelerin")))))
+      && MTP_FORMER.every(code => RAMP_COUNTRY_PLAN[code].length === 0
+        && rampRoutesFor(code, "sell", "bsc", "USDC").routes.length === 0);
   })());
 
   // Corridor extensions (global ramp scout, 2026-11-09): the
@@ -678,34 +691,22 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // (CUT 2026-12-03: Mt Pelerin buy is gone — EUR corridors keep
   // the Peer book row on buy at "base" (unbadged), own-fiat
   // corridors resolve buy-empty; every sell sheet is unchanged.)
-  ok("extensions: buy lost Mt Pelerin everywhere (EUR keeps the Peer book row, own-fiat buy is empty); sell unchanged", MTP_EXT_ALL.every(code => {
+  // (CUT 2026-12-09: the Peer buy leg is gone too — EUR buy now
+  // resolves empty like own-fiat buy; every sell sheet is
+  // unchanged.)
+  ok("extensions: buy AND sell are empty everywhere now (Mt Pelerin buy cut 2026-12-03; Peer buy + Mt Pelerin sell + Peer sell cut 2026-12-09)", MTP_EXT_ALL.every(code => {
     const namesAt = (cd, m = "buy") => rampRoutesFor(cd, m, "base", "USDC").routes.map(r => r.name);
     const badgedAt = (cd, m = "buy") => rampRoutesFor(cd, m, "base", "USDC").routes.filter(r => r.badge).map(r => r.name);
-    return MTP_EXT_EUR.includes(code)
-      ? JSON.stringify(namesAt(code)) === JSON.stringify(["Peer"])
-        && JSON.stringify(namesAt(code, "sell")) === JSON.stringify(["Peer", "Mt Pelerin"])
-        && JSON.stringify(badgedAt(code)) === JSON.stringify([])
-        && JSON.stringify(badgedAt(code, "sell")) === JSON.stringify(["Peer"])
-      : JSON.stringify(namesAt(code)) === JSON.stringify([])
-        && JSON.stringify(namesAt(code, "sell")) === JSON.stringify(["Mt Pelerin"])
+    return JSON.stringify(namesAt(code)) === JSON.stringify([])
+        && JSON.stringify(namesAt(code, "sell")) === JSON.stringify([])
         && JSON.stringify(badgedAt(code)) === JSON.stringify([])
         && JSON.stringify(badgedAt(code, "sell")) === JSON.stringify([]);
   }));
   // (CUT 2026-12-03: only the sell link survives — buy has no Mt
   // Pelerin route to carry a link.)
-  ok("extensions: every new-corridor SELL link carries the referral + its preset fiat; buy has no Mt Pelerin link", MTP_EXT_ALL.every(code => {
-    const fiat = MTP_EXT_OWN[code] || "EUR";
-    const sell = rampRoutesFor(code, "sell", "bsc", "USDC").routes.find(x => x.name === "Mt Pelerin");
-    return rampRoutesFor(code, "buy", "bsc", "USDC").routes.every(x => x.name !== "Mt Pelerin")
-      && sell.url.includes(`sdc=${fiat}`) && sell.url.includes("rfr=Fp3dGFX3")
-      && rampRoutesFor(code, "sell", "bsc", "USDC").mtpUnavailable === false;
-  }));
-  ok("extensions: exact preset SELL URLs (CA, PL, AU, SG, FR — the buy URLs left with the cut)",
-    rampRoutesFor("CA", "sell", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=CAD&rfr=Fp3dGFX3"
-    && rampRoutesFor("PL", "sell", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=PLN&rfr=Fp3dGFX3"
-    && rampRoutesFor("AU", "sell", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=AUD&rfr=Fp3dGFX3"
-    && rampRoutesFor("SG", "sell", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=SGD&rfr=Fp3dGFX3"
-    && rampRoutesFor("FR", "sell", "bsc", "USDC").routes.find(r => r.name === "Mt Pelerin").url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=EUR&rfr=Fp3dGFX3");
+  ok("extensions: no corridor carries any route or link now — the referral and preset URLs left with the 2026-12-09 cut", MTP_EXT_ALL.every(code =>
+    rampRoutesFor(code, "sell", "bsc", "USDC").routes.length === 0
+    && rampRoutesFor(code, "buy", "bsc", "USDC").routes.length === 0));
   // Corridor extensions batch 2 (global ramp coverage matrix,
   // 2026-11-10): CH, JP, HK, NZ join on the same Mt Pelerin
   // referral preset, re-verified on the provider's own pricing
@@ -723,22 +724,14 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
     RAMP_COUNTRIES.some(c => c.code === code && c.fiat === fiat)));
   // (CUT 2026-12-03: buy is empty in all four; sell keeps Mt
   // Pelerin alone, unbadged.)
-  ok("extensions batch 2: every corridor is Mt Pelerin sell-only now, buy empty, no badge", Object.keys(MTP_EXT2).every(code =>
+  ok("extensions batch 2: every corridor is empty on both sides now, no badge (Mt Pelerin cut in full 2026-12-09)", Object.keys(MTP_EXT2).every(code =>
     JSON.stringify(names(code)) === JSON.stringify([])
-    && JSON.stringify(names(code, "sell")) === JSON.stringify(["Mt Pelerin"])
+    && JSON.stringify(names(code, "sell")) === JSON.stringify([])
     && JSON.stringify(badged(code)) === JSON.stringify([])
     && JSON.stringify(badged(code, "sell")) === JSON.stringify([])));
-  ok("extensions batch 2: every SELL link carries the referral + its preset fiat; buy has no Mt Pelerin link", Object.entries(MTP_EXT2).every(([code, fiat]) => {
-    const sell = rampRoutesFor(code, "sell", "bsc", "USDC").routes[0];
-    return rampRoutesFor(code, "buy", "bsc", "USDC").routes.every(x => x.name !== "Mt Pelerin")
-      && sell.url.includes(`sdc=${fiat}`) && sell.url.includes("rfr=Fp3dGFX3")
-      && rampRoutesFor(code, "sell", "bsc", "USDC").mtpUnavailable === false;
-  }));
-  ok("extensions batch 2: exact preset SELL URLs (CH, JP, HK, NZ — the buy URLs left with the cut)",
-    rampRoutesFor("CH", "sell", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=CHF&rfr=Fp3dGFX3"
-    && rampRoutesFor("JP", "sell", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=JPY&rfr=Fp3dGFX3"
-    && rampRoutesFor("HK", "sell", "bsc", "USDT").routes[0].url === "https://www.mtpelerin.com/sell-tether-usdt?ssc=USDT&sdc=HKD&rfr=Fp3dGFX3"
-    && rampRoutesFor("NZ", "sell", "bsc", "USDC").routes[0].url === "https://www.mtpelerin.com/sell-usdc?ssc=USDC&sdc=NZD&rfr=Fp3dGFX3");
+  ok("extensions batch 2: no SELL link survives — every corridor assembles zero routes (the preset URLs left with the cut)", Object.keys(MTP_EXT2).every(code =>
+    rampRoutesFor(code, "sell", "bsc", "USDC").routes.length === 0
+    && rampRoutesFor(code, "sell", "bsc", "USDT").routes.length === 0));
   // (CUT 2026-12-03: the SWIFT buy addendum left with the buy row —
   // no buy note anywhere carries it now, and no sell note ever did.)
   ok("extensions batch 2: no SWIFT line anywhere now (the buy addendum left with the cut; sell never carried it)", (() => {
@@ -770,15 +763,15 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // (2026-11-30: evaluated at "base" — Peer serves Base only;
   // at "bsc" the US lineup is the flagged Mt Pelerin row alone
   // on sell, and empty on buy.)
-  // (CUT 2026-12-03: the flagged Mt Pelerin row is sell-only now —
-  // US buy is the Peer book row alone.)
-  ok("US lineup is Peer alone on buy, Peer + flagged Mt Pelerin on sell, no buy badge", JSON.stringify(rampRoutesFor("US", "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer"])
+  // (CUT 2026-12-03: the flagged Mt Pelerin row is sell-only now.)
+  // (CUT 2026-12-09: the Peer buy leg is gone too — US buy is the
+  // honest empty state; sell keeps Peer + flagged Mt Pelerin.)
+  ok("US lineup is empty on both sides now, no badge (Peer + Mt Pelerin cut in full 2026-12-09)", JSON.stringify(rampRoutesFor("US", "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("US", "buy", "base", "USDC").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify([])
-    && JSON.stringify(rampRoutesFor("US", "sell", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
-    && JSON.stringify(rampRoutesFor("US", "sell", "base", "USDC").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify(["Peer"]));
-  ok("US Mt Pelerin flags non-US (sell sheet — the buy row left with the cut)", (() => { const us = rampRoutesFor("US", "sell", "bsc", "USDC").routes;
-    const mtp = us.find(r => r.name === "Mt Pelerin");
-    return mtp.unavailable === true && mtp.url === null && mtp.note.includes("Not available to US residents"); })());
+    && JSON.stringify(rampRoutesFor("US", "sell", "base", "USDC").routes.map(r => r.name)) === JSON.stringify([])
+    && JSON.stringify(rampRoutesFor("US", "sell", "base", "USDC").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify([]));
+  ok("US carries no Mt Pelerin row on either sheet (the flagged row left with the 2026-12-09 full cut)", (() => { const us = rampRoutesFor("US", "sell", "bsc", "USDC").routes;
+    return us.every(r => r.name !== "Mt Pelerin") && rampRoutesFor("US", "buy", "bsc", "USDC").routes.every(r => r.name !== "Mt Pelerin"); })());
 
   // IN, ID: their only route was removed under the capture
   // gate — both sides resolve to the honest empty state.
@@ -813,13 +806,12 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
   // it must reach the SELL sheet as a non-navigating row (no URL)
   // with its note intact; the buy row left with the 2026-12-03
   // cut. Everywhere else it navigates.
-  ok("F8: US Mt Pelerin is a non-navigating unavailable row on sell, and absent on buy", (() => {
-    const sell = rampRoutesFor("US", "sell", "bsc", "USDC").routes.find(x => x.name === "Mt Pelerin");
-    return sell && sell.unavailable === true && sell.url === null && sell.note.includes("Not available to US residents")
+  ok("F8 superseded by the full cut: no Mt Pelerin row exists on the US sell sheet (or anywhere) to flag", (() => {
+    return rampRoutesFor("US", "sell", "bsc", "USDC").routes.every(x => x.name !== "Mt Pelerin")
       && rampRoutesFor("US", "buy", "bsc", "USDC").routes.every(x => x.name !== "Mt Pelerin");
   })());
-  ok("F8: no other corridor's Mt Pelerin is unavailable (sell side)", ["ZA", "GB", "DE", "MX"].every(code =>
-    rampRoutesFor(code, "sell", "bsc", "USDC").routes.every(r => r.peer || (!r.unavailable && r.url.startsWith("https://")))));
+  ok("F8: every surviving sell route navigates (only Linq remains, NG only)", ["ZA", "GB", "DE", "MX"].every(code =>
+    rampRoutesFor(code, "sell", "bsc", "USDC").routes.every(r => !r.unavailable && r.url.startsWith("https://"))));
   // After the 2026-11-10 removal the formerly restored
   // corridors were empty on every network, supported or not;
   // ZM still is. UG gained the network-agnostic labelled
@@ -999,11 +991,12 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
       for (const [name, opts] of (RAMP_COUNTRY_PLAN[c.code] || [])) {
         if (opts.unavailable) continue;
         if (Array.isArray(opts.modes) && !opts.modes.includes(mode)) continue;
-        if (name === "Mt Pelerin" && !MTPELERIN_FIATS.includes(c.fiat)) continue;
         const sup = RAMP_PROVIDER_SUPPORT[name];
         if (sup) for (const list of Object.values(sup.networks)) for (const k of list) union.add(k);
       }
-      if (peerReferralConfigured() && peerSellCorridor(c.fiat)) union.add("base");
+      // (Mt Pelerin's fiat gate and Peer's fiat push left with
+      // both providers in the 2026-12-09 cut — Linq is the only
+      // appended provider now.)
       if (RAMP_PROVIDER_SUPPORT.Linq.countries.includes(c.code)) {
         for (const k of Object.keys(RAMP_PROVIDER_SUPPORT.Linq.networks[mode])) union.add(k);
       }
@@ -1059,6 +1052,45 @@ ok("mtpelerin null for unknown asset", mtpelerinBuyUrl("BTC", "EUR") === null);
     && RAMP_COUNTRIES.every(c => RAMP_COUNTRY_PLAN[c.code].every(([pn]) => pn !== n)
       && ["buy", "sell"].every(m => rampRoutesFor(c.code, m, "bsc", "USDC").routes.every(r =>
         r.name !== n && !/unigox|remitano|coincola/i.test((r.url || "") + r.note))))));
+}
+
+// 16c5. RAMP CUTS of 2026-12-09 (owner's cut ruling — any leg
+// graded FAIL under the minimal-KYC standard is cut): Peer buy
+// AND sell, Mt Pelerin sell, and the Paychant + Flipeet
+// embedded adapters (dead code, never wired live) are gone in
+// full. Linq buy + gated Linq sell (NG only) are the only ramp
+// routes left in the picker.
+{
+  const { existsSync: exC5 } = await import("node:fs");
+  const NETS_C5 = [...new Set([...Object.keys(NETWORKS), "stellar", "solana", "sui", "aptos", "tron", "tezos"])];
+  const ASSETS_C5 = ["USDC", "USDT", "XLM", "USDSUI"];
+  const CUT_NAMES = ["Peer", "Mt Pelerin", "Paychant", "Flipeet"];
+  ok("§16c5 cut: none of the four cut providers appears in any picker route — every country × mode × network × asset sweep",
+    RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m => NETS_C5.every(net => ASSETS_C5.every(asset =>
+      rampRoutesFor(c.code, m, net, asset).routes.every(r => !CUT_NAMES.includes(r.name) && !r.peer))))));
+  ok("§16c5 cut: routes exist ONLY in NG — NG buy is Linq on Stellar (XLM/USDC), NG sell is Linq alone at bsc/USDC; every other country × side assembles nothing on any network or asset",
+    JSON.stringify(rampRoutesFor("NG", "buy", "stellar", "XLM").routes.map(r => r.name)) === JSON.stringify(["Linq"])
+    && JSON.stringify(rampRoutesFor("NG", "buy", "stellar", "USDC").routes.map(r => r.name)) === JSON.stringify(["Linq"])
+    && JSON.stringify(rampRoutesFor("NG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Linq"])
+    && RAMP_COUNTRIES.filter(c => c.code !== "NG").every(c => ["buy", "sell"].every(m => NETS_C5.every(net => ASSETS_C5.every(asset =>
+      rampRoutesFor(c.code, m, net, asset).routes.length === 0)))));
+  ok("§16c5 cut: zero-option sessions enumerate exactly — 60 buy + 60 sell countries derive no networks; NG derives Linq's alone",
+    RAMP_COUNTRIES.filter(c => c.code !== "NG").every(c =>
+      JSON.stringify(rampNetworksFor(c.code, "buy")) === JSON.stringify([]) && JSON.stringify(rampNetworksFor(c.code, "sell")) === JSON.stringify([]))
+    && RAMP_COUNTRIES.length === 61
+    && JSON.stringify(rampNetworksFor("NG", "buy")) === JSON.stringify(["stellar"])
+    && rampNetworksFor("NG", "sell").length === 8);
+  ok("§16c5 cut: the cut providers hold no plan row, static link, caps entry or address-entry entry",
+    CUT_NAMES.every(n => !(n in RAMP_STATIC_LINKS) && !(n in RAMP_PROVIDER_SUPPORT) && !(n in RAMP_ADDRESS_ENTRY)
+      && RAMP_COUNTRIES.every(c => RAMP_COUNTRY_PLAN[c.code].every(([pn]) => pn !== n))));
+  ok("§16c5 cut: the embedded-ramps module and its test are deleted, src/peer.js is deleted, and no source names the removed modules",
+    !exC5(new URL("../src/ramps-embedded.js", import.meta.url)) && !exC5(new URL("../test/ramps-embedded.test.mjs", import.meta.url))
+    && !exC5(new URL("../src/peer.js", import.meta.url))
+    && !readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8").includes("ramps-embedded")
+    && !readFileSync(new URL("../src/app.js", import.meta.url), "utf8").includes("ramps-embedded")
+    && !readFileSync(new URL("../scripts/build.mjs", import.meta.url), "utf8").includes("peer.chunk.js\",")
+    && !readFileSync(new URL("../scripts/publish.mjs", import.meta.url), "utf8").includes("peer.chunk.js")
+    && JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts.test === "node test/core.test.mjs");
 }
 
 // 17. Fluid Names
@@ -9187,8 +9219,8 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     && JSON.stringify(rampRoutesFor("GH", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("GH", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("UG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
-  ok("restoration, narrowed: ZA sell is Mt Pelerin then the batch-2 Roqqu row, and badgeless; the buy badge left with the 2026-12-03 cut",
-    JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDT").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"])
+  ok("restoration, narrowed — superseded by the 2026-12-09 full cut: ZA sell is empty now (Mt Pelerin and Roqqu both gone), and badgeless",
+    JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDT").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDT").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("ZA", "buy", "bsc", "USDT").routes.filter(r => r.badge).map(r => r.name)) === JSON.stringify([]));
   ok("removal: Mercuryo still appears in no route, note, URL or table",
@@ -9681,10 +9713,9 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
 
   // F1 / P0-3 — Mt Pelerin minimums, SELL side only since the
   // 2026-12-03 buy cut (the buy minimum left with the cut row).
-  ok("F1: DE sell note states the CHF 50 sell minimum", note("DE", "sell", "Mt Pelerin").includes("CHF 50"));
-  ok("F1: FR sell note states the CHF 50 sell minimum (extension corridor)", note("FR", "sell", "Mt Pelerin").includes("CHF 50"));
-  ok("F1: every Mt Pelerin sell corridor carries the CHF 50 minimum", RAMP_COUNTRIES.every(c =>
-    rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.every(r => r.name !== "Mt Pelerin" || r.unavailable || r.note.includes("CHF 50"))));
+  ok("F1 superseded by the full cut: no Mt Pelerin note exists on the DE or FR sell sheet (the provider is gone)", note("DE", "sell", "Mt Pelerin") === "" && note("FR", "sell", "Mt Pelerin") === "");
+  ok("F1: no corridor carries an Mt Pelerin row at all now", RAMP_COUNTRIES.every(c =>
+    rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.every(r => r.name !== "Mt Pelerin")));
 
   // Capture-gate removal (owner ruling 2026-11-09 ~14:34 WAT,
   // superseding the specced F2/F3 note fixes): Paybis and Spritz
@@ -9703,19 +9734,20 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     && ["BR", "PH"].every(code =>
       JSON.stringify(rampRoutesFor(code, "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
       && JSON.stringify(rampRoutesFor(code, "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])));
-  ok("gate removal + 2026-11-16 restoration + same-day scrap + full removal + 2026-11-27 batch 2: ZA sell is Mt Pelerin then Roqqu, no Fonbnk row, no removed row",
-    JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"]));
+  ok("gate removal + restorations + the 2026-12-09 full cut: ZA sell is empty — no Mt Pelerin row, no Fonbnk row, no removed row",
+    JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
   // §140: GB/DE gained the Peer in-app row on both sides — sell
-  // leads with Peer, buy is the Peer book row alone since the
-  // 2026-12-03 Mt Pelerin buy cut (MX's fiat isn't a Peer
-  // corridor — it keeps Mt Pelerin on sell only, buy empty).
+  // leads with Peer (MX's fiat isn't a Peer corridor — it keeps
+  // Mt Pelerin on sell only, buy empty). Buy was the Peer book
+  // row alone after the 2026-12-03 Mt Pelerin buy cut, and is
+  // empty since the 2026-12-09 Peer buy cut.
   // (2026-11-30: GB/DE lineups evaluated at "base" — Peer
   // serves Base only; MX is unchanged at bsc.)
-  ok("gate removal: GB/DE keep Peer on buy and Peer + Mt Pelerin on sell; MX keeps Mt Pelerin on sell only, buy empty",
+  ok("gate removal, final state after the 2026-12-09 full cuts: GB/DE/MX are empty on both sides (Peer and Mt Pelerin both gone)",
     ["GB", "DE"].every(code =>
-      JSON.stringify(rampRoutesFor(code, "sell", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer", "Mt Pelerin"])
-      && JSON.stringify(rampRoutesFor(code, "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Peer"]))
-    && JSON.stringify(rampRoutesFor("MX", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"])
+      JSON.stringify(rampRoutesFor(code, "sell", "base", "USDC").routes.map(r => r.name)) === JSON.stringify([])
+      && JSON.stringify(rampRoutesFor(code, "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify([]))
+    && JSON.stringify(rampRoutesFor("MX", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
     && JSON.stringify(rampRoutesFor("MX", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
   ok("gate removal: the removed providers appear in no assembled route, note or URL",
     RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m =>
@@ -9746,7 +9778,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   // route); the US buy sheet stays unbadged (Peer's book row
   // completes no trade and carries no badge by design).
   ok("badge rule: US carries no badge on either side", badges("US", "buy").length === 0
-    && JSON.stringify(badges("US", "sell")) === JSON.stringify(["Peer"]));
+    && JSON.stringify(badges("US", "sell")) === JSON.stringify([]));
   // §140: DE/FR sell sheets now badge Peer (ZAR isn't a Peer
   // corridor); buy sheets badge nothing since the 2026-12-03
   // Mt Pelerin buy cut took the only buy badge.
@@ -9755,8 +9787,8 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   // Mt Pelerin's sell doesn't) — it left with the removed
   // ID-verified sell row, so ZA sell is badgeless again; ZA
   // buy badges nothing now too.
-  ok("badge rule: DE/FR sell sheets badge Peer, ZA sell badges nothing (Fonbnk's badge left with its row), buy sheets badge nothing (Mt Pelerin's buy badge left with the cut)",
-    ["DE", "FR"].every(code => JSON.stringify(badges(code, "sell")) === JSON.stringify(["Peer"])
+  ok("badge rule: DE/FR/ZA badge nothing on either side now (Peer's sell badge left with the 2026-12-09 cut, like every earlier badge)",
+    ["DE", "FR"].every(code => JSON.stringify(badges(code, "sell")) === JSON.stringify([])
       && JSON.stringify(badges(code, "buy")) === JSON.stringify([]))
     && JSON.stringify(badges("ZA", "sell")) === JSON.stringify([])
     && JSON.stringify(badges("ZA", "buy")) === JSON.stringify([]));
@@ -9770,13 +9802,10 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   // the SELL side only (it had no buy side since the scrap);
   // §143: with the full removal those badges are gone too —
   // everywhere else stays badgeless.
-  ok("badge rule: buy sheets badge nothing now; sell badges are Peer's, and only on Peer's own corridors — Fonbnk's sell badges left with its full removal",
+  ok("badge rule: no sheet badges anything now — every badge left with its provider's removal (Peer's sell badge last, 2026-12-09)",
     RAMP_COUNTRIES.every(c => {
       const b = badges(c.code, "buy"), s = badges(c.code, "sell");
-      const sellOk = ["USD", "EUR", "GBP"].includes(c.fiat)
-        ? (s.length === 1 && s[0] === "Peer")
-        : s.length === 0;
-      return sellOk && b.length === 0;
+      return s.length === 0 && b.length === 0;
     }));
   ok("badge rule: global invariants re-asserted — ≤1 badge per sheet, badge only on rank 0",
     RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m => {
@@ -9793,8 +9822,8 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   ok("P1-10: DE sell note carries no hold line", !note("DE", "sell", "Mt Pelerin").includes("7 days"));
 
   // P1-11 — per-mode copy: sell sheets lead on sell terms.
-  ok("P1-11: DE sell note leads on sell terms, no buy-fee line",
-    note("DE", "sell", "Mt Pelerin").includes("Sells start at CHF 50") && !note("DE", "sell", "Mt Pelerin").includes("first CHF 500"));
+  ok("P1-11 superseded by the full cut: the DE sell sheet has no Mt Pelerin note (no Mt Pelerin row exists)",
+    note("DE", "sell", "Mt Pelerin") === "");
   ok("P1-11: no navigating sell note anywhere carries buy-rate copy",
     RAMP_COUNTRIES.every(c =>
       rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.every(r =>
@@ -9809,22 +9838,10 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   // presenting CHF 50 as a wall; the dollar conversion is the live
   // CHF 50 figure (≈ $61 at 2026-11-10 FX — re-check FX and update
   // the note + this pin together when it drifts).
-  ok("MTP-COPY: DE sell note leads with the zero-minimum personal-IBAN path",
-    note("DE", "sell", "Mt Pelerin").includes("or any amount if you hold a free personal Mt Pelerin IBAN"));
-  ok("MTP-COPY: DE sell note carries the corrected CHF 50 conversion and no stale figure",
-    note("DE", "sell", "Mt Pelerin").includes("(about $61)") && !note("DE", "sell", "Mt Pelerin").includes("$57")
-    && !note("DE", "sell", "Mt Pelerin").includes("unless you hold"));
-  ok("MTP-COPY: every Mt Pelerin sell note everywhere carries the IBAN lead and keeps the sell terms",
-    RAMP_COUNTRIES.every(c =>
-      rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.every(r =>
-        r.name !== "Mt Pelerin" || r.unavailable ||
-        (r.note.includes("or any amount if you hold a free personal Mt Pelerin IBAN")
-          && r.note.includes("sell fee 0–1.3% by bank")
-          && r.note.includes("~CHF 999/month") && !r.note.includes("$57")))));
-  ok("MTP-COPY: the US sell note keeps its residents prefix with the IBAN lead and corrected figure",
-    rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("Not available to US residents")
-    && rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("or any amount if you hold a free personal Mt Pelerin IBAN")
-    && rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("(about $61)"));
+  ok("MTP-COPY superseded by the full cut: no Mt Pelerin sell note exists anywhere (DE, US, or any corridor)",
+    note("DE", "sell", "Mt Pelerin") === ""
+    && rampRoutesFor("US", "sell").routes.every(r => r.name !== "Mt Pelerin")
+    && RAMP_COUNTRIES.every(c => rampRoutesFor(c.code, "sell", "bsc", "USDC").routes.every(r => r.name !== "Mt Pelerin")));
 
   // P1-12 — SWIFT line (CUT 2026-12-03 with the buy row: the
   // addendum rode buy notes only, so no note anywhere carries
@@ -10934,8 +10951,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // sheet carries sell terms, never the buy sheet's 0%-fee copy.
   // (CUT 2026-12-03: the row is sell-only now; the buy half of
   // the note left with the buy row.)
-  ok("§1.11: the US sell note is sell copy, with no buy-fee line and no 7-day hold; buy carries no Mt Pelerin row",
-    !rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("first CHF 500") && rampRoutesFor("US", "sell").routes.find(r => r.name === "Mt Pelerin").note.includes("sells start at CHF 50")
+  ok("§1.11 superseded by the full cut: the US sheets carry no Mt Pelerin row on either side (the flagged row left 2026-12-09)",
+    rampRoutesFor("US", "sell").routes.every(r => r.name !== "Mt Pelerin")
     && rampRoutesFor("US", "buy").routes.every(r => r.name !== "Mt Pelerin"));
   // §1.11(c): Cosmos failure rows use the shared wording.
   ok("§1.11: Cosmos failure rows say \"couldn't load\" like every other family",
@@ -22665,312 +22682,44 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     bootBytes139 !== null && bootBytes139 < 6566973 && cosmosBytes139 > 500000 && polkadotBytes139 > 500000);
 }
 
-// ---------- §140: Peer (ZKP2P) launch — sell in-app, buy book (2026-11-16) ----------
-// Owner launch decision 2026-11-16: Peer goes live inside Fluid
-// today — sell as a full in-app flow on the USD/EUR/GBP corridors
-// at a 1 USDC floor, buy as the live book surfaced in-app at the
-// $1 floor policy (the completion step needs Peer's browser
-// extension for the payment proof — the buy sheet says so and
-// takes no money). Sell floor $0.50 per the owner's same-day
-// ruling (~14:40 WAT): the protocol hard floor is 0.01 USDC and
-// Peer's $1 is only a fill-reliability recommendation, so the UI
-// never hard-blocks below $1 — sub-$1 sells carry honest wait
-// copy naming Fluid's own (future) desk as what takes them.
-// Capture is the ERC-8021 referral marker
-// (peer-ref-IHCLL9, 50 bps on fills), verified LIVE against
-// production prepare() on 2026-11-16: both prepared transactions
-// (approve + createDeposit) carried exactly one marker, preceded
-// by peer-cash; a fresh PayPal/Wise handle threw
-// PAYEE_VERIFICATION_REQUIRED before any transaction; below-min
-// threw AMOUNT_BELOW_MINIMUM. Prep: research_notes/fluid-peer-prep-20261115/.
+// ---------- §140: Peer (ZKP2P) — REMOVED IN FULL (2026-12-09, owner's cut ruling) ----------
+// The Peer launch of 2026-11-16 (sell in-app + buy book) is
+// gone in full: the buy leg failed the minimal-KYC standard
+// (no taker attribution, no buyer identity check) and the sell
+// leg is not gatable (the protocol verifies payments, never
+// identities — and fails the speed bar independently). These
+// pins replace the launch pins: no route, no sheet, no SDK
+// loader, no chunk, no trace in any source.
 {
+  const { existsSync: ex140 } = await import("node:fs");
   const coreSrc140 = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
   const appSrc140 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   const buildSrc140 = readFileSync(new URL("../scripts/build.mjs", import.meta.url), "utf8");
   const publishSrc140 = readFileSync(new URL("../scripts/publish.mjs", import.meta.url), "utf8");
-  const peerEntry140 = readFileSync(new URL("../src/peer.js", import.meta.url), "utf8");
   const pkg140 = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
-  // --- Route rows (brief Phase C pin 1 + 10, floor-policy form) ---
-  // (2026-11-30, provider-driven picker build: Peer's rows are
-  // evaluated at "base", the only chain Peer serves — at "bsc"
-  // they no longer assemble, which is the build's point.)
-  const usSell140 = rampRoutesFor("US", "sell", "base", "USDC").routes;
-  ok("peer: US sell leads with the Peer route — exact note, CHEAPEST badge, in-app marker, no URL",
-    usSell140[0].name === "Peer" && usSell140[0].peer === "sell" && usSell140[0].url === null && usSell140[0].badge === true
-    && usSell140[0].note === peerSellCorridor("USD").note
-    && usSell140[0].note.includes("minimum 0.50 USDC") && usSell140[0].note.includes("Fluid earns 50 bps, paid by Peer — it costs you nothing extra")
-    && usSell140[0].note.includes("withdraw it back at any time")
-    && usSell140[0].note.includes("sells under $1 can wait longer for a taker until Fluid's own desk is live to take them"));
-  ok("peer: EUR and GBP sell sheets lead with Peer carrying their corridor notes",
-    rampRoutesFor("DE", "sell", "base", "USDC").routes[0].note === peerSellCorridor("EUR").note
-    && rampRoutesFor("DE", "sell", "base", "USDC").routes[0].note.includes("Revolut or Wise")
-    && rampRoutesFor("GB", "sell", "base", "USDC").routes[0].note === peerSellCorridor("GBP").note
-    && rampRoutesFor("GB", "sell", "base", "USDC").routes[0].note.includes("Revolut, Wise or Monzo"));
-  ok("peer: buy sheets carry the Peer book row — unbadged, with the honest extension note",
-    ["US", "DE", "GB"].every(code => {
-      const r = rampRoutesFor(code, "buy", "base", "USDC").routes.find(x => x.name === "Peer");
-      return r && r.peer === "buy" && r.badge === false && r.url === null && r.note === PEER_BUY_NOTE
-        && r.note.includes("takes no money and places no order");
-    })
-    // Position rule (CUT 2026-12-03: no badged completable buy
-    // route remains, so the Peer book row leads every buy sheet
-    // it assembles on — DE/GB as well as US).
-    && rampRoutesFor("US", "buy", "base", "USDC").routes[0].name === "Peer"
-    && rampRoutesFor("DE", "buy", "base", "USDC").routes[0].name === "Peer"
-    && rampRoutesFor("DE", "buy", "base", "USDC").routes.length === 1);
-  ok("peer: no Peer row outside the USD/EUR/GBP fiats — Nigeria in particular stays exactly as it was",
-    RAMP_COUNTRIES.every(c => ["USD", "EUR", "GBP"].includes(c.fiat)
-      || ["buy", "sell"].every(m => rampRoutesFor(c.code, m, "base", "USDC").routes.every(r => r.name !== "Peer")))
-    && ["buy", "sell"].every(m => rampRoutesFor("NG", m, "base", "USDC").routes.every(r => r.name !== "Peer"))
-    && RAMP_COUNTRIES.filter(c => ["USD", "EUR", "GBP"].includes(c.fiat)).every(c =>
-      ["buy", "sell"].every(m => rampRoutesFor(c.code, m, "base", "USDC").routes.filter(r => r.name === "Peer").length === 1)));
-
-  // --- Config + fail-closed (pin 2) ---
-  ok("peer: the referral constant is Ethuram's code and the shape gate is strict",
-    PEER_REFERRAL_CODE === "IHCLL9" && peerReferralConfigured() === true
-    && peerReferralConfigured("IHCLL") === false && peerReferralConfigured("IHCLL99") === false
-    && peerReferralConfigured("") === false && peerReferralConfigured(null) === false && peerReferralConfigured("IHCLL!") === false);
-  ok("peer: the client is constructed for production with the referral constant, chunk-loaded and marker-gated",
-    coreSrc140.includes('createCashClient({ environment: "production", referralCode: PEER_REFERRAL_CODE')
-    && coreSrc140.includes('import("./peer.chunk.js")') && coreSrc140.includes("PEER_CHUNK_MARKER")
-    && peerEntry140.includes("PEER_CHUNK_MARKER = true") && peerEntry140.includes('"@zkp2p/cash"')
-    && buildSrc140.includes('entryPoints: ["src/peer.js"]') && buildSrc140.includes('"./peer.chunk.js"') && buildSrc140.includes("dist/peer.chunk.js")
-    && publishSrc140.includes('"peer.chunk.js"')
-    && pkg140.dependencies["@zkp2p/cash"] === "0.7.3" && pkg140.dependencies["viem"] === "2.57.20"
-    && JSON.parse(readFileSync(new URL("../node_modules/@zkp2p/sdk/package.json", import.meta.url), "utf8")).version === "0.14.10");
-
-  // --- Attribution guard (pin 3) ---
-  const hex140 = (s) => [...s].map(ch => ch.charCodeAt(0).toString(16).padStart(2, "0")).join("");
-  const marked140 = (data) => ({ to: "0x777777779d229cdF3110e9de47943791c26300Ef", data, value: 0n, chainId: 8453 });
-  const goodData140 = "0xabcdef" + hex140("peer-cash") + hex140("peer-ref-IHCLL9");
-  ok("peer: a plan whose every tx carries exactly one referral marker after peer-cash passes the guard",
-    peerAttributionCheck([marked140(goodData140), marked140(goodData140)]).ok === true);
-  ok("peer: zero markers, two markers, reversed markers and a missing peer-cash all fail the guard",
-    peerAttributionCheck([marked140("0xabcdef")]).ok === false
-    && peerAttributionCheck([marked140(goodData140 + hex140("peer-ref-IHCLL9"))]).ok === false
-    && peerAttributionCheck([marked140("0xabcdef" + hex140("peer-ref-IHCLL9") + hex140("peer-cash"))]).ok === false
-    && peerAttributionCheck([marked140("0xabcdef" + hex140("peer-ref-IHCLL9"))]).ok === false
-    && peerAttributionCheck([]).ok === false);
-
-  // --- Prepare path against a stubbed client (pins 3, 4, 9) ---
-  const stub140 = (over = {}) => ({
-    prepare: async (input) => {
-      stub140.lastInput = input;
-      return { txs: [marked140(goodData140), marked140(goodData140)], steps: [{ kind: "approve" }, { kind: "createDeposit" }], register: { hashedOnchainIds: ["0x00"] }, accessPolicyRequired: false, accessPolicyPaymentMethods: [] };
-    },
-    prepareWithdraw: async () => ({ txs: [marked140(goodData140)], steps: [{ kind: "withdrawDeposit" }] }),
-    prepareTopUp: async () => ({ txs: [marked140(goodData140)], steps: [{ kind: "approve" }, { kind: "addFunds" }] }),
-    ...over,
-  });
-  const prep140 = await peerPrepareSell({ amountRaw: "1000000", currency: "EUR", platform: "revolut", payee: "@someone" }, stub140());
-  ok("peer: prepare returns the marked plan and is NEVER called with a source (Relay routing stays out of prepare)",
-    prep140.txs.length === 2 && !("source" in stub140.lastInput)
-    && stub140.lastInput.amount === 1000000n && stub140.lastInput.receive.platform === "revolut");
-  let attrErr140 = null;
-  try { await peerPrepareSell({ amountRaw: "1000000", currency: "EUR", platform: "revolut", payee: "@someone" }, stub140({ prepare: async () => ({ txs: [marked140("0xabcdef")], steps: [{ kind: "createDeposit" }] }) })); }
-  catch (e) { attrErr140 = e; }
-  ok("peer: a marker-less prepared plan is refused with ATTRIBUTION_MISSING before anything can be signed",
-    attrErr140 && attrErr140.code === "ATTRIBUTION_MISSING"
-    && peerErrorCopy(attrErr140).includes("missing Fluid's referral marker"));
-  let wdErr140 = null;
-  try { await peerExecuteWithdraw(null, "escrow_1", null, stub140({ prepareWithdraw: async () => ({ txs: [marked140("0xabcdef")], steps: [{ kind: "withdrawDeposit" }] }) })); }
-  catch (e) { wdErr140 = e; }
-  let tuErr140 = null;
-  try { await peerExecuteTopUp(null, "escrow_1", "1000000", stub140({ prepareTopUp: async () => ({ txs: [marked140("0xabcdef")], steps: [{ kind: "addFunds" }] }) })); }
-  catch (e) { tuErr140 = e; }
-  ok("peer: withdraw and top-up plans pass the same attribution gate before any send",
-    wdErr140 && wdErr140.code === "ATTRIBUTION_MISSING" && tuErr140 && tuErr140.code === "ATTRIBUTION_MISSING");
-  ok("peer: SDK failures map to plain copy — never a raw error (verification, minimum, referral, registration)",
-    peerErrorCopy({ code: "PAYEE_VERIFICATION_REQUIRED" }).includes("already registered with Peer")
-    && peerErrorCopy({ code: "AMOUNT_BELOW_MINIMUM" }) === "Peer cash-outs start at 0.50 USDC — increase the amount."
-    && peerErrorCopy({ code: "INVALID_REFERRAL_CODE" }).includes("paused rather than run without it")
-    && peerErrorCopy({ code: "PAYEE_REGISTRATION_FAILED" }).includes("couldn't register that handle")
-    && peerErrorCopy({ code: "ORDER_NOT_FOUND" }).includes("still indexing"));
-
-  // --- Amounts (pin 5) ---
-  ok("peer: USDC amount parsing is exact and rejects dirty input",
-    peerUsdcToRaw("1") === 1000000n && peerUsdcToRaw("0.5") === 500000n && peerUsdcToRaw("1.000001") === 1000001n
-    && peerUsdcToRaw("abc") === null && peerUsdcToRaw("1.0000001") === null && peerUsdcToRaw("") === null
-    && peerRawToUsdc(1000000n) === "1" && peerRawToUsdc("12500000") === "12.5" && peerRawToUsdc(1n) === "0.000001");
-  ok("peer: the sheet blocks below the $0.50 product floor (never at $1) with the minimum copy before any prepare",
-    appSrc140.includes("raw < 500000n") && appSrc140.includes("Peer cash-outs start at 0.50 USDC — increase the amount.")
-    && !appSrc140.includes("if (raw < 1000000n) { showSheetError"));
-  ok("peer: a sub-$1 amount carries the honest wait line on the estimate — no fast-fill promise",
-    appSrc140.includes("under $1: small sells can wait longer for a buyer to take them, until Fluid's own desk is live to take them"));
-
-  // --- Receipt conversion (finalize seam) ---
-  const vr140 = peerViemReceipt("0xhash", { status: 1, logs: [{ address: "0xE", topics: ["0xt"], data: "0x", blockHash: "0xb", blockNumber: 123, index: 4, transactionHash: "0xhash", transactionIndex: 1 }] });
-  ok("peer: an ethers receipt converts to the viem shape finalizePreparedCashout parses",
-    vr140.status === "success" && vr140.logs[0].blockNumber === 123n && vr140.logs[0].logIndex === 4
-    && coreSrc140.includes("finalizePreparedCashout(peerViemReceipt") && coreSrc140.includes("prepareAccessPolicy"));
-
-  // --- Fill-time honesty (pins 6 + 11: the §2.11 gate, Venmo shape) ---
-  const stats140 = {
-    "revolut:EUR": { fills: 1203, medianFillSeconds: 1137 },
-    "venmo:USD": { fills: 1029, medianFillSeconds: 215187 },
-    "wise:EUR+USD": { fills: 176, medianFillSeconds: 250244 },
-  };
-  const revLine140 = peerFillTimeLine(stats140, "revolut", "EUR");
-  const venLine140 = peerFillTimeLine(stats140, "venmo", "USD");
-  ok("peer: the fill-time line is the §2.8 string with the pair's real median — fast pairs pass the gate",
-    revLine140 && revLine140.line === "Buyers took orders like this in about 19 minutes over the last 30 days — an average, not a promise"
-    && revLine140.gated === true && revLine140.slow === false);
-  ok("peer: a Venmo-shaped pair (many fills, ~60h median) renders its real slow median, labelled slow, never gated as fast",
-    venLine140 && venLine140.line.includes("about 2.5 days") && venLine140.slow === true && venLine140.gated === false
-    && appSrc140.includes("This app is slow to fill — think days, not minutes."));
-  ok("peer: multi-currency set stats serve their member currencies; an unmeasured pair yields NO line (never an invented wait)",
-    peerPairFillStats(stats140, "wise", "EUR") && peerPairFillStats(stats140, "wise", "EUR").fills === 176
-    && peerFillTimeLine(stats140, "monzo", "GBP") === null && peerFillTimeLine(null, "revolut", "EUR") === null
-    && peerFillSecondsLabel(45) === "about a minute" && peerFillSecondsLabel(7675) === "about 2 hours");
-  ok("peer: the estimate line carries the ≈ binding string and the stale-reading caution",
-    appSrc140.includes("the exact rate is set at the moment a buyer takes your order")
-    && appSrc140.includes("this rate reading is old — treat it with caution"));
-
-  // --- Corridor platform order (capabilities-driven, lead first) ---
-  const capsSynth140 = { platforms: [
-    { platform: "wise", currencies: ["USD", "EUR"], payeeHint: "Wisetag", requiresIdentityAttestation: true },
-    { platform: "paypal", currencies: ["USD"], payeeHint: "email", requiresIdentityAttestation: true },
-    { platform: "zelle", currencies: ["USD"], payeeHint: "email or phone", requiresIdentityAttestation: false },
-    { platform: "venmo", currencies: ["USD"], payeeHint: "@username", requiresIdentityAttestation: false },
-    { platform: "cashapp", currencies: ["USD"], payeeHint: "$cashtag", requiresIdentityAttestation: false },
-    { platform: "xmoney", currencies: ["USD"], payeeHint: "@username", requiresIdentityAttestation: false },
-    { platform: "revolut", currencies: ["EUR", "USD"], payeeHint: "Revtag", requiresIdentityAttestation: false },
-    { platform: "monzo", currencies: ["GBP"], payeeHint: "account", requiresIdentityAttestation: false },
-  ] };
-  ok("peer: corridor platforms come from capabilities with the lead order first and attestation flags intact",
-    JSON.stringify(peerPlatformsForCurrency(capsSynth140, "USD").map(p => p.platform)) === JSON.stringify(["venmo", "cashapp", "zelle", "xmoney", "wise", "paypal", "revolut"])
-    && JSON.stringify(peerPlatformsForCurrency(capsSynth140, "EUR").map(p => p.platform)) === JSON.stringify(["revolut", "wise"])
-    && JSON.stringify(peerPlatformsForCurrency(capsSynth140, "GBP").map(p => p.platform)) === JSON.stringify(["monzo"])
-    && peerPlatformsForCurrency(capsSynth140, "USD").find(p => p.platform === "wise").requiresIdentityAttestation === true
-    && peerPlatformName("cashapp") === "Cash App" && peerPlatformName("xmoney") === "X Money");
-
-  // --- Persistence + order actions (pins 7 + 8, source level) ---
-  ok("peer: the depositId is persisted at placement, before the order card paints, and the card resumes from it",
-    appSrc140.includes("savePeerOrder({ depositId: res.depositId, owner: wallet.address")
-    && appSrc140.indexOf("savePeerOrder({ depositId: res.depositId") < appSrc140.indexOf("paintPeerOrderCard(res.depositId")
-    && appSrc140.includes("peerOrder(depositId)") && appSrc140.includes("loadPeerOrders()"));
-  ok("peer: withdraw renders exactly when nextActions includes withdraw; top-up only while in flight",
-    appSrc140.includes('(order.nextActions || []).includes("withdraw")')
-    && appSrc140.includes("order.isInFlight ? `<label class=\"tag\">Top up this order</label>")
-    && appSrc140.includes("PEER_ORDER_STATE_COPY[order.state]"));
-
-  // --- Buy book (floor policy: surface $1 where it exists, name the real smallest where it doesn't) ---
-  ok("peer: the currency hash matches the indexer's own encoding (prep-recorded NZD vector)",
-    peerCurrencyHash("NZD") === "0xdbd9d34f382e9f6ae078447a655e0816927c7c3edec70bd107de1d34cb15172e"
-    && PEER_BASE_USDC === "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" && PEER_MIN_SELL_USDC === 0.5);
-  const dep140 = (id, min, max, rem) => ({ id, depositId: id, escrowAddress: "0xE", remainingDeposits: String(rem), intentAmountMin: String(min), intentAmountMax: String(max), acceptingIntents: true, timestamp: 1 });
-  const mc140 = (depositId, code, rate) => ({ depositId, currencyCode: peerCurrencyHash(code), conversionRate: String(BigInt(Math.round(rate * 1e18))) });
-  const book140 = parsePeerBook(
-    [dep140("d1", 500000, 100000000, 100000000), dep140("d2", 5000000, 50000000, 50000000), dep140("d3", 10000000, 10000000, 5000000), dep140("d4", 1000000, 10000000, 10000000), dep140("d5", 1000000, 10000000, 10000000)],
-    [mc140("d1", "USD", 1.0), mc140("d2", "USD", 0.99), mc140("d3", "USD", 0.98), mc140("d4", "EUR", 0.9), { depositId: "d5", currencyCode: peerCurrencyHash("USD"), conversionRate: "not-a-number" }],
-    "USD");
-  ok("peer: the book parse keeps live offers only — dead (remaining < min) and hostile (non-numeric rate) rows are dropped, cheapest first",
-    book140.offerCount === 2 && book140.fillable1Count === 1 && book140.smallestMinUsdc === 0.5
-    && book140.offers[0].rate === 0.99 && book140.offers[1].rate === 1.0);
-  const book140b = parsePeerBook([dep140("d2", 5000000, 50000000, 50000000)], [mc140("d2", "USD", 0.99)], "USD");
-  ok("peer: the floor line claims $1 LIVE only when $1-fillable offers exist; otherwise it names the real smallest offer",
-    peerBookFloorLine(book140).includes("Fluid's $1 floor is live on this book")
-    && peerBookFloorLine(book140b).includes("smallest live offer starts at about $4.95")
-    && !peerBookFloorLine(book140b).includes("floor is live")
-    && peerBookFloorLine({ currency: "USD", offerCount: 0, offers: [] }).includes("No live offers"));
-
-  // --- Live client surface (offline-safe: capabilities is static) ---
-  const peerMod140 = await loadPeerSdk();
-  ok("peer: the chunk resolves to the marker-gated SDK surface with the protocol constants intact",
-    peerMod140.PEER_CHUNK_MARKER === true && typeof peerMod140.createCashClient === "function"
-    && peerMod140.toCashReferralAttributionCode("IHCLL9") === "peer-ref-IHCLL9"
-    && peerMod140.MIN_CASHOUT_AMOUNT === 10000n && peerMod140.RECOMMENDED_MIN_CASHOUT_AMOUNT === 1000000n);
-  const caps140 = await peerCapabilities();
-  ok("peer: production capabilities carry the 1 USDC recommended floor and the attestation split (Wise/PayPal attest; Venmo doesn't)",
-    caps140.amount.min === 10000n && caps140.amount.recommendedMin === 1000000n
-    && caps140.platforms.find(p => p.platform === "wise").requiresIdentityAttestation === true
-    && caps140.platforms.find(p => p.platform === "paypal").requiresIdentityAttestation === true
-    && caps140.platforms.find(p => p.platform === "venmo").requiresIdentityAttestation === false
-    && peerPlatformsForCurrency(caps140, "USD")[0].platform === "venmo"
-    && peerPlatformsForCurrency(caps140, "EUR")[0].platform === "revolut"
-    && peerPlatformsForCurrency(caps140, "GBP")[0].platform === "revolut");
-
-  // --- Sheet-render discipline (§137 resolver pin, Peer sheets) ---
-  {
-    // codeOnly140 is a MODE-STACK lexer, not §137's depth-hack
-    // stripper: the depth-hack version never pops template
-    // interpolations, so on sheets whose templates carry several
-    // ${...} (the Peer order card) it inverts — template text
-    // scans as code and code as template, flagging prose words
-    // ("Withdraw back (…") as phantom calls. The mode stack
-    // tracks interpolations and nested templates exactly, so
-    // what remains is genuinely code. (Regex literals would
-    // still fool it; these sheets contain none.)
-    const codeOnly140 = (s) => {
-      let out = "", i = 0;
-      const stack = [{ mode: "code", braces: 0 }];
-      const top = () => stack[stack.length - 1];
-      while (i < s.length) {
-        const c = s[i], n = s[i + 1], t = top();
-        if (t.mode === "code" || t.mode === "interp") {
-          if (c === "/" && n === "/") { stack.push({ mode: "lc" }); i += 2; continue; }
-          if (c === "/" && n === "*") { stack.push({ mode: "bc" }); i += 2; continue; }
-          if (c === "'") { stack.push({ mode: "sq" }); i++; continue; }
-          if (c === '"') { stack.push({ mode: "dq" }); i++; continue; }
-          if (c === "`") { stack.push({ mode: "tmpl" }); i++; continue; }
-          if (c === "{") { t.braces++; out += c; i++; continue; }
-          if (c === "}") {
-            if (t.mode === "interp" && t.braces === 0) { stack.pop(); i++; continue; }
-            t.braces--; out += c; i++; continue;
-          }
-          out += c; i++; continue;
-        }
-        if (t.mode === "lc") { if (c === "\n") { stack.pop(); out += c; } i++; continue; }
-        if (t.mode === "bc") { if (c === "*" && n === "/") { stack.pop(); i += 2; continue; } i++; continue; }
-        if (t.mode === "sq" || t.mode === "dq") { const q = t.mode === "sq" ? "'" : '"'; if (c === "\\") { i += 2; continue; } if (c === q) stack.pop(); i++; continue; }
-        // tmpl
-        if (c === "\\") { i += 2; continue; }
-        if (c === "`") { stack.pop(); i++; continue; }
-        if (c === "$" && n === "{") { stack.push({ mode: "interp", braces: 0 }); out += " "; i += 2; continue; }
-        i++;
-      }
-      return out;
-    };
-    const bodyOf140 = (name) => {
-      const st = appSrc140.indexOf(`function ${name}(`);
-      let j = appSrc140.indexOf("{", st), depth = 0;
-      for (; j < appSrc140.length; j++) {
-        if (appSrc140[j] === "{") depth++;
-        else if (appSrc140[j] === "}") { depth--; if (depth === 0) break; }
-      }
-      return appSrc140.slice(st, j + 1);
-    };
-    const defined140 = new Set();
-    for (const m of appSrc140.matchAll(/(?:^|\n)\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)) defined140.add(m[1]);
-    for (const m of appSrc140.matchAll(/(?:^|[;\n])\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g)) defined140.add(m[1]);
-    for (const m of appSrc140.matchAll(/import\s*\{([^}]*)\}\s*from/g))
-      for (let part of m[1].split(",")) { part = part.trim(); if (part) defined140.add((part.split(/\s+as\s+/)[1] || part).trim()); }
-    for (const m of appSrc140.matchAll(/(?:const|let|var)\s*\{([^}]*)\}\s*=/g))
-      for (let part of m[1].split(",")) { const nm = part.split(":")[0].trim(); if (/^[A-Za-z_$][\w$]*$/.test(nm)) defined140.add(nm); }
-    const globals140 = new Set(["Number", "String", "Boolean", "Array", "Object", "JSON", "Math", "Date", "Promise", "Error", "RegExp", "Map", "Set", "parseFloat", "parseInt", "isNaN", "isFinite", "encodeURIComponent", "decodeURIComponent", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "console", "document", "localStorage", "navigator", "fetch", "BigInt", "URL", "TextEncoder", "TextDecoder", "crypto", "atob", "btoa"]);
-    const keywords140 = new Set(["if", "for", "while", "switch", "catch", "return", "typeof", "new", "function", "await", "async", "else", "do", "in", "of", "void", "delete", "instanceof", "yield", "case"]);
-    const unresolved140 = (body) => {
-      const code = codeOnly140(body);
-      const locals = new Set();
-      for (const m of code.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) locals.add(m[1]);
-      for (const m of code.matchAll(/\(([^()]*)\)\s*=>/g)) m[1].split(",").forEach(p => { const nm = p.trim().split("=")[0].trim(); if (/^[A-Za-z_$][\w$]*$/.test(nm)) locals.add(nm); });
-      for (const m of code.matchAll(/([A-Za-z_$][\w$]*)\s*=>/g)) locals.add(m[1]);
-      const bad = new Set();
-      for (const m of code.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) {
-        const nm = m[1];
-        if (!keywords140.has(nm) && !defined140.has(nm) && !locals.has(nm) && !globals140.has(nm)) bad.add(nm);
-      }
-      return bad;
-    };
-    ok("peer: the Peer sheets reference no undefined helper — every bare call in their bodies resolves (the §137 discipline)",
-      unresolved140(bodyOf140("openPeerSellSheet")).size === 0
-      && unresolved140(bodyOf140("openPeerBuySheet")).size === 0
-      && unresolved140(bodyOf140("paintPeerOrderCard")).size === 0
-      && unresolved140(bodyOf140("loadPeerOrders")).size === 0
-      && unresolved140(bodyOf140("savePeerOrder")).size === 0
-      && unresolved140(bodyOf140("writePeerHistoryEntry")).size === 0);
-  }
+  ok("§140 removal: no Peer route is assembled in any country × mode × network × asset",
+    RAMP_COUNTRIES.every(c => ["buy", "sell"].every(m =>
+      [...Object.keys(NETWORKS), "stellar", "solana", "sui", "aptos", "tron", "tezos"].every(net =>
+        ["USDC", "USDT", "XLM", "USDSUI"].every(asset =>
+          rampRoutesFor(c.code, m, net, asset).routes.every(r => r.name !== "Peer" && !r.peer))))));
+  ok("§140 removal: the Peer sheets, order card and local order records are gone from the app",
+    !appSrc140.includes("openPeerSellSheet") && !appSrc140.includes("openPeerBuySheet")
+    && !appSrc140.includes("paintPeerOrderCard") && !appSrc140.includes("PEER_ORDERS_KEY")
+    && !appSrc140.includes("data-ramp-peer") && !appSrc140.includes("peerExecuteSell"));
+  ok("§140 removal: the core Peer section, SDK loader, referral and corridors are gone from wallet-core",
+    !coreSrc140.includes("peerExecuteSell") && !coreSrc140.includes("loadPeerSdk") && !coreSrc140.includes("installPeerSdk")
+    && !coreSrc140.includes("PEER_REFERRAL_CODE") && !coreSrc140.includes("PEER_SELL_CORRIDORS") && !coreSrc140.includes("peerCashClient")
+    && !coreSrc140.includes("createCashClient") && !coreSrc140.includes('import("./peer.chunk.js")'));
+  ok("§140 removal: src/peer.js is deleted and no peer chunk is built or published",
+    !ex140(new URL("../src/peer.js", import.meta.url))
+    && !buildSrc140.includes('entryPoints: ["src/peer.js"]') && !publishSrc140.includes("peer.chunk.js"));
+  ok("§140 removal: the @zkp2p/cash dependency remains in package.json, unused (left deliberately to avoid lockfile churn)",
+    pkg140.dependencies["@zkp2p/cash"] === "0.7.3");
+  ok("§140 removal: NG sell still equals Linq alone everywhere it did before",
+    JSON.stringify(rampRoutesFor("NG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Linq"])
+    && JSON.stringify(rampRoutesFor("NG", "sell", "stellar", "USDC").routes.map(r => r.name)) === JSON.stringify(["Linq"])
+    && JSON.stringify(rampRoutesFor("NG", "sell", "stellar", "XLM").routes.map(r => r.name)) === JSON.stringify(["Linq"]));
 }
 
 // ---------- §142 (2026-11-16): the donate page ----------
@@ -23085,19 +22834,19 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
   ok("§143: UG keeps its surviving route — buy empty, sell the labelled LocalCoinSwap row, with Settu behind it since 2026-11-27",
     rampRoutesFor("UG", "buy", "bsc", "USDC").routes.length === 0
     && JSON.stringify(rampRoutesFor("UG", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
-  ok("§143: ZA keeps Mt Pelerin on sell only, untouched by the removal — buy lost it to the 2026-12-03 cut",
+  ok("§143: ZA is empty on both sides now — Mt Pelerin left with the 2026-12-09 full cut (buy had already lost it to the 2026-12-03 cut)",
     JSON.stringify(rampRoutesFor("ZA", "buy", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([])
-    && JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify(["Mt Pelerin"]));
+    && JSON.stringify(rampRoutesFor("ZA", "sell", "bsc", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
   ok("§143: Nigeria's sell sheet restates the gap in platform-neutral words — every size, small sells under ₦5,000 included, Fluid's own desk the planned fix",
     appSrc143.includes("That gap covers every naira sell size today")
     && appSrc143.includes("small sells under ₦5,000 included")
     && appSrc143.includes("Fluid's own desk is the planned fix"));
   // (2026-11-30: evaluated at "base" — Peer's badges exist only
   // where Peer assembles, and Peer serves Base only.)
-  ok("§143: no Fonbnk badge survives anywhere — sell badges are Peer's alone, on Peer's corridors only",
+  ok("§143: no badge survives anywhere — Fonbnk's left in 2026-11-16 and Peer's left with the 2026-12-09 cut; every sell sheet is badgeless",
     RAMP_COUNTRIES.every(c => {
       const s = rampRoutesFor(c.code, "sell", "base", "USDC").routes.filter(r => r.badge).map(r => r.name);
-      return ["USD", "EUR", "GBP"].includes(c.fiat) ? (s.length === 1 && s[0] === "Peer") : s.length === 0;
+      return s.length === 0;
     }));
 }
 
@@ -28999,9 +28748,9 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   ok("kyc: the ramp sheet consults the requirement declaration before any route proceeds",
     appSrcK.includes("const req = rampVerificationRequirement(providerName, mode);")
     && appSrcK.includes("walletVerifiedFor(localStorage.getItem(VAULT_KEY), req.verifier)")
-    && (appSrcK.match(/ensureRampVerification\(b\.dataset\.rampProvider, b\.dataset\.rampMode\)/g) || []).length === 2
-    && (appSrcK.match(/data-ramp-provider="\$\{esc\(r\.name\)\}"/g) || []).length === 2);
-  const urlHandlerSrc = appSrcK.slice(appSrcK.indexOf('querySelectorAll("[data-ramp-url]")'), appSrcK.indexOf('querySelectorAll("[data-ramp-peer]")'));
+    && (appSrcK.match(/ensureRampVerification\(b\.dataset\.rampProvider, b\.dataset\.rampMode\)/g) || []).length === 1
+    && (appSrcK.match(/data-ramp-provider="\$\{esc\(r\.name\)\}"/g) || []).length === 1);
+  const urlHandlerSrc = appSrcK.slice(appSrcK.indexOf('querySelectorAll("[data-ramp-url]")'), appSrcK.indexOf("kickBench(code);", appSrcK.indexOf('querySelectorAll("[data-ramp-url]")')));
   ok("kyc: a link route opens only after the verification check returns true",
     urlHandlerSrc.indexOf("ensureRampVerification") > -1
     && urlHandlerSrc.indexOf("ensureRampVerification") < urlHandlerSrc.indexOf("window.open"));
@@ -29105,9 +28854,8 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   ok("reuse: the link handler runs the reuse gate before the offramp link-out",
     urlHandlerSrc.indexOf("ensureReuseGate") > -1
     && urlHandlerSrc.indexOf("ensureReuseGate") < urlHandlerSrc.indexOf("window.open"));
-  const peerHandlerSrc = appSrcK.slice(appSrcK.indexOf('querySelectorAll("[data-ramp-peer]")'), appSrcK.indexOf('querySelectorAll("[data-ramp-peer]")') + 700);
-  ok("reuse: the peer handler runs the reuse gate before opening its sheet",
-    peerHandlerSrc.includes("ensureReuseGate") && peerHandlerSrc.indexOf("ensureReuseGate") < peerHandlerSrc.indexOf("openPeer"));
+  ok("reuse: no peer handler exists any more — the whole Peer integration left in the 2026-12-09 cut, so no sheet needs its gate",
+    !appSrcK.includes('querySelectorAll("[data-ramp-peer]")') && !appSrcK.includes("openPeer"));
   ok("reuse: the gated sell row stays live with the gate note and a VERIFICATION NEEDED pill; the verified row shows the normal note",
     appSrcK.includes("LINQ_SELL_GATE_NOTE : r.note")
     && appSrcK.includes("VERIFICATION NEEDED")
