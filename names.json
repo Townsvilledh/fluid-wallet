@@ -329,5 +329,13 @@
     "sol": "HdMMb9V9h3Feoph82fpsm4p5BmNJxRgCwfCHVedv8urp",
     "tron": "TWNbqVUGyyavait8nMnCFaeKvVirduUaQY",
     "sui": "0x9e313e908d36dba865f9a3c34e1332573b8f8557c9bc27dc3ca27bf349d5833e"
+  },
+  "durex": {
+    "evm": "0x397aaC4D0b82DFf9f79FC0041FE7480F35E04601",
+    "btc": "bc1q2mkk53cxz4dtjcf8trpsaxet0drd6ecj2jt89e",
+    "algo": "NZRCHJWONBWEZO6IOX2SHERIKEUZCOPK4SICSAFQK566GE3W7H6YGTOG2U",
+    "sol": "81fyEXBDfBBBddMrBGqcjAjiB7MTBQyTRgXSPKzVSFxm",
+    "tron": "TFD8UTzwbAfBwyaXQooGa29T7UtDgbrJaw",
+    "sui": "0xaf4f5176488c2f2cf40cf9c67a68d81f4c0e3a5579448010193cbd195f59f963"
   }
 }
