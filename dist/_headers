@@ -15,3 +15,5 @@
   Cache-Control: public, max-age=0, must-revalidate
 /fluid-wallet.html
   Cache-Control: public, max-age=0, must-revalidate
+/404.html
+  Cache-Control: public, max-age=0, must-revalidate

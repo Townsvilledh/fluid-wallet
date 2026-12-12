@@ -74,6 +74,11 @@ copyFileSync("src/index.html", "dist/index.html");
 copyFileSync("tools/recovery.html", "dist/recovery.html");
 copyFileSync("names.json", "dist/names.json");
 copyFileSync("public/_headers", "dist/_headers");
+// Real 404 page (2026-12-12): without dist/404.html the hosts serve
+// the app shell with HTTP 200 for any bad path, so a mistyped or
+// dead link looks like the wallet. Cloudflare Pages and GitHub
+// Pages both serve 404.html with a true 404 status.
+copyFileSync("public/404.html", "dist/404.html");
 // Agent manifest (agent kit, 2026-11-09): served at the root AND at the
 // well-known path — one source file, two published copies.
 mkdirSync("dist/.well-known", { recursive: true });

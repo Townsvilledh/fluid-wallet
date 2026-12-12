@@ -6972,6 +6972,38 @@ export const NAMES_REGISTRY_URL = "https://fluid-wallet.pages.dev/names.json";
  *  sat on Cloudflare, which also keeps it fresh between releases
  *  via the name-claims processor's publish step. */
 export const NAMES_REGISTRY_FALLBACK_URL = "https://www.fluidwallet.dpdns.org/names.json";
+/** Canonical-host guard (Lille bug hunt, 2026-12-12): apex, www and
+ *  the pages.dev host all serve byte-identical files, but browser
+ *  storage is per-origin — a vault created on one address is
+ *  invisible on the others, so the same person saw "unlock" on the
+ *  apex and "create/import" on www and could create a second wallet
+ *  by accident. www is the declared canonical host (canonical link,
+ *  sitemap, agent manifest). On an alias host: no vault here ->
+ *  redirect to canonical (nothing to strand); vault here -> stay
+ *  and warn (redirecting would hide their wallet). Any other host
+ *  (localhost, single-file, mirrors) is left alone. */
+export const FLUID_CANONICAL_HOST = "www.fluidwallet.dpdns.org";
+export const FLUID_ALIAS_HOSTS = ["fluidwallet.dpdns.org", "fluid-wallet.pages.dev"];
+export function canonicalHostAction(hostname, hasVault) {
+  const h = String(hostname || "").toLowerCase();
+  if (!FLUID_ALIAS_HOSTS.includes(h)) return "stay";
+  return hasVault ? "warn" : "redirect";
+}
+/** Live username-preview hint (Lille bug hunt, 2026-12-12): the
+ *  preview lowercases silently and showed over-length/invalid names
+ *  as if they were claimable; validation only fired at the Create
+ *  click. Returns "" for empty/valid input, else the plain reason
+ *  the name cannot be claimed as typed. */
+export function fluidNamePreviewHint(raw) {
+  const typed = String(raw || "").trim();
+  if (!typed) return "";
+  const n = normalizeFluidName(typed);
+  if (!n) return "";
+  if (n.length > 20) return `Too long: usernames are 3-20 characters (this is ${n.length}). It will not be truncated — shorten it.`;
+  if (!validateFluidName(n)) return "Usernames are 3-20 chars: letters, numbers, underscore; start with a letter.";
+  if (typed !== n && typed.toLowerCase() === n) return "Usernames are lowercase — it will be claimed exactly as shown.";
+  return "";
+}
 export function validateFluidName(name) {
   return /^[a-z][a-z0-9_]{2,19}$/.test(name || "");
 }

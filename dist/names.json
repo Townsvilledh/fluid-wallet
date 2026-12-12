@@ -305,5 +305,45 @@
     "sol": "8T63bC58eS79b38s4iEavf56uUUAwfEHKAzecycpmLNV",
     "tron": "TPu1xjSvncZ1ATeMRunzyKaw1R36G1iGbp",
     "sui": "0x4de19fd2f4c47677bc20a7e4364487a3a6bd98473f0358fad7b434c25947e0a3"
+  },
+  "walk1209zz7": {
+    "evm": "0xcce466EEEEAe2d2b1bcbe5F30CA4f86559c0F020",
+    "btc": "bc1qyd7rp2j0j382nkjf9k4am497a3dtz03kwey48h",
+    "algo": "VT4JNZTEAWJZ7X5SESR5PNHQOSD7O6OWH3OUOZ5CRY3QMISDKIMYS37Y2E",
+    "sol": "7QDYAYxZnHEAkzfe5SohottczUrGxrhNH5Pwhmn22CCY",
+    "tron": "TUeaTr6oGRP6TgMKRt1u5KUstZ7Ve7qmm5",
+    "sui": "0xcb64b4c5c8fb3678843e0ec6219f5892368392e2a9f6909438093547373d7bf5"
+  },
+  "annpavel": {
+    "evm": "0xAE25FA62c9308c3Ea64f771d18c651969Ee16AC4",
+    "btc": "bc1qxnqs04s8w0fdu884ldhfc9hmpxvl77dra9yxnu",
+    "algo": "LXZLYIVKU7SEWU4367FEAC3KLCVLJNXJPK5PXDACM6AMJIVLM6MNDEOB44",
+    "sol": "5mEwqTHxmUc1FLMHrcmunsXeY288bBByst3iYQ4vM9Sb",
+    "tron": "TRr25CZD7scEL3n2MoCTSs9rijepPQfHeh",
+    "sui": "0xb58c15680c286401967b494814b44213c5dc7eec8352301f90b324a2f3882d06"
+  },
+  "moyinoluwa77": {
+    "evm": "0xDfCf250023f717EccA6b5CA93BEe8d6C6Ec039F1",
+    "btc": "bc1qexjav53ank7m3jutrdsevzhldjuzts9ns7ksu5",
+    "algo": "QU3PQWYQPPJHIISE2E4ZULLR2LJR6NP23UUZ6H6ULDLRDLZEB7UWLQDDHQ",
+    "sol": "HdMMb9V9h3Feoph82fpsm4p5BmNJxRgCwfCHVedv8urp",
+    "tron": "TWNbqVUGyyavait8nMnCFaeKvVirduUaQY",
+    "sui": "0x9e313e908d36dba865f9a3c34e1332573b8f8557c9bc27dc3ca27bf349d5833e"
+  },
+  "durex": {
+    "evm": "0x397aaC4D0b82DFf9f79FC0041FE7480F35E04601",
+    "btc": "bc1q2mkk53cxz4dtjcf8trpsaxet0drd6ecj2jt89e",
+    "algo": "NZRCHJWONBWEZO6IOX2SHERIKEUZCOPK4SICSAFQK566GE3W7H6YGTOG2U",
+    "sol": "81fyEXBDfBBBddMrBGqcjAjiB7MTBQyTRgXSPKzVSFxm",
+    "tron": "TFD8UTzwbAfBwyaXQooGa29T7UtDgbrJaw",
+    "sui": "0xaf4f5176488c2f2cf40cf9c67a68d81f4c0e3a5579448010193cbd195f59f963"
+  },
+  "yngeeerbless": {
+    "evm": "0x32A3e81411Ace24A0c51DD7750AB2FB52148a19f",
+    "btc": "bc1qd0kvlh45kmehs7hfx6svqnfzmf45sf4mf8xk6f",
+    "algo": "PIDLFLMB6XTV6GDNRXNMO4P5LAJPUAGUXHY4WO45U5A4GGWHGHRBSEPOXY",
+    "sol": "AShKfiHg7qy3aopJdCJw7rAxEW6SWJWBwjLgWXX1QRSS",
+    "tron": "TEay95Tdoz7yeCt6rPCUW3Sc2x3wG5TFWz",
+    "sui": "0x5bcb75a1254cf8b502f9439bbb32cf5d761e0ab841e4d2406050ede068bbc263"
   }
 }

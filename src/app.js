@@ -37,7 +37,7 @@ import {
   cosmosAddresses, getCosmosBalances, getCosmosAllBalances, sendCosmos, estimateCosmosFee, isValidCosmosAddress, formatCosmosSendIntent, COSMOS_CHAINS,
   SKIP_ASSETS, skipChainOf, executeSkipSwapRoute, executeOpenOceanSwapRoute, executeSoroswapSwapRoute,
   RECEIVE_NETWORKS, filterReceiveNetworks, receiveNetworkMatches, rankPickerTokens, pickerListState, cosmosSendSelection,
-  FLUID_DOMAIN, validateFluidName, normalizeFluidName, buildNameEntry, resolveFluidName, resolveChainRecipient, fetchNameRegistry, findNameForAddresses, lightningInvoiceForAddress, lightningTargetForNameEntry,
+  FLUID_DOMAIN, validateFluidName, normalizeFluidName, canonicalHostAction, FLUID_CANONICAL_HOST, fluidNamePreviewHint, buildNameEntry, resolveFluidName, resolveChainRecipient, fetchNameRegistry, findNameForAddresses, lightningInvoiceForAddress, lightningTargetForNameEntry,
   buildSeedQuiz, seedQuizResults, seedQuizPassed, fetchServedBuildStamp, staleBuildAction,
   buildSignedNameClaim, publishNameClaimEvent, publishNameClaimEventDetailed, queryNameClaimEvent, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_REPAIR_AFTER_MS,
   lnErrorText, parseSisPathsInput, lnReceiveTransition, lnReceiveView, lnReceivePlan, lnLsps2OpeningFeeMsat, waitForLnPeerConnected,
@@ -111,6 +111,31 @@ if (window.top !== window.self) {
   throw new Error("Fluid does not run inside a frame.");
 }
 const VAULT_KEY = "fluid_vault_v1";
+// Canonical-host guard (2026-12-12): apex/www/pages.dev serve the
+// same files but storage is per-origin, so a vault on one address
+// is invisible on another ("unlock" here, "create/import" there).
+// Alias host with no vault -> go canonical before anything renders
+// (nothing stored here to strand). Alias host WITH a vault -> stay
+// (redirecting would hide their wallet) and say so in a banner.
+let aliasHostWithVault = false;
+try {
+  const hostAction = canonicalHostAction(location.hostname, !!localStorage.getItem(VAULT_KEY));
+  if (hostAction === "redirect") {
+    location.replace("https://" + FLUID_CANONICAL_HOST + location.pathname + location.search + location.hash);
+    throw new Error("Redirecting to the canonical Fluid address.");
+  }
+  aliasHostWithVault = hostAction === "warn";
+} catch (e) {
+  if (e && /canonical Fluid address/.test(e.message || "")) throw e;
+  /* storage unavailable: never block the wallet on the guard */
+}
+if (aliasHostWithVault && document.body) {
+  const bar = document.createElement("div");
+  bar.setAttribute("role", "note");
+  bar.style.cssText = "background:#3a2a12;color:#f5f0e8;padding:10px 14px;font-size:14px;text-align:center";
+  bar.textContent = "Your wallet is stored on this address (" + location.hostname + "). Fluid's main address is " + FLUID_CANONICAL_HOST + " — a wallet stored here does not appear there, so do not create a second wallet there. To move, import this wallet's seed phrase at the main address.";
+  document.body.prepend(bar);
+}
 const NAME_CLAIM_KEY = "fluid_name_claim"; // the device-held signed name claim + its publish state
 const HISTORY_KEY = "fluid_history_v1";
 const BACKUP_STATE_KEY = "fluid_backup_state"; // "pending" | "confirmed" — the seed-backup quiz state (audit P1-1); wallet-scoped like fluid_name
@@ -14345,6 +14370,8 @@ let pendingName = null;
 $("createName").addEventListener("input", () => {
   const n = normalizeFluidName($("createName").value);
   $("createNamePreview").textContent = (n || "you") + "." + FLUID_DOMAIN;
+  const hint = $("createNameHint");
+  if (hint) hint.textContent = fluidNamePreviewHint($("createName").value);
 });
 // A password error must not outlive the fix (cosmetic, QA
 // 2026-11-07): as soon as the typed password is valid (and the
@@ -16449,6 +16476,7 @@ $("wipeBtn").onclick = () => {
     // so reset it explicitly — it must not keep showing the removed
     // wallet's name (cosmetic, QA 2026-11-07).
     $("createNamePreview").textContent = "you." + FLUID_DOMAIN;
+    const nameHint = $("createNameHint"); if (nameHint) nameHint.textContent = "";
     msg("onboardMsg", "");
     closeSheet(); refreshGate();
   };

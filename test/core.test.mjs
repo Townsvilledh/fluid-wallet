@@ -2,7 +2,7 @@
 import assert from "node:assert";
 import { readFileSync, statSync, readdirSync } from "node:fs";
 import { FetchRequest, FetchResponse } from "ethers";
-import { createVault, importVault, unlockVault, classifyKeyExposure, parseEsploraExposure, parseBlockcypherExposure, getBitcoinExposure, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, buildNameEntry, findNameForAddresses, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
+import { createVault, importVault, unlockVault, classifyKeyExposure, parseEsploraExposure, parseBlockcypherExposure, getBitcoinExposure, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, canonicalHostAction, fluidNamePreviewHint, buildNameEntry, findNameForAddresses, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
 import { parseAcrossQuote, acrossSupportsPair, buildAcrossQuoteParams, checkAcrossDepositBounds, acrossExecutableSteps, acrossQuoteArgs, ACROSS_HANDLERS, ACROSS_MESSAGE_ADAPTERS, ACROSS_APP_FEE_RECIPIENT, ACROSS_CHAIN_IDS, ACROSS_SPOKE_POOLS } from "../src/wallet-core.js";
 import { checkCetusPtbSafety, composeCetusSwapTx, getCetusSwapRoute, parseCetusRoute, cetusCoinTypeOf, cetusSupportsPair, CETUS_AGGREGATOR_PACKAGE, CETUS_FEE_RECEIVER } from "../src/wallet-core.js";
 import { AGGREGATOR_V3_CONFIG as CETUS_SDK_CONFIG } from "@cetusprotocol/aggregator-sdk";
@@ -25264,7 +25264,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
       return fail();
     };
     const makeWindow158 = (seedEntries) => {
-      const dom = new JSDOM(html158, { url: "https://fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
+      const dom = new JSDOM(html158, { url: "https://www.fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
       const { window } = dom;
       window.CSS = window.CSS || {};
       if (!window.CSS.escape) window.CSS.escape = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
@@ -25551,7 +25551,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     return fail();
   };
   const makeWindowD = (seedEntries) => {
-    const dom = new JSDOM(htmlD, { url: "https://fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
+    const dom = new JSDOM(htmlD, { url: "https://www.fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
     const { window } = dom;
     window.CSS = window.CSS || {};
     if (!window.CSS.escape) window.CSS.escape = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
@@ -28143,7 +28143,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     return fail();
   };
   const makeWindow160 = (seedEntries) => {
-    const dom = new JSDOM(html160, { url: "https://fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
+    const dom = new JSDOM(html160, { url: "https://www.fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
     const { window } = dom;
     window.CSS = window.CSS || {};
     if (!window.CSS.escape) window.CSS.escape = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
@@ -28953,7 +28953,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     return fail();
   };
   const makeWindowKD = (seedEntries) => {
-    const dom = new JSDOM(htmlKD, { url: "https://fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
+    const dom = new JSDOM(htmlKD, { url: "https://www.fluidwallet.dpdns.org/", runScripts: "outside-only", pretendToBeVisual: true });
     const { window } = dom;
     window.CSS = window.CSS || {};
     if (!window.CSS.escape) window.CSS.escape = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
@@ -29802,6 +29802,41 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     && app161.includes("const stillLoading = HOME_FAMILIES.some(k => !famLoaded.has(k)) || evmChainsPending.size > 0;"));
   ok("§161: a chain page whose family is still reading renders skeletons plus a Loading label, on both page shapes",
     app161.split("Loading ${esc(scope.name || scope.key)}…").length - 1 >= 2);
+}
+
+
+// ---------- §162 Lille bug-hunt fixes (2026-12-12) ----------
+{
+  ok("§162: canonical host stays, alias without vault redirects, alias with vault warns (never stranded)",
+    canonicalHostAction("www.fluidwallet.dpdns.org", false) === "stay"
+    && canonicalHostAction("www.fluidwallet.dpdns.org", true) === "stay"
+    && canonicalHostAction("fluidwallet.dpdns.org", false) === "redirect"
+    && canonicalHostAction("fluid-wallet.pages.dev", false) === "redirect"
+    && canonicalHostAction("fluidwallet.dpdns.org", true) === "warn"
+    && canonicalHostAction("fluid-wallet.pages.dev", true) === "warn"
+    && canonicalHostAction("localhost", false) === "stay"
+    && canonicalHostAction("", false) === "stay");
+  ok("§162: username preview hint names over-length, invalid chars and silent lowercasing; valid/empty stay quiet",
+    fluidNamePreviewHint("") === ""
+    && fluidNamePreviewHint("kemi_2") === ""
+    && /Too long/.test(fluidNamePreviewHint("a".repeat(21)))
+    && /3-20 chars/.test(fluidNamePreviewHint("has space!"))
+    && /lowercase/.test(fluidNamePreviewHint("Kemi")));
+  const app162 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const html162 = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  const build162 = readFileSync(new URL("../scripts/build.mjs", import.meta.url), "utf8");
+  const manifest162 = JSON.parse(readFileSync(new URL("../public/fluid-agent.json", import.meta.url), "utf8"));
+  ok("§162: app wires the host guard and the live preview hint; 404 page is built and published",
+    app162.includes("canonicalHostAction(location.hostname")
+    && app162.includes('fluidNamePreviewHint($("createName").value)')
+    && html162.includes('id="createNameHint"')
+    && build162.includes('copyFileSync("public/404.html", "dist/404.html")')
+    && readFileSync(new URL("../public/404.html", import.meta.url), "utf8").includes("Page not found"));
+  ok("§162: agent manifest registry is canonical with the www fallback named",
+    manifest162.registry === "https://fluid-wallet.pages.dev/names.json"
+    && manifest162.registryFallback === "https://www.fluidwallet.dpdns.org/names.json"
+    && manifest162.claimProtocol.registryFallback === "https://www.fluidwallet.dpdns.org/names.json"
+    && manifest162.canonicalHost === "www.fluidwallet.dpdns.org");
 }
 
 console.log(`\n${passed} checks passed`);
