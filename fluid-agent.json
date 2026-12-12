@@ -29,7 +29,8 @@
         "Typical landing is ~1–2 minutes; the processor runs every 5 minutes, so allow up to ~25 minutes before treating a claim as lost.",
         "While waiting, keep the pending record { name, eventId, acceptedRelays, publishedAt } — the app persists it with the wallet's stored state at the create click and surfaces it on Home and More until the name verifies live, so an interrupted creation reopens knowing the claim is still owed."
       ]
-    }
+    },
+    "registryFallback": "https://www.fluidwallet.dpdns.org/names.json"
   },
   "creationPaths": {
     "programmatic": {
@@ -175,5 +176,7 @@
   "site": "https://www.fluidwallet.dpdns.org",
   "source": "https://codeberg.org/Townsvilledh/fluid-wallet",
   "summary": "Fluid is an agent wallet. Any AI agent can (1) create a wallet FOR its user — the seed is shown to the user and never retained by the agent, the user sets the password and confirms the backup, and the agent keeps no spending power — or (2) hold a wallet OF ITS OWN, operating inside deployer-set spending caps and allowlists, with human approval above thresholds and a kill path. Both modes are live today.",
-  "version": 1
+  "version": 1,
+  "registryFallback": "https://www.fluidwallet.dpdns.org/names.json",
+  "canonicalHost": "www.fluidwallet.dpdns.org"
 }
