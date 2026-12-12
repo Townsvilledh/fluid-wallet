@@ -1335,7 +1335,7 @@ ok("platform fee collection enabled", PLATFORM_FEE_COLLECTION_ENABLED === true);
 // echo verification, probed live for ADA both directions) is proven in §120.
 // Stellar joined 2026-11-15 WITH the same review (audit gap #9): its rails
 // are the Soroswap Aggregator (intra-chain; partner-fee echo verification,
-// collecting=false until Soroswap activates the account — §129) and 1Click
+// collecting at 50 bps since activation 2026-12-12 — §129) and 1Click
 // as a DESTINATION only (the fleet capture posture; Stellar as an origin is
 // refused by the rail and needs MEMO deposits sendStellar cannot carry).
 // Its destination prices under the fee law's default ceiling.
@@ -20679,10 +20679,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 // plainly: the 1Click fixtures are the research probe's LIVE
 // captures (research_notes/fluid-stellar-soroswap-20261115);
 // the Soroswap quote fixtures are DOCUMENTED-SHAPE
-// constructions — no live Soroswap quote exists, because
-// every endpoint needs an API key this build does not have
-// (the research's live proof is the 401 MISSING_CREDENTIAL
-// answer), and their amounts are the probe's live SDEX
+// constructions (written before activation; live echo proven
+// 2026-12-12 at 50 bps, fixtures stay hermetic), and their
+// amounts are the probe's live SDEX
 // quotes (36 XLM -> 4.9665713 USDC; 20 USDC -> 144.5749350
 // XLM). The XDR bounds pins run on synthetic envelopes built
 // with the bundled SDK in-test. POSTs to
@@ -20700,7 +20699,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   const XLM_SAC129 = "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA";
   const USDC_SAC129 = "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75";
   const USDC_ROW129 = "USDC:" + STELLAR_USDC_ISSUER;
-  const KEY129 = { apiKey: "sk_test_gap9" };
+  const KEY129 = { apiKey: "sk_test_gap9", partnerBps: 0 }; // hermetic: shipped default is 50 since 2026-12-12
 
   // Registry + config posture.
   ok("gap9 registry: Stellar joins the swap universe under its sentinel ids",
@@ -20710,9 +20709,10 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && destNativeTokenAddress("stellar") === "xlm"
     && swapOwnAddressFor("stellar", { stellar: OWNER129 }) === OWNER129
     && swapOwnAddressFor("stellar", { stellar: "not-an-address" }) === null);
-  ok("gap9 config: shipped posture is no key + no partner rate (the surface is absent, capture off)",
-    SOROSWAP_API_KEY === "" && SOROSWAP_PARTNER_BPS === 0
-    && soroswapConfig().apiKey === null && soroswapConfig().partnerBps === 0
+  ok("gap9 config: shipped posture is key + 50 bps partner rate (activated 2026-12-12, live echo proven)",
+    SOROSWAP_API_KEY.startsWith("sk_") && SOROSWAP_PARTNER_BPS === 50
+    && soroswapConfig().apiKey === SOROSWAP_API_KEY && soroswapConfig().partnerBps === 50
+    && soroswapConfig({ apiKey: "" }).apiKey === null && soroswapConfig({ partnerBps: 0 }).partnerBps === 0
     && soroswapConfig({ apiKey: " sk_x " }).apiKey === "sk_x"
     && soroswapConfig({ partnerBps: 24 }).partnerBps === 0 && soroswapConfig({ partnerBps: 25 }).partnerBps === 25
     && soroswapConfig({ partnerBps: 300 }).partnerBps === 300 && soroswapConfig({ partnerBps: 301 }).partnerBps === 0);
@@ -20726,7 +20726,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && stellarSacAddress(stellarSwapAssetFor(USDC_ROW129)) === USDC_SAC129
     && SOROSWAP_AGGREGATOR_CONTRACT === "CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4");
   ok("gap9 supports: no key configured = no pair (honest absence); with a key, distinct Stellar assets only",
-    soroswapSupportsPair({ fromChainKey: "stellar", fromTokenAddress: "xlm", toChainKey: "stellar", toTokenAddress: USDC_ROW129 }) === null
+    soroswapSupportsPair({ fromChainKey: "stellar", fromTokenAddress: "xlm", toChainKey: "stellar", toTokenAddress: USDC_ROW129 }, soroswapConfig({ apiKey: "" })) === null
+    && soroswapSupportsPair({ fromChainKey: "stellar", fromTokenAddress: "xlm", toChainKey: "stellar", toTokenAddress: USDC_ROW129 })?.to.symbol === "USDC"
     && soroswapSupportsPair({ fromChainKey: "stellar", fromTokenAddress: "xlm", toChainKey: "stellar", toTokenAddress: USDC_ROW129 }, soroswapConfig(KEY129))?.to.symbol === "USDC"
     && soroswapSupportsPair({ fromChainKey: "stellar", fromTokenAddress: "xlm", toChainKey: "stellar", toTokenAddress: "xlm" }, soroswapConfig(KEY129)) === null
     && soroswapSupportsPair({ fromChainKey: "stellar", fromTokenAddress: "xlm", toChainKey: "base", toTokenAddress: USDC_ROW129 }, soroswapConfig(KEY129)) === null
@@ -20791,7 +20792,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
       && seenBody.tradeType === "EXACT_IN" && seenBody.slippageBps === SOROSWAP_SLIPPAGE_BPS
       && JSON.stringify(seenBody.protocols) === JSON.stringify(SOROSWAP_PROTOCOLS)
       && !!r && r.provider === "soroswap" && r.collecting === false);
-    const noKey = await getSoroswapSwapRoute(args129, { fetchImpl: stubQuote });
+    const noKey = await getSoroswapSwapRoute(args129, { soroswap: { apiKey: "", partnerBps: 0 }, fetchImpl: stubQuote });
     const otherDest = await getSoroswapSwapRoute({ ...args129, toAddress: "GD24VM7QW7WMWXHSHQTXDLVDPYYYU57IF2DFEVZ6ALUATVFJSBPGXGBR" }, { soroswap: KEY129, fetchImpl: stubQuote });
     ok("gap9 adapter: absent without a key, and a quote addressed away from the owner is never offered",
       noKey === null && otherDest === null);
@@ -20891,7 +20892,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     ok("gap9 exec: a build spending a stale sequence refuses before anything is sent",
       !!staleThrew && /went stale/.test(staleThrew.message) && stale.state.sends === 0);
     let noKeyThrew = null;
-    try { await executeSoroswapSwapRoute(wallet129, route129, () => {}, { fetchImpl: happy.f }); } catch (e) { noKeyThrew = e; }
+    try { await executeSoroswapSwapRoute(wallet129, route129, () => {}, { soroswap: { apiKey: "", partnerBps: 0 }, fetchImpl: happy.f }); } catch (e) { noKeyThrew = e; }
     globalThis.fetch = realFetch129b;
     ok("gap9 exec: without a configured key the executor refuses (the surface is absent)",
       !!noKeyThrew && /aren't available/.test(noKeyThrew.message));
@@ -20944,9 +20945,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ok("gap9 app: execution dispatches Soroswap routes to the core executor with the stellar.expert link",
     appSrc129.includes('route.provider === "soroswap"') && appSrc129.includes("executeSoroswapSwapRoute(wallet, route")
     && appSrc129.includes("srcExplorer = STELLAR_EXPLORER") && appSrc129.includes("k === \"stellar\" ? STELLAR_EXPLORER"));
-  ok("gap9 core: the capture gate is stated in the source — collecting ships false until activation + a proven echo",
-    coreSrc129.includes("export const SOROSWAP_API_KEY = \"\"") && coreSrc129.includes("export const SOROSWAP_PARTNER_BPS = 0")
-    && coreSrc129.includes("Activation is PENDING") && coreSrc129.includes("NEVER re-simulate"));
+  ok("gap9 core: the capture gate is stated in the source — activated 2026-12-12 at 50 bps with a proven live echo",
+    coreSrc129.includes("export const SOROSWAP_API_KEY = \"sk_") && coreSrc129.includes("export const SOROSWAP_PARTNER_BPS = 50")
+    && coreSrc129.includes("ACTIVATED") && coreSrc129.includes("NEVER re-simulate"));
 }
 
 // 130. Aptos CCTP V2 (audit gap #10, 2026-11-15): Circle's

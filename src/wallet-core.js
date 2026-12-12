@@ -13689,11 +13689,16 @@ export async function executeOpenOceanSwapRoute(wallet, route, onProgress = () =
  * (25–300 bps, set on the ACCOUNT, never per-quote — feeBps
  * in a /quote body is accepted and IGNORED) echoes in quotes
  * as platformFee {feeBps, feeAmount}, taken from the INPUT
- * token, ONLY once Soroswap manually ACTIVATES the account
- * as a partner. Activation is PENDING (signup + the
- * dev@paltalabs.io email are operator-side steps outside
- * this build), so this port ships collecting=false, honestly
- * displayed: SOROSWAP_PARTNER_BPS stays 0, and the echo
+ * token, once the rate is set in the console. ACTIVATED
+ * 2026-12-12: 50 bps set in console.soroswap.finance (partner
+ * id f24dcbcad, fee share 50% per console) and the live echo
+ * proven the same day (10 XLM -> USDC quote: platformFee
+ * {feeBps: 50, feeAmount: "500000"} = floor(amountIn x 50 /
+ * 10000) exactly), so SOROSWAP_PARTNER_BPS = 50 and routes
+ * ship collecting=true. Payout wallet is still Missing in
+ * the console (DripBot Stellar must be funded + hold a USDC
+ * trustline first) — quotes echo regardless; settlement
+ * needs that wallet set. The echo
  * verification is wired from day one — with a partner rate
  * configured, a quote collects ONLY when its echoed
  * platformFee matches the configured rate and amount exactly
@@ -13721,16 +13726,17 @@ export async function executeOpenOceanSwapRoute(wallet, route, onProgress = () =
  * ESTIMATE, not a measurement; the walk re-measures. */
 export const SOROSWAP_API = "https://api.soroswap.finance";
 /** Build-time config: the Soroswap API key (sk_...) from
- *  console.soroswap.finance. Empty = the surface is absent
- *  (see the header): no key, no Stellar swap routes. */
-export const SOROSWAP_API_KEY = "";
+ *  console.soroswap.finance ('fluid-prod', created
+ *  2026-12-12). Empty = the surface is absent (see the
+ *  header): no key, no Stellar swap routes. */
+export const SOROSWAP_API_KEY = "sk_a3554be805561d83bb8369dd22255cb8e5ebad6f4c814fe4ac1263c9c303f238";
 /** Build-time config: the partner rate (bps) Soroswap has
  *  ACTIVATED on the API account, mirrored here so quotes can
- *  be echo-verified. 0 = no partner rate is in force: quotes
- *  must then carry NO platformFee, and routes ship
- *  collecting=false. Set this (25–300) only once activation
- *  AND a live matching echo are proven. */
-export const SOROSWAP_PARTNER_BPS = 0;
+ *  be echo-verified. 50 since 2026-12-12 (console-set,
+ *  live echo proven — see header). 0 = no partner rate in
+ *  force: quotes must then carry NO platformFee, routes ship
+ *  collecting=false. */
+export const SOROSWAP_PARTNER_BPS = 50;
 /** Resolve the effective Soroswap configuration (the
  *  oneClickConfig seam pattern): a non-empty key enables the
  *  surface; the partner rate is honoured only inside the
