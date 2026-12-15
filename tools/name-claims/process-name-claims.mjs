@@ -201,6 +201,18 @@ export function summarizeRelayScan(perRelayResults, relays) {
 
 export const RELAY_PAGE_SIZE = 500; // the relays' observed per-query cap
 
+/** Next scan window floor. A scan where every relay returned
+ *  nothing is a blind scan (egress/relay outage — measured
+ *  2026-12-13: 29 consecutive all-zero scans, 15:06–17:27 WAT),
+ *  NOT proof no claims exist. Advancing the floor on a blind scan
+ *  slides the 1h window past any claim published during an outage
+ *  longer than an hour, losing it permanently. Hold the floor at
+ *  the blind scan's `since` so the next sighted scan re-covers the
+ *  outage; the processed set dedupes the overlap. */
+export function nextQuerySince(scanTotal, since, now) {
+  return scanTotal > 0 ? now - 3600 : since;
+}
+
 /** Paged relay scan. One bulk query returns only the relay's newest
  *  page (observed cap ~500 on primal) of the global kind-30078
  *  firehose, so a claim minutes old can sit ON the relay yet never
@@ -557,7 +569,8 @@ async function main() {
   // claims retry every 5 min, so none stays undecided for 24h.)
   if (state.seen) for (const [id, rec] of Object.entries(state.seen)) if (!rec.at || rec.at < cutoff) delete state.seen[id];
   for (const w of winners) state.winners[w.name] = w.eventId;
-  state.lastQuerySince = now - 3600; // 1h overlap; the processed set dedupes
+  if (scan.total === 0) console.warn(`name-claims: BLIND scan — every relay returned 0; holding query window at ${new Date(since * 1000).toISOString()} so claims published during the outage are re-covered, not slid past.`);
+  state.lastQuerySince = nextQuerySince(scan.total, since, now); // 1h overlap; the processed set dedupes
   state.lastRunAt = now;
   writeFileSync(STATE_PATH, JSON.stringify(state, null, 2) + "\n");
   // A completed scan clears any recorded skip blockage.

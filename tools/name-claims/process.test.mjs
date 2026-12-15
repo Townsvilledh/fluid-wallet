@@ -4,7 +4,7 @@
 import assert from "node:assert";
 import { ethers } from "ethers";
 import { buildSignedNameClaim, bitcoinAddress, algoAddressFromPhrase } from "../../src/wallet-core.js";
-import { decideClaims, nameEntriesEqual, nameUpdateMerge, summarizeRelayScan, fetchClaimsPaged } from "./process-name-claims.mjs";
+import { decideClaims, nameEntriesEqual, nameUpdateMerge, summarizeRelayScan, fetchClaimsPaged, nextQuerySince } from "./process-name-claims.mjs";
 import { planLnurlEmission, lnurlOptedInNames, lnurlPathFor, LNURL_DIR } from "./lnurl-emit.mjs";
 import { lnurlPayRequestJson } from "../../src/wallet-core.js";
 
@@ -374,5 +374,11 @@ ok("merge: ln replaceable, silent fields preserved, foreign evm refused",
   ok("arrival: no seen stamps — created_at order stands (the backdate wins, which is why the stamps exist)",
     legacy.winners.length === 1 && legacy.winners[0].entry.evm === walletB.address && legacy.decisions[0].basis === "created_at");
 }
+
+// Blind-scan window hold (2026-12-15): an all-zero relay scan must
+// not advance the query floor, or a claim published during an
+// outage longer than the 1h overlap is slid past and lost.
+ok("blind scan holds the query window; sighted scan advances it",
+  nextQuerySince(0, 1000, 100000) === 1000 && nextQuerySince(5, 1000, 100000) === 100000 - 3600);
 
 console.log(`\n${passed} processor checks passed`);
