@@ -345,13 +345,5 @@
     "sol": "AShKfiHg7qy3aopJdCJw7rAxEW6SWJWBwjLgWXX1QRSS",
     "tron": "TEay95Tdoz7yeCt6rPCUW3Sc2x3wG5TFWz",
     "sui": "0x5bcb75a1254cf8b502f9439bbb32cf5d761e0ab841e4d2406050ede068bbc263"
-  },
-  "proctest4ssd": {
-    "evm": "0xA9Fed276398A1f204D2e386B128C16799FAF1981",
-    "btc": "bc1qqn4w3804uezk63c0l5g788d4xkvc09yeasma6j",
-    "algo": "IUHNOWLJETFQS64KDPNEV2NECMDOUSGYBL6O7YGOI6WO2LJKNRBG2I7XJU",
-    "sol": "5GnSBEC9g8VAecQKcjqEEGd5F2JpJHbdoFcpVbsFUGAP",
-    "tron": "TRU4Tq4KEA94DJUoZDNNZm5GSVT9YNRzW9",
-    "sui": "0x8bd7b3cb8c62adfda55a7718c358723ba9f2daa60430daa526a9366d8975f5df"
   }
 }

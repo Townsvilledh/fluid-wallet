@@ -795,6 +795,10 @@
     "fluiddemo2": {
       "at": "2026-12-06",
       "reason": "Demo fixture wallet created for automated demos; its keys existed only in the disposable test environment and no longer exist. Retired by the registry operator at the owner's order (2026-12-06) so the name can never resolve to a wallet nobody controls."
+    },
+    "proctest4ssd": {
+      "at": "2026-12-16",
+      "reason": "Processor test name created 2026-12-16 at the owner's order to verify the name-claims processor end to end (claim landed live, then deleted). Throwaway test wallet; retired so it can never resolve again."
     }
   }
 }
