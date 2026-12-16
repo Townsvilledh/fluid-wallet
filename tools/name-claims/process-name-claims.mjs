@@ -318,9 +318,49 @@ function git(args, opts = {}) {
   return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", env: SSH_ENV, ...opts });
 }
 
-const GH_PAGES_WORKTREE = "/tmp/fluid-names-gh-pages";
+// Durable worktree (2026-12-16): this used to live at
+// /tmp/fluid-names-gh-pages and was torn down + recreated every
+// run. /tmp is a 512 MB tmpfs wiped on VM replacement, so runs
+// died on a full /tmp (2026-12-08/09/10/11) and on stale/partial
+// worktree state after a mid-sync SIGTERM (2026-12-16: fatal
+// "'/tmp/fluid-names-gh-pages' is not a working tree"). The
+// worktree now persists under STATE_DIR (~/workspace, survives
+// VM replacement) and is reset to origin/gh-pages each run;
+// ensureGhPagesWorktree() detects a broken/stale registration
+// and recreates it, so no manual repair is ever needed.
+const GH_PAGES_WORKTREE = join(STATE_DIR, "gh-pages-worktree");
+const LEGACY_GH_PAGES_WORKTREE = "/tmp/fluid-names-gh-pages";
+
+function ensureGhPagesWorktree() {
+  git(["fetch", "origin", "gh-pages"]);
+  // Best-effort cleanup of the pre-2026-12-16 /tmp worktree and
+  // any registration whose directory a VM replacement wiped.
+  try { git(["worktree", "remove", "--force", LEGACY_GH_PAGES_WORKTREE]); } catch { /* not registered */ }
+  rmSync(LEGACY_GH_PAGES_WORKTREE, { recursive: true, force: true });
+  try { git(["worktree", "prune"]); } catch { /* non-fatal */ }
+  const wtGit = (args, opts = {}) => execFileSync("git", args, { cwd: GH_PAGES_WORKTREE, encoding: "utf8", env: SSH_ENV, ...opts });
+  let healthy = false;
+  if (existsSync(join(GH_PAGES_WORKTREE, ".git"))) {
+    try { wtGit(["rev-parse", "--git-dir"]); healthy = true; } catch { healthy = false; }
+  }
+  if (healthy) {
+    // Reuse: hard-reset to the fetched branch tip so a prior
+    // run's half-finished sync (or a hand edit) can never leak
+    // into this run's commit.
+    wtGit(["reset", "--hard", "origin/gh-pages"]);
+    wtGit(["clean", "-fd"]);
+  } else {
+    // Broken/stale/missing: drop registration + directory and
+    // recreate from scratch — the self-heal path.
+    try { git(["worktree", "remove", "--force", GH_PAGES_WORKTREE]); } catch { /* not registered */ }
+    rmSync(GH_PAGES_WORKTREE, { recursive: true, force: true });
+    try { git(["worktree", "prune"]); } catch { /* non-fatal */ }
+    mkdirSync(STATE_DIR, { recursive: true });
+    git(["worktree", "add", "--detach", GH_PAGES_WORKTREE, "origin/gh-pages"]);
+  }
+}
 /** Publish the repo's names.json to the gh-pages branch if the
- *  served copy differs, in a throwaway worktree, mirroring
+ *  served copy differs, in the persistent worktree, mirroring
  *  publish.mjs's hash-checked copy scoped to the registry. The
  *  LNURL step-1 files ride the same sync: for every name whose
  *  registry entry carries the owner's `lnBridge: true` opt-in, a
@@ -332,11 +372,8 @@ const GH_PAGES_WORKTREE = "/tmp/fluid-names-gh-pages";
  *  deleted, so the served set always matches the registry exactly.
  *  One commit carries names.json + the emission delta together. */
 function syncGhPagesNames(label) {
-  try { git(["worktree", "remove", "--force", GH_PAGES_WORKTREE]); } catch { /* not registered */ }
-  rmSync(GH_PAGES_WORKTREE, { recursive: true, force: true });
-  try {
-    git(["fetch", "origin", "gh-pages"]);
-    git(["worktree", "add", "--detach", GH_PAGES_WORKTREE, "origin/gh-pages"]);
+  {
+    ensureGhPagesWorktree();
     const served = readFileSync(join(GH_PAGES_WORKTREE, "names.json"), "utf8");
     const current = readFileSync(NAMES_PATH, "utf8");
     const registry = JSON.parse(current);
@@ -363,16 +400,17 @@ function syncGhPagesNames(label) {
     wt(["commit", "-m", label || "names: sync registry from main"], { stdio: "inherit" });
     wt(["push", "origin", "HEAD:gh-pages"], { stdio: "inherit" });
     console.log(`name-claims: gh-pages published (names.json ${served === current ? "unchanged" : "updated"}, lnurlp +${plan.writes.size} -${plan.deletes.length}).`);
-  } finally {
-    try { git(["worktree", "remove", "--force", GH_PAGES_WORKTREE]); } catch { /* leave for next run's cleanup */ }
-    rmSync(GH_PAGES_WORKTREE, { recursive: true, force: true });
   }
+  // No teardown: the worktree persists for the next run, which
+  // hard-resets it to origin/gh-pages before touching anything.
 }
 
 const CF_NAMES_URL = "https://fluid-wallet.pages.dev/names.json";
 const CF_DEPLOY_SCRIPT = "/home/hatch/workspace/cloudflare-pages/deploy_fluid.py";
 const CF_BUILD_DIST = "/home/hatch/workspace/fluid-wallet/dist";
-const CF_STAGE_DIR = "/tmp/fluid-names-cf-stage";
+// Also moved off /tmp (2026-12-16): staging a full dist/ copy in
+// the 512 MB tmpfs was part of the same failure class.
+const CF_STAGE_DIR = join(STATE_DIR, "cf-stage");
 /** Publish the repo's names.json to the Cloudflare Pages project
  *  (fluid-wallet) — since 2026-12-06 that is the copy the app
  *  actually reads (NAMES_REGISTRY_URL), so it must not wait for a
@@ -406,6 +444,28 @@ export async function syncCloudflareNames() {
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
   const now = Math.floor(Date.now() / 1000);
+  // Run lock (2026-12-16): the cron fires every 5 minutes and a
+  // slow relay scan can still be syncing when the next run
+  // starts — two runs sharing one worktree/state is how a
+  // mid-sync SIGTERM left "'/tmp/fluid-names-gh-pages' is not a
+  // working tree" behind. A fresh lock (<10 min) means another
+  // run owns the pipeline: skip quietly, claims wait 5 minutes.
+  // A stale lock (killed run) is stolen.
+  if (!dryRun) {
+    const lockPath = join(STATE_DIR, "name-claims.lock");
+    try {
+      const lock = JSON.parse(readFileSync(lockPath, "utf8"));
+      if (lock && typeof lock.at === "number" && now - lock.at < 600 && lock.pid !== process.pid) {
+        console.log(`name-claims: skipped — another run (pid ${lock.pid}) started ${now - lock.at}s ago.`);
+        return;
+      }
+    } catch { /* no lock / unreadable — take it */ }
+    try {
+      mkdirSync(STATE_DIR, { recursive: true });
+      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, at: now }) + "\n");
+      process.on("exit", () => { try { rmSync(lockPath, { force: true }); } catch { /* stale-steal covers it */ } });
+    } catch { /* lock is best-effort; never wedge the run on it */ }
+  }
   // Teardown guard (see isTeardownSocketError above): installed
   // here, not at module top, so unit tests importing the pure
   // helpers never inherit process-level handlers. runSettled flips
