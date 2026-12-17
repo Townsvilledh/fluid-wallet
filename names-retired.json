@@ -799,6 +799,10 @@
     "proctest4ssd": {
       "at": "2026-12-16",
       "reason": "Processor test name created 2026-12-16 at the owner's order to verify the name-claims processor end to end (claim landed live, then deleted). Throwaway test wallet; retired so it can never resolve again."
+    },
+    "proctest99383d": {
+      "at": "2026-12-17",
+      "reason": "Processor test name created 2026-12-16 at the owner's order to verify the name-claims processor and new-user notification end to end (claim landed live, notification confirmed, then deleted at owner's order 2026-12-17). Throwaway test wallet; retired so it can never resolve again."
     }
   }
 }
