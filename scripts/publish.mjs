@@ -59,7 +59,7 @@ const SSH = { ...process.env, GIT_SSH_COMMAND: "ssh -F /home/hatch/.ssh/config" 
 // Directories whose NEW (untracked) files belong in a release commit.
 // Tracked changes are staged repo-wide by `git add -u` regardless.
 const SOURCE_DIRS = ["src", "scripts", "test", "docs", "agent", "contracts",
-  "tools", "examples", "public", ".github"];
+  "tools", "examples", "public", ".github", "NOTICE.md"];
 // Working-tree fixtures that are never part of a release: local cargo
 // output and research scratch. (Tracked files under lightning/target
 // are excluded from staging too — build artifacts, not source.)

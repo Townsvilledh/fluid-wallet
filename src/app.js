@@ -37,7 +37,7 @@ import {
   cosmosAddresses, getCosmosBalances, getCosmosAllBalances, sendCosmos, estimateCosmosFee, isValidCosmosAddress, formatCosmosSendIntent, COSMOS_CHAINS,
   SKIP_ASSETS, skipChainOf, executeSkipSwapRoute, executeOpenOceanSwapRoute, executeSoroswapSwapRoute,
   RECEIVE_NETWORKS, filterReceiveNetworks, receiveNetworkMatches, rankPickerTokens, pickerListState, cosmosSendSelection,
-  FLUID_DOMAIN, validateFluidName, normalizeFluidName, canonicalHostAction, FLUID_CANONICAL_HOST, fluidNamePreviewHint, buildNameEntry, resolveFluidName, resolveChainRecipient, fetchNameRegistry, findNameForAddresses, lightningInvoiceForAddress, lightningTargetForNameEntry,
+  FLUID_DOMAIN, validateFluidName, normalizeFluidName, canonicalHostAction, FLUID_CANONICAL_HOST, fluidNamePreviewHint, buildNameEntry, resolveFluidName, resolveChainRecipient, fetchNameRegistry, findNameForAddresses, annotateHistoryNames, lightningInvoiceForAddress, lightningTargetForNameEntry,
   buildSeedQuiz, seedQuizResults, seedQuizPassed, fetchServedBuildStamp, staleBuildAction,
   buildSignedNameClaim, publishNameClaimEvent, publishNameClaimEventDetailed, queryNameClaimEvent, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_REPAIR_AFTER_MS,
   lnErrorText, parseSisPathsInput, lnReceiveTransition, lnReceiveView, lnReceivePlan, lnLsps2OpeningFeeMsat, waitForLnPeerConnected,
@@ -14001,6 +14001,12 @@ function historyFamilyLabel(x) {
   for (const [frag, label] of HISTORY_FAMILY_BY_HOST) if (src.includes(frag)) return label;
   return "";
 }
+// Activity usernames (Ethuram, 2026-12-21): a destination that is
+// a registered Fluid username reads as the username in Activity,
+// not only as an address. The registry is read once and cached;
+// rows paint immediately with addresses and repaint with names
+// when the read lands. Render-only — stored entries never change.
+let historyNameRegistry = null, historyNameRegistryAt = 0, historyNameRegistryPending = false;
 function renderHistory() {
   let h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
   // Record-store consistency (auto-continuation addendum,
@@ -14141,6 +14147,15 @@ function renderHistory() {
     }
     if (synth.length) h = [...synth, ...h].sort((a, b) => (Number(b?.at) || 0) - (Number(a?.at) || 0));
   } catch { /* Activity falls back to the stored list alone */ }
+  if (historyNameRegistry) h = annotateHistoryNames(h, historyNameRegistry);
+  else if (!historyNameRegistryPending && Date.now() - historyNameRegistryAt > 60000) {
+    historyNameRegistryPending = true;
+    fetchNameRegistry().then(reg => {
+      historyNameRegistryPending = false;
+      historyNameRegistryAt = Date.now();
+      if (reg) { historyNameRegistry = reg; renderHistory(); }
+    }).catch(() => { historyNameRegistryPending = false; historyNameRegistryAt = Date.now(); });
+  }
   const host = $("history");
   if (!h.length) {
     host.innerHTML = `<div class="actempty">${icon("activity", "ic ic-xl")}<p class="t-title" style="margin:10px 0 4px">Nothing here yet</p><p class="tag">Sends, swaps and Lightning payments will show up here.</p><button class="btn" id="actFirstSend">Make your first send</button></div>`;
@@ -14173,7 +14188,7 @@ function renderHistory() {
     const x = h[Number(row.dataset.actrow)];
     if (!x) return;
     const sub = row.querySelector(".actsub");
-    if (sub) sub.textContent = [relTime(x.at), historyFamilyLabel(x)].filter(Boolean).join(" · ");
+    if (sub) sub.textContent = [relTime(x.at), historyFamilyLabel(x), x.toName && x.to ? shortAddr(x.to) : ""].filter(Boolean).join(" · ");
     const amt = row.querySelector(".actamt");
     if (amt) amt.textContent = x.amount != null ? String(x.amount) + " " + String(x.symbol || "") : "";
     const url = historyTxUrl(x);

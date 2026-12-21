@@ -1,7 +1,7 @@
 {
   "name": "fluid-wallet",
   "version": "2.0.0",
-  "description": "Fluid — a simple, seamless, open-source non-custodial Web3 wallet. Your money, only you control.",
+  "description": "Fluid \u2014 a simple, seamless, open-source non-custodial Web3 wallet. Your money, only you control.",
   "directories": {
     "test": "test"
   },
@@ -13,7 +13,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "dependencies": {
     "@arkade-os/sdk": "^0.5.4",
     "@cetusprotocol/aggregator-sdk": "^1.7.5",

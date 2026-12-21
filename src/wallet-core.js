@@ -7425,6 +7425,45 @@ export function findNameForAddresses(registry, { evm = null, btc = null, algo = 
   return null;
 }
 
+/** Activity username (Ethuram, 2026-12-21): a send to a registered
+ *  Fluid username must read as that username in Activity, not only
+ *  as a wallet address — and the same where the destination address
+ *  belongs to a registered name even when it was pasted raw. This
+ *  is the render-time reverse lookup for one stored destination:
+ *  every registry address family is compared with its own case
+ *  rule (the findNameForAddresses rules above), plus the Lightning
+ *  address field. Returns the username or null — no registered
+ *  name, no claim; the row keeps its address. */
+export function historyNameForAddress(registry, address) {
+  const to = String(address || "").trim();
+  if (!to || !registry || typeof registry !== "object") return null;
+  const asName = normalizeFluidName(to);
+  if (validateFluidName(asName) && sanitizeNameEntry(registry[asName])) return asName;
+  const hit = findNameForAddresses(registry, {
+    evm: to, btc: to, algo: to, sol: to, tron: to, sui: to,
+  });
+  if (hit) return hit.name;
+  const lnLc = to.toLowerCase();
+  for (const [name, rawEntry] of Object.entries(registry)) {
+    const entry = sanitizeNameEntry(rawEntry);
+    if (entry?.ln && entry.ln.toLowerCase() === lnLc) return name;
+  }
+  return null;
+}
+/** Annotate Activity entries (render-only copies) with `toName`
+ *  wherever the destination is a registered Fluid username.
+ *  Entries are never mutated or re-stored; an entry that already
+ *  carries a valid toName keeps it. */
+export function annotateHistoryNames(entries, registry) {
+  if (!Array.isArray(entries)) return entries;
+  return entries.map(x => {
+    if (!x || typeof x !== "object") return x;
+    if (validateFluidName(normalizeFluidName(x.toName || ""))) return x;
+    const name = historyNameForAddress(registry, x.to);
+    return name ? { ...x, toName: name } : x;
+  });
+}
+
 // ---------- Fluid Name claims: signed claim → Nostr → processor → registry ----------
 // THE GAP THIS CLOSES (meeday incident, 2026-11-09): claiming used to
 // save the name on-device only; publishing meant hand-editing
@@ -21322,7 +21361,7 @@ export function releaseIntentJournalLease(storage, id, tabId) {
 export function intentJournalSentence(x) {
   const label = x?.label || x?.kind || "Money move";
   const amt = x?.amount != null ? ` ${x.amount}` : "";
-  const dest = x?.dest ? ` to ${String(x.dest).slice(0, 12)}…` : "";
+  const dest = x?.dest ? (validateFluidName(normalizeFluidName(x.dest)) ? ` to ${normalizeFluidName(x.dest)}` : ` to ${String(x.dest).slice(0, 12)}…`) : "";
   switch (x?.state) {
     case "created": return `${label}:${amt}${dest} — waiting to be sent.`;
     case "claimed": return `${label}: sending${amt}${dest}…`;
@@ -41506,7 +41545,7 @@ export function formatHistoryEntry(x) {
   if (x?.msKind === "arkade-auto-exit") {
     const sentence = arkadeAutoExitSentence({
       state: x?.msState, route: x?.aeRoute, amountSats: x?.aeAmountSats,
-      dest: x?.to, failure: x?.aeFailure, reason: x?.aeReason,
+      dest: validateFluidName(normalizeFluidName(x?.toName || "")) ? normalizeFluidName(x.toName) : x?.to, failure: x?.aeFailure, reason: x?.aeReason,
     });
     return `<div class="hist">${escapeHtml(sentence)}${view}</div>`;
   }
@@ -41518,7 +41557,7 @@ export function formatHistoryEntry(x) {
   if (x?.msKind === "intent") {
     const sentence = intentJournalSentence({
       kind: x?.ijKind, state: x?.msState, label: x?.ijLabel,
-      dest: x?.to, amount: x?.amount, failure: x?.ijFailure, note: x?.ijNote,
+      dest: validateFluidName(normalizeFluidName(x?.toName || "")) ? normalizeFluidName(x.toName) : x?.to, amount: x?.amount, failure: x?.ijFailure, note: x?.ijNote,
     });
     return `<div class="hist">${escapeHtml(sentence)}${view}</div>`;
   }
@@ -41539,7 +41578,14 @@ export function formatHistoryEntry(x) {
     : x?.msState === "refunded" ? " · refunded"
     : x?.msState === "failed" ? " · failed"
     : "";
-  return `<div class="hist">Sent ${escapeHtml(x?.amount)} ${escapeHtml(x?.symbol)} → ${escapeHtml(String(x?.to ?? "").slice(0, 10))}…${state}${view}</div>`;
+  // Username destination (2026-12-21): where the destination is a
+  // registered Fluid username the row names the person, not only
+  // the address (the address rides the row's sub-line in the app).
+  // toName is validated before it is shown — a stored value that
+  // is not a real Fluid name never renders as one.
+  const toName = validateFluidName(normalizeFluidName(x?.toName || "")) ? normalizeFluidName(x.toName) : null;
+  const dest = toName || `${String(x?.to ?? "").slice(0, 10)}…`;
+  return `<div class="hist">Sent ${escapeHtml(x?.amount)} ${escapeHtml(x?.symbol)} → ${escapeHtml(dest)}${state}${view}</div>`;
 }
 
 /** One Token-approvals list row's text span, fully escaped. amountText and
