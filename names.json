@@ -353,5 +353,29 @@
     "sol": "GQjPX2Jqb6C7rxmAfbiFJphz5TrwjqJPUHL9nEzFD6yu",
     "tron": "TGba7hrXvefLrnvTqpSdsHLrrwS4yxbJkC",
     "sui": "0x2279441efc6a2435b602f4ebef181ff91004e91fe62753e112cef755d66e0e82"
+  },
+  "walk889928": {
+    "evm": "0xEE37893DC795C3cB27424e70f6bb3a4563414472",
+    "btc": "bc1q3hclwdx3w6yt96x9ztyu3345swfww7vm0zh0ra",
+    "algo": "QNYQFDBINEQGNWXODKRVHZK6WV5IJJUVLTCWPHQH4YN4BMK7CZ5AE646T4",
+    "sol": "5t1xRX1N9H6kb4DXp6pdgwNqfYizGkWzyMqW8aW7jRdL",
+    "tron": "TXgnMRvFrF1vfNigGTmpb7H4o2wWsrweYB",
+    "sui": "0x62992a6d1f80557ac7c99f6eaa4c8b5af868e2c08fd3d593178edfd72bf134b1"
+  },
+  "walk892912": {
+    "evm": "0xC8Ce82C5f2Dc4c8b7c620B72A923574634e61124",
+    "btc": "bc1qe2z3rv2mpc5e3yxwkuwq4w0e78qrzuvpjwjsh2",
+    "algo": "3OSBTB5HFL2VCRNM2DD25BA2N3PLRNXIGLTUXSWHUI3BWIEKITPMNC7O4A",
+    "sol": "9Ho7bSBGNDzjy94GtnGREtVHZvaTsqpR5ZmNH92Ek3tY",
+    "tron": "TUGyY3p7kLXuhPuQE8nQUikjDa1LK7CUF2",
+    "sui": "0x8b4e7eff5f98b3afaa12d66233c90c5f9d4da0b9194c9c1d8a1d9e5f13ca11ae"
+  },
+  "walk748169": {
+    "evm": "0x6AF7d105d210ED91479b2F16F3eEda3789a09af0",
+    "btc": "bc1qqzf5rthujm4l58k6p6t0pwvecdt9pzlhdduc4m",
+    "algo": "PGOH3POMTHRO2PPPADYNDFBZC5UMZ6TIYMXQEKZQTHULHO3ONYS6NZMWRQ",
+    "sol": "BNBsExzME4JYHvKerjUNjwYCEPVMVNHPRmjp4rMoZmta",
+    "tron": "TKioVz5foAKdtdB5pEfheiKSPy3G4PoZzX",
+    "sui": "0x75eb4e527d4953fe3daabea48be7d45178835c6a81fa22a3a6c89eb312fe7d38"
   }
 }
