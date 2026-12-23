@@ -1,11 +1,15 @@
 # FLUID — Go-Live Checklist: the "form", step by step
 *For Ethuram · Prepared 2026-11-05 · All requirements checked against the providers' own docs*
 
-> **Historical — the entity/KYB path described below is RULED OUT.**
-> Fluid has no legal entity and never will (the owner's standing
-> rule); no partner form is needed or wanted. The wallet is live as
-> an open-source, entity-free product. Kept as the record of what was
-> assessed.
+> **Historical, superseded 2026-12-16.** The wallet is live as an
+> open-source, non-custodial product (wallet + swaps + hosted ramps
+> only; Nigeria ramp via Linq). CAC LTD registration (₦18,500) is now
+> Milestone 1 groundwork solely as an identity document for hosted-
+> ramp partner KYB applications — not a financial licence, not
+> permission to run P2P, escrow or an exchange, and not permission to
+> hold user money. No Paycrest/Fonbnk/Bitnob/Mt Pelerin partner flow
+> is live. Everything below is the record of what was assessed then,
+> not a live instruction.
 
 ## The key realisation: there are TWO different "lives"
 

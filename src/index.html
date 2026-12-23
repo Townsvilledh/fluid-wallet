@@ -567,13 +567,13 @@
       <p class="tag" style="margin-top:10px">Same phrase, every chain — this address is identical on all EVM networks, and it also derives your Bitcoin address.</p>
     </div>
     <p class="msg err" id="onboardMsg"></p>
-    <p class="tag">Open source (MIT) · non-custodial · keys never leave this device unencrypted.<br>
+    <p class="tag">Open source (AGPL-3.0-or-later) · non-custodial · keys never leave this device unencrypted.<br>
     Prototype: use small amounts until independently audited.</p>
     <p class="tag" id="agentLine">🤖 <b>For agents:</b> Fluid is an agent wallet — an AI agent can create a wallet for its user, or hold its own inside owner-set limits. <a href="fluid-agent.json" target="_blank" rel="noopener">Agent manifest</a> · <a href="https://codeberg.org/Townsvilledh/fluid-wallet/src/branch/main/docs/AGENT-KIT.md" target="_blank" rel="noopener">Agent kit</a></p>
   </section>
 
   <!-- JUST-IN-TIME VERIFICATION (owner directive, 2026-12-03):
-       Fluid is non-KYC — this screen appears ONLY when a route's
+       Legally-minimal KYC — this screen appears ONLY when a route's
        provider legally requires a verified customer (today: Linq's
        buy). One box, one button. The number goes straight to that
        provider via the fluid-quote pass-through; Fluid persists
@@ -593,6 +593,11 @@
       <p class="tag hidden" id="kycUnavailable">Verification isn't available in your country yet, so this route can't be used from your country for now. The rest of your wallet works as normal.</p>
       <p class="msg err" id="kycMsg"></p>
       <button class="btn ghost hidden" id="kycLaterBtn" style="margin-top:8px">Not now</button>
+      <div id="kycFallback" class="hidden">
+        <button class="btn" id="kycFallbackVerifyBtn"></button>
+        <button class="btn ghost" id="kycFallbackWaitBtn" style="margin-top:8px"></button>
+        <button class="btn ghost" id="kycFallbackCancelBtn" style="margin-top:8px">Cancel</button>
+      </div>
       <p class="tag hidden" id="kycLaterNote">This route needs verification before it can be used. The rest of your wallet works as normal.</p>
     </div>
   </section>
@@ -701,13 +706,9 @@
       </div>
       <div class="card">
         <b>Status: wallet-first</b>
-        <p class="tag" style="margin:6px 0">The claim plumbing is being built BEFORE the game launches: RAIN drops use signed Merkle proofs (you claim directly; Fluid never custodies rewards), and the Companion contract already lives in the open-source repo, ready for Sui testnet.</p>
+        <p class="tag" style="margin:6px 0">The game is not live yet. When rewards go live, you claim them directly to your wallet.</p>
         <button class="btn" id="notifyBtn">Notify me at launch</button>
         <p class="msg ok" id="notifyMsg"></p>
-      </div>
-      <div class="card">
-        <b>Also in the hub (roadmap)</b>
-        <p class="tag" style="margin:6px 0">UBI &amp; community currencies — GoodDollar, World, Circles — claimed and held right here alongside everything else.</p>
       </div>
     </div>
 
@@ -871,12 +872,12 @@
         <p class="tag" style="margin:6px 0 0">Auto-lock: on (5 min idle)</p>
         <p class="tag" style="margin:6px 0 0">Build <span class="mono" id="buildStamp">dev</span> · <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet ↗</a></p>
         <p class="tag" style="margin:6px 0 0">This wallet proves its own build: the stamp must match the bundle the page loaded.</p>
-        <p class="tag" style="margin:6px 0 0">Open source (MIT) · <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet ↗</a></p>
+        <p class="tag" style="margin:6px 0 0">Open source (AGPL-3.0-or-later) · <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet ↗</a></p>
       </div>
       <div class="card" style="padding:6px 16px">
         <button class="mrow dangerrow" id="wipeBtn"><span class="mwell"><svg class="ic"><use href="#i-alert"/></svg></span><span class="grow t-strong">Remove wallet from this browser</span></button>
       </div>
-      <p class="tag">Fluid is free, open source (MIT) and non-custodial. Fluid can never touch, freeze or recover your funds — by design.</p>
+      <p class="tag">Fluid is free, open source (AGPL-3.0-or-later) and non-custodial. Fluid can never touch, freeze or recover your funds — by design.</p>
       <p class="tag" style="text-align:center">Fluid · open source · <a href="https://codeberg.org/Townsvilledh/fluid-wallet">codeberg.org/Townsvilledh/fluid-wallet</a> · <a href="donate.html">Donate</a></p>
     </div>
 
@@ -908,7 +909,7 @@
   <noscript>
   <section aria-label="About Fluid" style="margin-top:20px">
     <h2 style="font-size:17px;margin:0 0 6px">What is Fluid?</h2>
-    <p class="tag" style="margin:0">Fluid is a free, open-source (MIT), non-custodial wallet for every blockchain. One seed phrase derives your accounts on EVM chains and L2s (15 built in, more auto-discovered), Bitcoin and Lightning, Stacks (the Bitcoin L2), Litecoin, Dogecoin, Bitcoin Cash, Tron, Solana, Sui, seven Cosmos chains, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot Asset Hub and Aptos — and every chain both sends and receives. Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account and no sign-up — where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet. Buy and cash out worldwide at the cheapest available route, swap between chains, and send to a simple name — like you.fluid.is-a.dev — instead of a long address. Source code: <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet</a>.</p>
+    <p class="tag" style="margin:0">Fluid is a free, open-source (AGPL-3.0-or-later), non-custodial wallet for every blockchain. One seed phrase derives your accounts on EVM chains and L2s (15 built in, more auto-discovered), Bitcoin and Lightning, Stacks (the Bitcoin L2), Litecoin, Dogecoin, Bitcoin Cash, Tron, Solana, Sui, seven Cosmos chains, Stellar, TON, NEAR, Algorand, the XRP Ledger, Polkadot Asset Hub and Aptos — and every chain both sends and receives. Fluid never holds your keys or your funds: your keys stay encrypted on your own device, there is no account and no sign-up — where a route's own provider legally requires a one-time ID check, the number goes straight to that provider and Fluid never stores it — and if Fluid disappeared tomorrow your seed phrase would restore everything in any standard wallet. Buy and cash out worldwide at the cheapest available route, swap between chains, and send to a simple name — like you.fluid.is-a.dev — instead of a long address. Source code: <a href="https://codeberg.org/Townsvilledh/fluid-wallet" target="_blank" rel="noopener">codeberg.org/Townsvilledh/fluid-wallet</a>.</p>
     <p class="tag" style="margin:10px 0 0">Fluid is free. If it is useful to you, you can <a href="donate.html">support its development with a donation</a> — any amount helps.</p>
   </section>
   </noscript>

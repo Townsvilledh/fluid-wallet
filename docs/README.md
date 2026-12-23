@@ -34,7 +34,7 @@ each doc says plainly where its feature stands.
 |---|---|
 | [docs/PUBLISHING.md](PUBLISHING.md) | How releases ship (single-commit, hash-checked) — current |
 | [docs/OGO-ERA.md](OGO-ERA.md) | The OGO ERA game bible — **parked**: no playable build yet; starts after the wallet settles |
-| [docs/GO-LIVE.md](GO-LIVE.md) | Historical checklist (2026-11-05/08) — the entity/KYB path it describes is **ruled out**; Fluid stays entity-free by the owner's standing rule |
+| [docs/GO-LIVE.md](GO-LIVE.md) | Historical checklist (2026-11-05/08), superseded 2026-12-16 — CAC LTD (₦18,500) is now the identity document for hosted-ramp partner KYB applications; it is not a financial licence, and no partner corridor is live until approval + integration + tested delivery |
 | [docs/DOMAIN.md](DOMAIN.md) | Historical record — the live front door is **fluidwallet.dpdns.org**; the is-a.dev plan in that file was superseded (the `fluid.is-a.dev` suffix survives only as the Fluid-names display domain) |
 | [docs/ROADMAP.md](ROADMAP.md) | Historical (2026-11-05) — superseded by the shipped app and the docs above |
 

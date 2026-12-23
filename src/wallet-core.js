@@ -1287,6 +1287,12 @@ export const KYC_COPY = Object.freeze({
   // before any payment, so no money moves. Only Linq's buy runs
   // verification-only today (its sell cell's way through the reuse
   // gate); the copy names Linq because that is the only path.
+  providerUnavailable: (provider, other) => `${provider} is unavailable right now. Your identity check with ${provider} is saved on your badge, but it only covers ${provider} routes. To continue with ${other}, ${other} needs its own quick check. Your wallet and funds are unaffected.`,
+  verifyWith: (other) => `Verify with ${other}`,
+  waitFor: (provider) => `Wait for ${provider}`,
+  cancel: "Cancel",
+  limitLine: (provider, limit) => `Checked with ${provider}: buy/sell up to ${limit}. Other providers set their own limits.`,
+  identityChecked: (provider) => `Identity checked with ${provider}`,
   verifyOnlyBuy: "This buy runs only to verify you with Linq — it is cancelled the moment verification confirms, before any payment, so no money moves. Your ID number goes straight to Linq; Fluid never stores it, and Fluid keeps only the fact that you were verified.",
 });
 /** Per-provider, per-cell verification requirements — the ONLY
@@ -1379,7 +1385,43 @@ export function sanitizeKycRecord(obj) {
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(verifier)) return null;
   const verifiedAt = Number(obj.verifiedAt);
   if (!Number.isFinite(verifiedAt) || verifiedAt <= 0) return null;
-  return { kycVerified: true, country: country.code, verifier, verifiedAt };
+  // Verified snapshot (2026-12-23): proof of verification only.
+  // Whitelist: provider, level, status, expiry, username binding.
+  // Documents and raw ID numbers can never survive this function.
+  const providerRaw = typeof obj.provider === "string" ? obj.provider.trim() : "";
+  const provider = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(providerRaw) ? providerRaw : verifier;
+  const level = ["id-number", "document", "document-selfie"].includes(obj.level) ? obj.level : "id-number";
+  const status = ["verified", "expired", "recheck"].includes(obj.status) ? obj.status : "verified";
+  const expiresAt = Number(obj.expiresAt);
+  const usernameRaw = typeof obj.username === "string" ? obj.username.trim().toLowerCase() : "";
+  const username = /^[a-z][a-z0-9_]{2,19}$/.test(usernameRaw) ? usernameRaw : null;
+  const rec = { kycVerified: true, country: country.code, verifier, provider, level, status, verifiedAt };
+  if (Number.isFinite(expiresAt) && expiresAt > verifiedAt) rec.expiresAt = expiresAt;
+  if (username) rec.username = username;
+  return rec;
+}
+/** Attestations with derived status: an expired snapshot reads
+ *  expired even if stored as verified. Badge state is provider-
+ *  scoped; route availability is a separate fact. */
+export function kycAttestations(keystore, now = Date.now()) {
+  return readKycRecords(keystore).map((r) => ({
+    ...r,
+    status: r.expiresAt && r.expiresAt <= now ? "expired" : r.status,
+  }));
+}
+export function identityBadgeChips(keystore, now = Date.now()) {
+  return kycAttestations(keystore, now)
+    .filter((r) => r.status === "verified")
+    .map((r) => ({ provider: r.provider, label: KYC_COPY.identityChecked(r.provider), country: r.country, level: r.level, verifiedAt: r.verifiedAt, expiresAt: r.expiresAt || null, username: r.username || null }));
+}
+/** Reliance rule: one provider's check stands for another only
+ *  where a reliance agreement and the law allow it (caller passes
+ *  that proven fact); otherwise the other provider re-verifies.
+ *  Same-provider, unexpired snapshots always stand. */
+export function kycRelianceDecision(attestation, targetProvider, relianceAllowed = false, now = Date.now()) {
+  if (!attestation || attestation.status !== "verified" || (attestation.expiresAt && attestation.expiresAt <= now)) return { rely: false, reason: "recheck" };
+  if (String(attestation.provider).toLowerCase() === String(targetProvider || "").trim().toLowerCase()) return { rely: true, reason: "same-provider" };
+  return relianceAllowed ? { rely: true, reason: "reliance-agreement" } : { rely: false, reason: "reverify" };
 }
 function parseKeystoreJson(keystore) {
   try {
@@ -1420,7 +1462,7 @@ export function walletKycVerified(keystore) {
 export function walletVerifiedFor(keystore, verifier) {
   const v = String(verifier || "").trim().toLowerCase();
   if (!v) return false;
-  return readKycRecords(keystore).some((r) => r.verifier === v);
+  return kycAttestations(keystore).some((r) => r.verifier === v && r.status === "verified");
 }
 /** Return the keystore JSON with the verdict record embedded under
  *  "x-fluid" — the record then lives inside the encrypted vault and
@@ -1468,7 +1510,7 @@ export function withKycRecord(keystore, record) {
  *                  NOT a pass, NOT a verdict — the requiring cell
  *                  is simply unavailable until it answers; the
  *                  rest of the wallet is unaffected. */
-export async function verifyIdNumber({ country, idNumber, verifier = KYC_VERIFIER, customerRef, fetchImpl, url, now } = {}) {
+export async function verifyIdNumber({ country, idNumber, verifier = KYC_VERIFIER, customerRef, provider, username, fetchImpl, url, now } = {}) {
   const v = String(verifier || "").trim().toLowerCase();
   let entry = null;
   if (v === KYC_VERIFIER) {
@@ -1506,7 +1548,7 @@ export async function verifyIdNumber({ country, idNumber, verifier = KYC_VERIFIE
   if (res && res.ok && verdict === "verified") {
     return {
       status: "verified",
-      record: { kycVerified: true, country: entry.code, verifier: v, verifiedAt: Number.isFinite(now) ? now : Date.now() },
+      record: sanitizeKycRecord({ kycVerified: true, country: entry.code, verifier: v, provider: provider || v, level: "id-number", status: "verified", username: username || null, verifiedAt: Number.isFinite(now) ? now : Date.now() }),
     };
   }
   if (res && res.ok && verdict === "not_verified") {

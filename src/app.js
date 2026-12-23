@@ -4,7 +4,7 @@ import "./buffer-shim.js"; // must stay first: @solana/web3.js needs Buffer
 import QRCode from "qrcode";
 import {
   NETWORKS, createVault, importVault, unlockVault, validatePassword, needsKdfUpgrade, reencryptVault,
-  KYC_COUNTRIES, KYC_COPY, kycCountry, kycVerificationAvailable, readKycRecords, walletVerifiedFor, withKycRecord, verifyIdNumber, rampVerificationRequirement, rampCellGated,
+  KYC_COUNTRIES, KYC_COPY, kycCountry, kycVerificationAvailable, readKycRecords, walletVerifiedFor, withKycRecord, verifyIdNumber, identityBadgeChips, rampVerificationRequirement, rampCellGated,
   getBalances, estimateSend, executeSend, prepareEvmSend, formatSendIntent,
   humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine,
   dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd,
@@ -968,21 +968,29 @@ function gameEnsureCard() {
  *  hidden counts are read by the derivation and never written
  *  to the DOM. Before the first honour the card stays absent. */
 function paintGameHonours() {
-  if (!gameModeOn) return;
   const st = gameState(); if (!st) return;
-  const title = gameTitleForCounts(st.counts);
+  const title = gameModeOn ? gameTitleForCounts(st.counts) : null;
+  let chips = [];
+  try { chips = identityBadgeChips(localStorage.getItem(VAULT_KEY)); } catch { chips = []; }
   const card = gameEnsureCard(); if (!card) return;
-  if (!title) { card.classList.add("hidden"); return; }
+  if (!title && !chips.length) { card.classList.add("hidden"); return; }
   card.classList.remove("hidden");
-  card.querySelector(".gh-title").textContent = title;
+  card.querySelector(".gh-tag").textContent = title ? "HONOUR TITLE" : "IDENTITY CHECKED";
+  card.querySelector(".gh-title").textContent = title || "";
   const box = card.querySelector(".gh-badges");
   box.innerHTML = "";
-  for (const key of gameHonoursForCounts(st.counts)) {
+  if (gameModeOn) for (const key of gameHonoursForCounts(st.counts)) {
     const rung = GAME_HONOUR_LADDER.find(h => h.key === key);
     if (!rung) continue;
     const chip = document.createElement("span");
     chip.className = "gh-chip";
     chip.textContent = "✦ " + rung.toast;
+    box.appendChild(chip);
+  }
+  for (const c of chips) {
+    const chip = document.createElement("span");
+    chip.className = "gh-chip";
+    chip.textContent = "✓ " + c.label;
     box.appendChild(chip);
   }
 }
@@ -1334,7 +1342,7 @@ function refreshGate() {
 }
 
 // ---------- just-in-time verification (owner directive, 2026-12-03) ----------
-// THE GOVERNING PRINCIPLE: Fluid is non-KYC. This screen appears
+// THE GOVERNING PRINCIPLE: Legally-minimal KYC. This screen appears
 // ONLY when the user first opens a ramp cell whose provider
 // legally requires a verified customer — the requirement is
 // declared per provider+mode in wallet-core
@@ -1537,7 +1545,7 @@ $("kycVerifyBtn").onclick = async () => {
   msg("kycMsg", "Verifying…", true);
   try {
     const customerRef = (() => { try { return localStorage.getItem("fluid_name"); } catch { return null; } })() || (wallet && wallet.address) || null;
-    const res = await verifyIdNumber({ verifier: kycGateCtx.verifier, country: code, idNumber: raw, customerRef });
+    const res = await verifyIdNumber({ verifier: kycGateCtx.verifier, country: code, idNumber: raw, customerRef, provider: kycGateCtx.provider, username: (() => { try { return localStorage.getItem("fluid_name"); } catch { return null; } })() });
     // The screen was closed while the call was in flight (Not
     // now, or a lock settling the gate): the late result is
     // dropped — an exit records nothing, not even a verified
@@ -1545,10 +1553,21 @@ $("kycVerifyBtn").onclick = async () => {
     if (!kycGateCtx) return;
     if (res.status === "verified") {
       try { localStorage.setItem(VAULT_KEY, withKycRecord(localStorage.getItem(VAULT_KEY), res.record)); } catch { /* storage unavailable — unverified is the honest state; the screen returns at the next use of the cell */ }
+      paintGameHonours();
       closeVerification(true);
       return;
     }
-    msg("kycMsg", res.message);
+    if (res.status === "unreachable") {
+      let other = null;
+      try { other = identityBadgeChips(localStorage.getItem(VAULT_KEY)).find(c => c.provider.toLowerCase() !== String(kycGateCtx.provider).toLowerCase()); } catch { other = null; }
+      if (other) {
+        msg("kycMsg", KYC_COPY.providerUnavailable(kycGateCtx.provider, other.provider));
+        $("kycFallbackVerifyBtn").textContent = KYC_COPY.verifyWith(other.provider);
+        $("kycFallbackWaitBtn").textContent = KYC_COPY.waitFor(kycGateCtx.provider);
+        $("kycFallbackCancelBtn").textContent = KYC_COPY.cancel;
+        show("kycFallback", true);
+      } else msg("kycMsg", res.message);
+    } else msg("kycMsg", res.message);
     // Every non-verified outcome — a plain rejection, an
     // unreachable service, an unsupported country — is honest,
     // cell-scoped degradation: the route does not proceed, the
@@ -1562,6 +1581,9 @@ $("kycVerifyBtn").onclick = async () => {
   }
 };
 $("kycLaterBtn").onclick = () => closeVerification(false);
+$("kycFallbackVerifyBtn").onclick = () => closeVerification(false);
+$("kycFallbackWaitBtn").onclick = () => closeVerification(false);
+$("kycFallbackCancelBtn").onclick = () => closeVerification(false);
 
 /** Load a family's ALL-token rows; if the discovery read itself is
  *  unreachable, fall back to the curated-rows read and flag the

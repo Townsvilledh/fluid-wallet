@@ -82,7 +82,7 @@ inside a policy the deployer sets:
 - **Auditable log** — every action appended to a JSONL log.
 - **Kill path** — delete or rotate the keystore; whoever holds the seed can
   also sweep the funds.
-- **No ramps, no KYC** — agent wallets are chain-only by design. (Scope note 2026-12-03: as in AGENTIC.md — no ramps means no verification can ever apply to an agent wallet; the human wallet's buy routes verify through the route provider's own minimal check, just-in-time, under the minimal-KYC standard of 2026-12-03.)
+- **No ramps, no KYC** — agent wallets are chain-only by design. (Scope note, updated 2026-12-16: as in AGENTIC.md — no ramps means no verification can ever apply to an agent wallet; the human wallet is legally-minimal-KYC, and its hosted ramp routes carry the provider's own check, just-in-time, only where legally required. Live ramp today: Linq, Nigeria.)
 
 ### Claim your name
 

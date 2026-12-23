@@ -25,7 +25,7 @@ design:
   chain-native. (This is also exactly how DripBot runs — see DRIPBOT.md.)
 - **No seed export** — the agent never sees keys.
 
-> **Scope note (2026-12-03):** the "no KYC" above is the *agent* wallet's — it has no ramps, ever, so no verification can ever apply to it. The human wallet is likewise non-KYC at the wallet level (nothing at creation, unlock, swaps or sends); its buy routes carry the route provider's own minimal check, just-in-time, under the minimal-KYC standard (2026-12-03). Mt Pelerin's buy row was cut the same day for failing that standard; its sell row remains.
+> **Scope note (updated 2026-12-16):** the "no KYC" above is the *agent* wallet's — it has no ramps, ever, so no verification can ever apply to it. The human wallet is legally-minimal-KYC: nothing at creation, unlock, swaps or sends; its hosted ramp routes carry the route provider's own check, just-in-time, only where that route legally requires it. Mt Pelerin was cut in full on 2026-12-09; the live ramp today is Linq in Nigeria (see `docs/RAMPS.md`).
 
 ## How it works
 

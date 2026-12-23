@@ -28587,7 +28587,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   const {
     KYC_COUNTRIES, KYC_COPY, KYC_VERIFIER, kycCountry, kycVerificationAvailable,
     normalizeIdNumber, idNumberShapeOk, sanitizeKycRecord, readKycRecord, readKycRecords,
-    walletKycVerified, walletVerifiedFor, withKycRecord, verifyIdNumber,
+    walletKycVerified, walletVerifiedFor, withKycRecord, verifyIdNumber, kycAttestations, identityBadgeChips, kycRelianceDecision,
     rampVerificationRequirement, rampReuseRequirement, rampCellGated, LINQ_SELL_GATE_NOTE,
   } = await import("../src/wallet-core.js");
   const appSrcK = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
@@ -28650,7 +28650,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     const r = await verifyIdNumber({ country: "MX", idNumber: "abcd900101hdfabc09", fetchImpl: f, now: NOW });
     ok("kyc: verified verdict returns exactly the persistable record",
       r.status === "verified"
-      && JSON.stringify(r.record) === JSON.stringify({ kycVerified: true, country: "MX", verifier: "didit", verifiedAt: NOW })
+      && JSON.stringify(r.record) === JSON.stringify({ kycVerified: true, country: "MX", verifier: "didit", provider: "didit", level: "id-number", status: "verified", verifiedAt: NOW })
       && f.calls.length === 1
       && JSON.parse(f.calls[0].opts.body).idNumber === CURP
       && JSON.parse(f.calls[0].opts.body).country === "MX"
@@ -28668,7 +28668,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     const body = f.calls.length === 1 ? JSON.parse(f.calls[0].opts.body) : {};
     ok("kyc: the Linq check carries verifier + customerRef + NIN, and records verifier linq",
       r.status === "verified"
-      && JSON.stringify(r.record) === JSON.stringify({ kycVerified: true, country: "NG", verifier: "linq", verifiedAt: NOW })
+      && JSON.stringify(r.record) === JSON.stringify({ kycVerified: true, country: "NG", verifier: "linq", provider: "linq", level: "id-number", status: "verified", verifiedAt: NOW })
       && body.verifier === "linq" && body.customerRef === "someuser" && body.idNumber === NIN
       && !JSON.stringify(r).includes(NIN));
     let calls = 0;
@@ -28719,9 +28719,9 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
 
   // The verdict record: whitelist-sanitised, so it cannot smuggle
   // the number (or anything else) into storage.
-  ok("kyc: sanitizeKycRecord keeps exactly four fields and drops a smuggled number",
+  ok("kyc: sanitizeKycRecord keeps only snapshot fields and drops a smuggled number",
     JSON.stringify(sanitizeKycRecord({ kycVerified: true, country: "MX", verifier: "didit", verifiedAt: NOW, idNumber: CURP, extra: 1 }))
-      === JSON.stringify({ kycVerified: true, country: "MX", verifier: "didit", verifiedAt: NOW }));
+      === JSON.stringify({ kycVerified: true, country: "MX", verifier: "didit", provider: "didit", level: "id-number", status: "verified", verifiedAt: NOW }));
   ok("kyc: sanitizeKycRecord rejects unverified, malformed-verifier, unknown-country and timeless records",
     sanitizeKycRecord({ kycVerified: false, country: "MX", verifier: "didit", verifiedAt: NOW }) === null
     && sanitizeKycRecord({ kycVerified: true, country: "MX", verifier: "!!", verifiedAt: NOW }) === null
@@ -28729,6 +28729,18 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     && sanitizeKycRecord({ kycVerified: true, country: "XX", verifier: "didit", verifiedAt: NOW }) === null
     && sanitizeKycRecord({ kycVerified: true, country: "MX", verifier: "didit", verifiedAt: 0 }) === null
     && sanitizeKycRecord(null) === null);
+  ok("kyc snapshot: username/provider/level/expiry kept, documents and raw numbers dropped",
+    JSON.stringify(sanitizeKycRecord({ kycVerified: true, country: "NG", verifier: "linq", provider: "Linq", level: "id-number", status: "verified", username: "ethuram", verifiedAt: NOW, expiresAt: NOW + 1000, idNumber: "12345678901", document: "x" }))
+      === JSON.stringify({ kycVerified: true, country: "NG", verifier: "linq", provider: "Linq", level: "id-number", status: "verified", verifiedAt: NOW, expiresAt: NOW + 1000, username: "ethuram" }));
+  ok("kyc snapshot: badge chips are provider-scoped and expired snapshots drop off",
+    (() => { const ks = withKycRecord(JSON.stringify({}), { kycVerified: true, country: "NG", verifier: "linq", provider: "Linq", username: "ethuram", verifiedAt: NOW, expiresAt: NOW + 1000 });
+      return identityBadgeChips(ks, NOW)[0].label === "Identity checked with Linq" && identityBadgeChips(ks, NOW + 2000).length === 0 && kycAttestations(ks, NOW + 2000)[0].status === "expired"; })());
+  ok("kyc snapshot: reliance only same-provider or proven agreement, else re-verify",
+    kycRelianceDecision({ provider: "Linq", status: "verified" }, "Linq").rely
+    && !kycRelianceDecision({ provider: "Linq", status: "verified" }, "Sivan").rely
+    && kycRelianceDecision({ provider: "Linq", status: "verified" }, "Sivan", true).rely);
+  ok("kyc snapshot: provider-unavailable copy is exact",
+    KYC_COPY.providerUnavailable("Linq", "Sivan") === "Linq is unavailable right now. Your identity check with Linq is saved on your badge, but it only covers Linq routes. To continue with Sivan, Sivan needs its own quick check. Your wallet and funds are unaffected.");
 
   // Keystore embedding: the record rides the encrypted vault (and
   // therefore the downloaded backup), the annotated keystore still
@@ -28737,7 +28749,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     const v = await createVault("kyc-gate-test-password");
     ok("kyc: a fresh vault carries no verdict record",
       readKycRecord(v.keystore) === null && !walletKycVerified(v.keystore));
-    const record = { kycVerified: true, country: "MX", verifier: KYC_VERIFIER, verifiedAt: NOW };
+    const record = { kycVerified: true, country: "MX", verifier: KYC_VERIFIER, provider: "didit", level: "id-number", status: "verified", verifiedAt: NOW };
     const annotated = withKycRecord(v.keystore, record);
     ok("kyc: the record round-trips through the keystore and the keystore holds no number",
       JSON.stringify(readKycRecord(annotated)) === JSON.stringify(record)
@@ -28748,7 +28760,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     // Confirmations are PER VERIFIER: a Linq record joins the
     // Didit one without displacing it, each satisfies only its own
     // verifier, and the latest stays readable as the headline.
-    const linqRecord = { kycVerified: true, country: "NG", verifier: "linq", verifiedAt: NOW };
+    const linqRecord = { kycVerified: true, country: "NG", verifier: "linq", provider: "linq", level: "id-number", status: "verified", verifiedAt: NOW };
     const both = withKycRecord(annotated, linqRecord);
     ok("kyc: records are stored per verifier — each satisfies only its own verifier",
       walletVerifiedFor(both, "didit") && walletVerifiedFor(both, "linq") && !walletVerifiedFor(both, "other")
@@ -28840,8 +28852,8 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   {
     const EMPTY = "{}";
     const reuseNin = "12345678901";
-    const reuseLinqRecord = { kycVerified: true, country: "NG", verifier: "linq", verifiedAt: NOW };
-    const reuseDiditOnly = withKycRecord(EMPTY, { kycVerified: true, country: "MX", verifier: "didit", verifiedAt: NOW });
+    const reuseLinqRecord = { kycVerified: true, country: "NG", verifier: "linq", provider: "linq", level: "id-number", status: "verified", verifiedAt: NOW };
+    const reuseDiditOnly = withKycRecord(EMPTY, { kycVerified: true, country: "MX", verifier: "didit", provider: "didit", level: "id-number", status: "verified", verifiedAt: NOW });
     const reuseLinqStored = withKycRecord(EMPTY, reuseLinqRecord);
     ok("reuse: stored-verified opens directly; unverified, Didit-only and unreadable stores stay gated (fail closed)",
       rampCellGated("Linq", "sell", reuseLinqStored) === false

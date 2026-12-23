@@ -60,20 +60,27 @@ honest empty state — rather than a bad route.
   chain allows it, sequentially after the provider confirms where
   it does not, and at $0 (printed as $0) whenever the law or the
   collection cost says no fee. It is route-agnostic: any
-  deposit-address sell can use it, and the Gateway sheet below will
-  carry its fee natively via Paycrest's own senderFee when it wires.
-  See FEES.md §4 for the full mechanism.
+  deposit-address sell can use it, and a future approved partner sheet would carry its fee only
+  through that partner's own native mechanism.
+  See FEES.md §4 for the full mechanism. No Paycrest/Fonbnk/Bitnob/
+  Mt Pelerin partner flow is wired today; any such corridor is claimed
+  live only after CAC/KYB partner approval, integration, and a tested
+  delivery with our own funds. CAC (₦18,500) is an identity document
+  for partner applications, not a financial licence.
 
-## In build (NOT live yet)
+## Not wired — partner applications only (NOT live)
 
-- **Gateway (Paycrest network)** — an in-Fluid sell sheet settling
-  straight to a bank account. Quote-proven at the provider's $0.50
-  floor in Nigeria and Kenya (below the floor no provider answers);
-  funded settlement micro-tests are queued before it wires.
-  Corridors with no provider at any size (Tanzania, Uganda) will stay
-  honestly empty.
+- **Paycrest / Fonbnk / Bitnob / Mt Pelerin** — no partner flow is live
+  in Fluid. Wider hosted corridors depend on partner KYB approval
+  (CAC registration is the identity document for those applications,
+  not a licence), then integration and an own-funds delivery test.
+  Until then those sheets show the honest empty state.
 - **Peer Cash (ZKP2P protocol)** — CUT in full 2026-12-09 (see
   "What is wired today"); it no longer ships in any form.
+- **P2P-as-a-service, own escrow, exchange operation** — cut from the
+  roadmap (2026-12-16). Fluid is wallet, swaps and hosted ramps only;
+  it never operates a market, holds user money, holds an escrow key,
+  or judges disputes.
 
 Until a build lands and passes live QA, it is not part of the product —
 this page will be updated when it ships.
