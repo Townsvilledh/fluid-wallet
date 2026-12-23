@@ -18,7 +18,7 @@ each doc says plainly where its feature stands.
 | WalletConnect | [docs/WALLETCONNECT.md](WALLETCONNECT.md) |
 | Scan (look up a name or address) | [docs/SCAN.md](SCAN.md) |
 | Recovery & the security model | [docs/SECURITY.md](SECURITY.md) + the offline tool `tools/recovery.html` |
-| Fees — the fee law, the 60/40 split, DripBot | [docs/FEES.md](FEES.md), [docs/DRIPBOT.md](DRIPBOT.md) |
+| Fees — the fee law, DripBot | [docs/FEES.md](FEES.md), [docs/DRIPBOT.md](DRIPBOT.md) |
 
 ## For agents
 
