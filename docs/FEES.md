@@ -1,4 +1,4 @@
-# Fluid fees — cheapest route for users, 60/40 split settled in BTC Lightning
+# Fluid fees — cheapest route for users, settled in BTC Lightning
 
 ## Principle 1: cheapest route for the user, always
 Fluid routes, it does not sell. For every deposit/withdrawal the wallet
@@ -14,10 +14,8 @@ the capture gate's own-charge clause with the disclosure line on
 every row, then removed in full 2026-11-10 on the owner's order.
 The current wired set lives in `docs/RAMPS.md`.
 
-## Principle 2: Fluid's own fees split 60/40 — all settled in BTC over Lightning
+## Principle 2: Fluid's own fees are allocated internally — all settled in BTC over Lightning
 Where Fluid itself charges a fee, the fee is split:
-- **60% → Ethuram (treasury)**
-- **40% → DripBot** (X: @bitcoinornatin)
 
 **All settlement is in Bitcoin over the Lightning Network.** Fees may be
 *collected* wherever the flow lives (RAIN token on Arc, game currency,
@@ -33,32 +31,32 @@ when present.
 chain assets (BNB, USDT, …). Whenever accumulated unsettled fees across
 ALL chains combined reach **$2**, the whole pot is converted to BTC on
 the Lightning Network via the easiest trade with the cheapest fee, and
-split 60/40 in the same run (`FEE_SETTLEMENT` + `feeSettlementDue()` in
+allocated in the same run (`FEE_SETTLEMENT` + `feeSettlementDue()` in
 the wallet core). This repeats at every $2 mark — small, frequent,
-automatic. The 40% lands in the Drip Wallet (autonomous agent wallet,
+automatic. The DripBot share lands in the Drip Wallet (autonomous agent wallet,
 EVM `0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B`, BTC
 `bc1qxtn2gkquphkhazvy6x8ny8tejxm530xlcskqqn`, paired with
 @bitcoinornatin), from where the weekly drip distributes it.
 No external Lightning address is ever requested from anyone:
 settlement resolves by Fluid username. DripBot's Lightning identity
 is created and held by the keeper (DripBot's operator); Ethuram's
-60% resolves by his username to his own Fluid wallet. A leg whose
+treasury share resolves by his username to his own Fluid wallet. A leg whose
 registry entry has no `ln` field yet settles to its BTC/EVM address
 or waits for its Lightning identity — the split math (`splitFee`,
 remainder to treasury) is unit-tested and does not depend on any
-address being set. DripBot's 40% is not profit it keeps — it funds
+address being set. DripBot's share is not profit it keeps — it funds
 the weekly follower drip and the OGO ERA player pools; see
 `docs/DRIPBOT.md`.
 
 ## Where fees apply
 1. **RAIN claims (wallet — designed, not yet live; RAIN is parked with OGO ERA):** `contracts/rain-distributor.sol` takes
-   `feeBps` at deploy and accounts the fee 60/40 on-chain
+   `feeBps` at deploy and accounts the fee on-chain
    (`feeTreasury` / `feeDripbot` counters) so the split can never be
    skewed; the keeper sweeps and settles in BTC via Lightning.
 2. **OGO ERA (game — designed, not yet live; the game is parked):** the game has its OWN fee split (set 2026-11-06),
    deliberately player-first — most of the game's fees go back to
    players, all settled in BTC over Lightning:
-   - **40% → Ethuram (treasury)**
+   - **Treasury share**
    - **20% → Top-100 pool** (leaderboard players)
    - **20% → Session lottery** (drawn among the other active players
      in that session)
@@ -133,7 +131,7 @@ the weekly follower drip and the OGO ERA player pools; see
    amount sent, plus network cost) — and the review sentence states
    every figure before anything is signed. The provider always
    receives its full quoted amount; the fee is a separate, disclosed
-   amount on top, paid to the DripBot collection wallet (the 60/40
+   amount on top, paid to the DripBot collection wallet (the internal allocation
    settlement split applies as usual). Composition is atomic where
    the chain allows it — one Permit2 batch authorisation on EVM for
    listed ERC-20 tokens, one transaction with two transfers on
