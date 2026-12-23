@@ -378,12 +378,113 @@
   .game-qrbox>img.qr{ margin:0; }
   .game-scanline{ position:absolute; left:10px; right:10px; top:10px; height:3px; border-radius:2px; background:#f7931a; opacity:.85; box-shadow:0 0 12px rgba(247,147,26,.8); animation:gamescan 1.5s ease-in-out infinite alternate; pointer-events:none; }
   @keyframes gamescan{ from{ top:10px; } to{ top:calc(100% - 13px); } }
+
+  /* UI/UX pass 2026-12-23 — calm money screen, a11y, A12 perf.
+     CSS only: no markup, copy, or money-path change. The exact
+     approved drop logo and the black/orange tokens are untouched;
+     small text that sat on --faint (4.7:1) moves to --dim (7.4:1),
+     every tap target reaches 44px, keyboard focus becomes visible,
+     the game rain recedes behind balances, and the hero/actions
+     tighten so asset rows start higher on a 390x844 screen. */
+  html{ -webkit-text-size-adjust:100%; }
+  body{ overscroll-behavior-y:none; }
+  ::selection{ background:var(--brand-1); color:var(--on-brand); }
+  :focus-visible{ outline:2px solid var(--brand-1); outline-offset:2px; border-radius:6px; }
+  input:focus-visible,select:focus-visible,textarea:focus-visible{ outline:none; }
+  ::placeholder{ color:#9a9184; opacity:1; }
+  .t-group,.vgroup,.actday,.swlabel{ color:var(--dim); }
+  .swlabel{ font-size:10px; letter-spacing:.22em; }
+  .tab{ color:var(--dim); font-size:11.5px; min-height:52px; }
+  .tab.on .ti{ background:var(--brand-tint); }
+  .iconwell{ width:44px; height:44px; border-radius:14px; }
+  .x{ width:44px; height:44px; }
+  .xback{ width:44px; height:44px; }
+  .swchev{ width:44px; height:44px; }
+  #homeSearchClear{ width:44px; height:44px; }
+  .falert{ padding:10px; margin:-10px -6px -10px 0; }
+  .addr{ padding:6px 0; margin:-6px 0; }
+  .hero{ padding:2px 8px 0; }
+  .hero .net{ padding:9px 16px; min-height:38px; }
+  .hero .total{ font-size:clamp(36px,11.5vw,46px); line-height:1.05; margin:8px 0 2px; }
+  #totalSub{ font-size:12.5px; font-weight:600; min-height:18px; }
+  #homeIntro{ font-size:12.5px; line-height:1.4; color:var(--faint); max-width:330px; margin:4px auto 0; }
+  .actions{ padding:10px 2px 2px; }
+  .act{ min-width:56px; min-height:76px; }
+  .act .acircle{ width:54px; height:54px; }
+  .homesearch{ padding:6px 0 0; }
+  .hsbox input{ padding:12px 0; font-size:15px; }
+  .swipebar{ padding:2px 0 0; }
+  .row{ min-height:64px; padding:10px 16px; }
+  .amt b{ font-size:15.5px; }
+  .card{ border-color:rgba(255,226,188,.13); }
+  input,select,textarea{ min-height:54px; }
+  textarea{ min-height:0; }
+  .btn{ min-height:54px; letter-spacing:.01em; }
+  .chips{ gap:6px; }
+  .chip{ padding:6px 10px; font-size:11.5px; }
+  .skel{ background:#1d1a17; }
+  .tabs{ backdrop-filter:blur(10px) saturate(120%); -webkit-backdrop-filter:blur(10px) saturate(120%); }
+  #gameRain{ opacity:.38; }
+  @media (max-width:360px){
+    .phone{ padding-left:16px; padding-right:16px; }
+    .act{ font-size:11px; min-width:52px; }
+    .act .acircle{ width:50px; height:50px; }
+  }
+  @media (forced-colors: active){
+    :focus-visible{ outline:2px solid Highlight; }
+    .btn,.iconwell,.act .acircle,.tab.on .ti{ border:1px solid ButtonText; }
+  }
+
+  /* Compact/gloss refinement (Ethuram, 2026-12-23 02:37): cut
+     text hard, slick depth on true black. Marketing copy leaves
+     the money screen and the onboarding fold; gloss comes from
+     inset highlights and shadow only — no new gradients, no
+     extra paint cost on a Galaxy A12. */
+  .phone{ padding:14px 18px 92px; }
+  #homeIntro{ display:none; }
+  .swlabel{ display:none; }
+  #onboard>.tag:nth-of-type(2){ display:none; }
+  .brandrow{ gap:10px; }
+  .brandtile{ width:48px; height:48px; border-radius:14px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45), inset 0 -10px 18px rgba(0,0,0,.18), 0 10px 26px rgba(247,147,26,.30); }
+  .brandtile svg{ width:25px; height:25px; }
+  h1.logo{ font-size:28px; }
+  #onboard>.tag{ font-size:13.5px; margin:8px 0 10px; }
+  .chips{ flex-wrap:nowrap; margin:0 0 4px; overflow:hidden; }
+  .chip{ white-space:nowrap; background:var(--surface-1); box-shadow:inset 0 1px 0 rgba(255,255,255,.05); }
+  .card{ padding:14px; margin:10px 0; border-radius:18px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.055), 0 18px 40px rgba(0,0,0,.42); }
+  #createBox h3{ font-size:16px; margin-bottom:8px; }
+  #createBox .tag{ font-size:12.5px; line-height:1.4; color:var(--faint); }
+  #agentLine{ font-size:11.5px; line-height:1.45; color:var(--faint); }
+  input,select,textarea{ padding:12px 14px; border-radius:13px; margin:5px 0;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.04), inset 0 2px 8px rgba(0,0,0,.35); }
+  .btn{ margin:7px 0; border-radius:13px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5), inset 0 -8px 16px rgba(0,0,0,.14), var(--sh-brand); }
+  .btn.ghost{ box-shadow:inset 0 1px 0 rgba(255,255,255,.06); }
+  .avatar{ box-shadow:inset 0 1px 0 rgba(255,255,255,.45), inset 0 -8px 14px rgba(0,0,0,.18), 0 8px 20px rgba(247,147,26,.26); }
+  .iconwell{ box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 8px 20px rgba(0,0,0,.35); }
+  .hero .net{ margin-top:4px; box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 8px 22px rgba(0,0,0,.38); }
+  .hero .total{ letter-spacing:-.03em; text-shadow:0 0 34px rgba(247,147,26,.20); }
+  .act{ gap:5px; font-size:11.5px; min-height:70px; }
+  .act .acircle{ width:52px; height:52px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.16), inset 0 -12px 20px rgba(0,0,0,.45), 0 12px 26px rgba(0,0,0,.45); }
+  .hsbox{ box-shadow:inset 0 1px 0 rgba(255,255,255,.05), inset 0 2px 10px rgba(0,0,0,.35); }
+  .hsbox input{ padding:10px 0; box-shadow:none; }
+  .swname{ font-size:12px; letter-spacing:.14em; }
+  .swdots{ margin-top:3px; }
+  .row{ min-height:60px; padding:9px 16px; }
+  .coin,.coin-img{ box-shadow:inset 0 1px 0 rgba(255,255,255,.18), 0 6px 16px rgba(0,0,0,.4); }
+  .tabs{ box-shadow:0 -12px 32px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.05); }
+  .sheet{ box-shadow:inset 0 1px 0 rgba(255,255,255,.07), var(--sh-pop); }
   @media (prefers-reduced-motion: reduce){
     .spinner{ animation:none; } .skel::after{ animation:none; }
     .txring circle, .txring path{ animation:none; stroke-dashoffset:0; }
     .txbadge{ animation:none; } .tabenter{ animation:none; } #toast{ transition:none; }
     .btn:active, .act:active .acircle{ transform:none; }
     .sheet, .scrim, .herofade{ animation:none; }
+    .gb-spin, .game-scanline, #gameBurst .gbu-t, .gbs{ animation:none; }
+    #gameToast{ transition:none; } .routecard:active{ transform:none; }
     #sheetRoot.closing .sheet, #sheetRoot.closing .scrim{ animation:none; }
   }
 </style>
