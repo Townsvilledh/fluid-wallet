@@ -18,7 +18,7 @@ not a user wallet. It:
 - **Does NOT support on-ramp or off-ramp.** Never buys, never sells,
   never touches fiat. (The corridor/ramps system is for users only.)
 - **Only RECEIVES BTC over Lightning** — its income is platform fees:
-  the 40% DripBot share of wallet-side fees (see `docs/FEES.md`), swept
+  the DripBot share of wallet-side fees (see `docs/FEES.md`), swept
   and converted from whatever asset the fee was collected in into BTC.
 - **Only PAYS OUT BTC over Lightning:**
   1. **Weekly follower drip** — followers of @bitcoinornatin request
@@ -77,7 +77,7 @@ they conflict:
 2. **The drip wallet is a DISTRIBUTOR, not a reserve.** Fluid's fees are
    small — a few cents added on the cheapest available route for whatever
    network the user is on (Arbitrum cheapest on Arbitrum, Base cheapest on
-   Base, etc.). Fee profit splits 60% Ethuram / 40% drip wallet. The 40%
+   Base, etc.). Fee profit is allocated between Ethuram and the drip wallet. The drip share
    stacks up during the week; at the weekly drip it is paid OUT to active
    users. Funds are not held back as a reserve — if the week brings $1,000
    of fees, the drip wallet's ~$400 goes to users that week.
