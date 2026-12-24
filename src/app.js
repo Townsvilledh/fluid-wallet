@@ -60,7 +60,7 @@ import {
   loadSbtcPegRecords, advanceSbtcPegRecords, sbtcPegHistoryLine, sbtcPegPhase, executeBitflowSwapRoute, bitflowDisclosureLines, STACKS_SWAP_NATIVE_TOKEN, stacksAmountToRaw,
   executeAlgoSwapRoute, algoDisclosureLines, ALGORAND_SWAP_TOKENS,
   formatDestGasLine, executeGasFallbackRoute, completeGasFallbackSwap, advanceGasFallbackRecords, loadGasFallbackRecords, gasFallbackHistoryLine, gasFallbackNeedsAction,
-  executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck,
+  executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck, milestoneTouchesArkade, milestoneDuplicatePending,
   createIntentJournalEntry, transitionIntentJournalEntry, loadIntentJournal, unfinishedIntentJournalEntries, reconcileIntentJournal, recordLeaseRefusal, intentJournalSentence,
   looksLikePoison, looksLikePoisonText, revokeApproval, revokeTronApproval, scanOnChainAllowances, LEGACY_ROUTER_DIAMOND,
   registerNetworks, fetchEvmChainSources, gateChains, probeChain, fetchStableTokens,
@@ -10165,6 +10165,61 @@ function arkEnsureSession() {
   return arkBootPromise;
 }
 
+// Arkade claim + milestone injections at APP scope (2026-12-24 repair):
+// these lived inside the swap-sheet closure, so the auto-driver could
+// not advance or drive a via-Arkade composition on unlock — two
+// WBTC->BTC swaps stranded at step 2 of 3 (USDC on Polygon -> Arkade)
+// with no automatic continue. Building the injections boots nothing;
+// each hand boots the Arkade session lazily when a leg actually runs.
+async function claimSatoraArkadeDestRecord(record) {
+  if (!record || !record.vhtlc) return null;
+  const session = await arkEnsureSession();
+  const mod = await arkLoadChunk();
+  const identity = satoraSwapClaimKey(wallet.mnemonic.phrase, record.index);
+  const flat = { ...record.vhtlc, vhtlcAddress: record.vhtlc.address };
+  const funded = await mod.bridgeVhtlcFundedSats(flat, identity.hashLock).catch(() => 0);
+  if (!(funded > 0)) return null;
+  const res = await mod.claimBridgeVhtlc({
+    secretKeyHex: identity.secretKeyHex, claimPkHex: identity.claimPk,
+    preimageHex: identity.secretHex, hashLockHex: identity.hashLock,
+    record: flat, destinationAddress: session.address,
+  });
+  record.claimTxId = res.txId;
+  record.claimedSats = Number(res.claimAmount);
+  record.claimedAt = Date.now();
+  record.updatedAt = Date.now();
+  saveSatoraSwapRecord(localStorage, record);
+  return { txId: res.txId, claimedSats: Number(res.claimAmount) };
+}
+// Milestone Arkade injections (cheapest-entry, 2026-11-14):
+// core's milestone runner cannot import the lazy Arkade
+// chunk, so a via-Arkade composition executes through these
+// app-side hands — the same boundary as the direct
+// Arkade-source swap's fundVhtlc below. Each one boots the
+// session lazily, only when a leg actually runs; building
+// this object boots nothing.
+function milestoneArkadeInjections() {
+  return {
+    fundVhtlc: async ({ vhtlc, hashLock, amountSats }) => {
+      const mod = await arkLoadChunk();
+      const session = await arkEnsureSession();
+      return mod.fundArkadeVhtlc({ session, record: { ...vhtlc, vhtlcAddress: vhtlc.address }, hashLock, amountSats });
+    },
+    arkadeOffboard: async ({ btcAddress, amountSats }) => {
+      const session = await arkEnsureSession();
+      const info = await session.operatorInfo();
+      return session.offboard({ btcAddress, feeInfo: info.fees, amountSats });
+    },
+    arkadeClaimPayout: async ({ hashes }) => {
+      const rec = loadSatoraSwapRecords(localStorage).find(r => r.destKey === "arkade" && r.vhtlc && (hashes || []).includes(r.fundTxHash));
+      if (!rec) return null;
+      if (rec.claimedAt && Number(rec.claimedSats) > 0) return { claimedSats: Number(rec.claimedSats), txId: rec.claimTxId || null };
+      return claimSatoraArkadeDestRecord(rec);
+    },
+  };
+}
+
+
 function bridgeAcksOk() {
   return ["bridgeAck1", "bridgeAck2", "bridgeAck3"].every((id) => { const el = $(id); return !!el && el.checked; });
 }
@@ -12370,26 +12425,6 @@ $("actSwap").onclick = () => {
   // claim already happened outside the runner. Returns
   // { txId, claimedSats }, or null when Satora hasn't funded
   // the lock yet.
-  async function claimSatoraArkadeDestRecord(record) {
-    if (!record || !record.vhtlc) return null;
-    const session = await arkEnsureSession();
-    const mod = await arkLoadChunk();
-    const identity = satoraSwapClaimKey(wallet.mnemonic.phrase, record.index);
-    const flat = { ...record.vhtlc, vhtlcAddress: record.vhtlc.address };
-    const funded = await mod.bridgeVhtlcFundedSats(flat, identity.hashLock).catch(() => 0);
-    if (!(funded > 0)) return null;
-    const res = await mod.claimBridgeVhtlc({
-      secretKeyHex: identity.secretKeyHex, claimPkHex: identity.claimPk,
-      preimageHex: identity.secretHex, hashLockHex: identity.hashLock,
-      record: flat, destinationAddress: session.address,
-    });
-    record.claimTxId = res.txId;
-    record.claimedSats = Number(res.claimAmount);
-    record.claimedAt = Date.now();
-    record.updatedAt = Date.now();
-    saveSatoraSwapRecord(localStorage, record);
-    return { txId: res.txId, claimedSats: Number(res.claimAmount) };
-  }
   async function satoraClaimArkadeDest(id, btn) {
     const record = loadSatoraSwapRecords(localStorage).find((r) => r.id === id);
     if (!record || !record.vhtlc) return;
@@ -12399,33 +12434,6 @@ $("actSwap").onclick = () => {
     if (!res) { toast("Satora hasn't funded the Arkade lock yet — try again in a few minutes."); if (btn) btn.disabled = false; return; }
     paintSatoraSwaps();
     toast(`Claimed ${Number(res.claimedSats).toLocaleString()} sats into your Arkade wallet ✓`);
-  }
-  // Milestone Arkade injections (cheapest-entry, 2026-11-14):
-  // core's milestone runner cannot import the lazy Arkade
-  // chunk, so a via-Arkade composition executes through these
-  // app-side hands — the same boundary as the direct
-  // Arkade-source swap's fundVhtlc below. Each one boots the
-  // session lazily, only when a leg actually runs; building
-  // this object boots nothing.
-  function milestoneArkadeInjections() {
-    return {
-      fundVhtlc: async ({ vhtlc, hashLock, amountSats }) => {
-        const mod = await arkLoadChunk();
-        const session = await arkEnsureSession();
-        return mod.fundArkadeVhtlc({ session, record: { ...vhtlc, vhtlcAddress: vhtlc.address }, hashLock, amountSats });
-      },
-      arkadeOffboard: async ({ btcAddress, amountSats }) => {
-        const session = await arkEnsureSession();
-        const info = await session.operatorInfo();
-        return session.offboard({ btcAddress, feeInfo: info.fees, amountSats });
-      },
-      arkadeClaimPayout: async ({ hashes }) => {
-        const rec = loadSatoraSwapRecords(localStorage).find(r => r.destKey === "arkade" && r.vhtlc && (hashes || []).includes(r.fundTxHash));
-        if (!rec) return null;
-        if (rec.claimedAt && Number(rec.claimedSats) > 0) return { claimedSats: Number(rec.claimedSats), txId: rec.claimTxId || null };
-        return claimSatoraArkadeDestRecord(rec);
-      },
-    };
   }
   // Claim an LN -> EVM swap's payout under the user's own
   // claim signature — the same core claim as the Arkade-source
@@ -13608,6 +13616,8 @@ $("actSwap").onclick = () => {
         // session loaded first so the runner can re-resolve
         // the legs' Arkade address — confirming the swap is
         // the user action that loads it.
+        const dupPending = milestoneDuplicatePending(loadMilestoneRecords(localStorage), route.milestone?.legs || []);
+        if (dupPending) throw new Error(`This exact swap is already in progress (${pendingSwapStepText("milestone", dupPending) || "in progress"}) — Fluid will finish it by itself while the app is open. Sending it again would spend the same money twice, so nothing was sent.`);
         if ((route.milestone?.legs || []).some(l => l.fromChainKey === "arkade" || l.toChainKey === "arkade")) {
           try { await arkEnsureSession(); } catch { /* the runner parks the Arkade leg with the reason */ }
         }
@@ -14936,6 +14946,7 @@ function syncPendingSwapHistory(kind, record, seed = null) {
       msId: record.id, msKind: kind,
       msState: pegState || ocState || (done ? "done" : "in-progress"),
       msStep: (done || ocState || pegState) ? "" : pendingSwapStepText(kind, record),
+      ...(Number(record.platformFeeUsd) > 0 ? { msFeeUsd: Number(record.platformFeeUsd) } : {}),
     };
     const i = h.findIndex(x => x && x.msId === record.id);
     if (i >= 0) { h[i] = { ...h[i], ...fields }; }
@@ -14975,10 +14986,9 @@ const homeGfbNotes = new Map();
  *  sign, broadcast, next leg). A record that cannot proceed
  *  keeps its plain reason on the home card and is retried
  *  on the next pass — never a silent stop, never a dead
- *  "processing". Records whose legs pass through Arkade are
- *  NOT driven here: their injections live in the swap-sheet
- *  closure, so resumeMilestoneRecord routes them to the
- *  sheet (their card row says so). Tab close stays a safe
+ *  "processing". Via-Arkade records drive here too (2026-12-24
+ *  repair): the Arkade injections live at app scope and the
+ *  session boots lazily when such a record is due. Tab close stays a safe
  *  pause by design — nothing signs while the wallet is
  *  locked or closed; reopening + unlocking resumes here. */
 let pendingDriveTimer = null;
@@ -15067,7 +15077,7 @@ async function drivePendingSwaps() {
   pendingDriveBusy = true;
   let droveAny = false;
   try {
-    try { await advanceMilestoneRecords(localStorage); } catch { /* advancing never blocks driving */ }
+    try { await advanceMilestoneRecords(localStorage, { arkadeClaimPayout: milestoneArkadeInjections().arkadeClaimPayout }); } catch { /* advancing never blocks driving */ }
     try { await advanceGasFallbackRecords(localStorage); } catch { /* as above */ }
     // 1Click swaps (2026-11-14): poll-only — after the deposit
     // there is nothing to sign, so a pass just refreshes the
@@ -15089,8 +15099,7 @@ async function drivePendingSwaps() {
     for (const r of msAll) syncPendingSwapHistory("milestone", r);
     for (const r of gfAll) syncPendingSwapHistory("gasfallback", r);
     const due = (kind, r) => now - (pendingDriveLastTry.get(kind + ":" + r.id) || 0) >= milestoneRetryDelayMs(pendingDriveFailures.get(kind + ":" + r.id) || 0) && !swapRunsByRecord.has(kind + ":" + r.id);
-    let msDue = msAll.filter(r => milestoneNeedsAction(r) && due("milestone", r)
-      && !(r.legs || []).some(l => l.fromChainKey === "arkade" || l.toChainKey === "arkade"));
+    let msDue = msAll.filter(r => milestoneNeedsAction(r) && due("milestone", r));
     let gfDue = gfAll.filter(r => gasFallbackNeedsAction(r) && due("gasfallback", r));
     if (!msDue.length && !gfDue.length) return;
     // Driver destination binding (security audit WS2 F2 =
@@ -15102,6 +15111,9 @@ async function drivePendingSwaps() {
     // is never driven: it stays for the user's own tap on
     // "Complete the swap" (a human checkpoint), with the
     // reason on its home row.
+    if (msDue.some(r => milestoneTouchesArkade(r)) && !arkSession) {
+      try { await arkEnsureSession(); } catch { /* resume parks the leg with the reason; binding below cannot convict an unbooted Arkade leg */ }
+    }
     {
       const own = driverOwnAddresses();
       const msOk = [], gfOk = [];
@@ -15125,8 +15137,7 @@ async function drivePendingSwaps() {
         homeMilestoneNotes.set(r.id, "Finishing your swap…");
         try {
           const out = await resumeMilestoneRecord(r, () => {});
-          if (out?.viaSheet) homeMilestoneNotes.set(r.id, "Opened in the swap sheet — its Arkade step needs the sheet.");
-          else if (out?.pending) homeMilestoneNotes.set(r.id, "Still finishing — it stays here until it lands.");
+          if (out?.pending) homeMilestoneNotes.set(r.id, "Still finishing — it stays here until it lands.");
           else { homeMilestoneNotes.delete(r.id); toast("Swap complete ✓"); rescanAfterActivity(); }
         } catch (e) { try { console.warn("[fluid] raw failure:", e); } catch { /* never break the driver */ } homeMilestoneNotes.set(r.id, humanizeTxError(e)); }
         let fresh = null;
@@ -15191,13 +15202,11 @@ function kickPendingSwapDriver() {
  *  module `wallet`, localStorage, the booted Arkade session
  *  if any. It advances the record first when a step is still
  *  landing (completeMilestoneSwap does), then runs the
- *  remaining legs from what actually arrived. A record whose
- *  legs pass through Arkade needs the sheet's Arkade
- *  injections, so it is routed to the swap sheet instead —
- *  the sheet's own completion button drives those. */
+ *  remaining legs from what actually arrived. Via-Arkade
+ *  records carry the app-scope Arkade injections, so the
+ *  driver and the home button finish them without the sheet. */
 async function resumeMilestoneRecord(record, status = () => {}) {
-  const touchesArkade = (record.legs || []).some(l => l.fromChainKey === "arkade" || l.toChainKey === "arkade");
-  if (touchesArkade) { $("actSwap").click(); return { viaSheet: true }; }
+  if (milestoneTouchesArkade(record)) { try { await arkEnsureSession(); } catch { /* the runner parks the Arkade leg with the reason */ } }
   // Cross-tab lease (2026-12-03): a manual completion is
   // still a signing run — it refuses in a tab without the
   // lease, with the refusal recorded in the journal, and the
@@ -15211,7 +15220,7 @@ async function resumeMilestoneRecord(record, status = () => {}) {
   // generation; if the wallet locks mid-composition, the
   // runner parks before its next signature.
   const epoch = lockEpoch;
-  return completeMilestoneSwap(wallet, record.id, status, { storage: localStorage, onApprove: recordEvmApprovalGfb, payInvoice: payLnSwapInvoice, arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec), shouldStop: () => lockEpoch !== epoch, tabId: TAB_ID });
+  return completeMilestoneSwap(wallet, record.id, status, { storage: localStorage, onApprove: recordEvmApprovalGfb, payInvoice: payLnSwapInvoice, ...milestoneArkadeInjections(), arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory("milestone", rec), shouldStop: () => lockEpoch !== epoch, tabId: TAB_ID });
 }
 
 let homeMilestonePaintSeq = 0;
@@ -15245,7 +15254,7 @@ async function paintHomeMilestoneSwaps() {
   // verification walk, 2026-11-14).
   if (homeMilestoneBusy) { card.classList.remove("hidden"); return; }
   const seq = ++homeMilestonePaintSeq;
-  try { await advanceMilestoneRecords(localStorage); } catch { /* surfacing never fails on the advancer */ }
+  try { await advanceMilestoneRecords(localStorage, { arkadeClaimPayout: milestoneArkadeInjections().arkadeClaimPayout }); } catch { /* surfacing never fails on the advancer */ }
   try { await advanceGasFallbackRecords(localStorage); } catch { /* as above */ }
   if (seq !== homeMilestonePaintSeq || !wallet) return;
   const host = $("homeMilestoneList"); if (!host) return;
@@ -15285,8 +15294,7 @@ async function paintHomeMilestoneSwaps() {
         st.textContent = "Finishing your swap…";
         try {
           const out = await resumeMilestoneRecord(r, (t) => { st.textContent = t; });
-          if (out?.viaSheet) { homeMilestoneNotes.set(r.id, "Opened in the swap sheet — its Arkade step needs the sheet."); st.textContent = homeMilestoneNotes.get(r.id); }
-          else if (out?.pending) { homeMilestoneNotes.set(r.id, "Still finishing — it stays here until it lands."); st.textContent = homeMilestoneNotes.get(r.id); }
+          if (out?.pending) { homeMilestoneNotes.set(r.id, "Still finishing — it stays here until it lands."); st.textContent = homeMilestoneNotes.get(r.id); }
           else { homeMilestoneNotes.delete(r.id); toast("Swap complete ✓"); rescanAfterActivity(); }
         } catch (e) { try { console.warn("[fluid] raw failure:", e); } catch { /* never break the home screen */ } homeMilestoneNotes.set(r.id, humanizeTxError(e)); st.textContent = homeMilestoneNotes.get(r.id); }
         try { const fresh = loadMilestoneRecords(localStorage).find(x => x.id === r.id); if (fresh) syncPendingSwapHistory("milestone", fresh); } catch { /* history never blocks the card */ }

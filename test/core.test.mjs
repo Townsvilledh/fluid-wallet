@@ -30,7 +30,7 @@ import { fetchPinnedAsset, LnAssetError, sha256Hex } from "../src/ln-download.js
 import { fetchTip as fetchLnTip, LN_ESPLORA_FALLBACKS } from "../src/lightning-node.js";
 import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanSolanaSolOutlay, mayanSolanaFailureText, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
 import { DEST_GAS_ENOUGH, destGasSpec, destGasPlanFromBalance, planDestGas, isDestNativeToken, destChainName, formatDestGasLine, relayTopupOriginRaw, mayanSupportsSuiGasDropPair, suiCoinTypeEq, GAS_FALLBACK_STORAGE_KEY, loadGasFallbackRecords, saveGasFallbackRecord, newGasFallbackRecord, gasFallbackLeg2AmountRaw, gasFallbackNeedsAction, gasFallbackHistoryLine, executeGasFallbackRoute, isNoQuoteSwapError, swapFloorProbeRungs, findSwapRouteFloor, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapFromTokenIsHubAsset, SWAP_FLOOR_PROBE_USD, milestoneShapes, milestoneLabelFor, searchMilestoneCompositions, MILESTONE_SWAPS_STORAGE_KEY, loadMilestoneRecords, saveMilestoneRecord, newMilestoneRecord, milestoneNeedsAction, milestoneHistoryLine, hubTokenForChain, milestoneAddressFor, swapAddressBookEntry, swapOwnAddressFor, familyRowsTotalUsd, ERC20_ABI, milestoneTwoCrossingShapes, milestoneAltAnchorFor, MILESTONE_TWO_CROSSING_MAX_LEG_QUOTES, MILESTONE_TWO_CROSSING_HUBS, executeMilestoneRoute, milestoneAnchoredShapes, MILESTONE_ANCHORED_MAX_LEG_QUOTES, MILESTONE_LEG_DOWN_THRESHOLD, milestoneLegVerification, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, familyRollupTotalUsd } from "../src/wallet-core.js";
-import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit, acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_TTL_MS, createIntentJournalEntry, loadIntentJournal, transitionIntentJournalEntry, claimIntentForSource, releaseIntentJournalLease, intentJournalSentence, unfinishedIntentJournalEntries, recordLeaseRefusal, reconcileIntentJournal, INTENT_JOURNAL_STORAGE_KEY } from "../src/wallet-core.js";
+import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, milestoneTouchesArkade, milestoneDuplicatePending, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit, acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_TTL_MS, createIntentJournalEntry, loadIntentJournal, transitionIntentJournalEntry, claimIntentForSource, releaseIntentJournalLease, intentJournalSentence, unfinishedIntentJournalEntries, recordLeaseRefusal, reconcileIntentJournal, INTENT_JOURNAL_STORAGE_KEY } from "../src/wallet-core.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { mnemonicToSeedSync, mnemonicToEntropy } from "@scure/bip39";
@@ -29885,6 +29885,53 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     && manifest162.registryFallback === "https://www.fluidwallet.dpdns.org/names.json"
     && manifest162.claimProtocol.registryFallback === "https://www.fluidwallet.dpdns.org/names.json"
     && manifest162.canonicalHost === "www.fluidwallet.dpdns.org");
+}
+
+// ---------- §163 via-Arkade auto-continue + duplicate guard (2026-12-24) ----------
+// Two WBTC->BTC swaps stranded at step 2 of 3 (USDC on Polygon ->
+// Arkade -> BTC): the auto-driver excluded Arkade-touching records
+// and the advancer ran without the Arkade claim injection outside
+// the swap sheet, so nothing continued on unlock.
+{
+  const legs163 = [
+    { fromChainKey: "arbitrum", toChainKey: "polygon", fromTokenAddress: "0xWBTC", toTokenAddress: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", fromAmount: "10000", fromAddress: "0xE", toAddress: "0xE", fromSymbol: "WBTC", toSymbol: "USDC" },
+    { fromChainKey: "polygon", toChainKey: "arkade", fromTokenAddress: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", toTokenAddress: "btc", fromAmount: "4800000", fromAddress: "0xE", toAddress: "ark1x", fromSymbol: "USDC", toSymbol: "BTC" },
+    { fromChainKey: "arkade", toChainKey: "bitcoin", fromTokenAddress: "btc", toTokenAddress: "btc", fromAmount: "9000", fromAddress: "ark1x", toAddress: "bc1qdest", fromSymbol: "BTC", toSymbol: "BTC" },
+  ];
+  ok("§163: milestoneTouchesArkade sees the via-Arkade shape, by record or by legs",
+    milestoneTouchesArkade({ legs: legs163 }) && milestoneTouchesArkade(legs163)
+    && !milestoneTouchesArkade({ legs: [legs163[0]] }) && !milestoneTouchesArkade(null));
+  const stuck163 = { id: "stuck1", state: "leg-due", currentLeg: 1, legs: legs163 };
+  ok("§163: duplicate guard finds the identical in-progress composition (the second identical send is refused)",
+    milestoneDuplicatePending([stuck163], legs163)?.id === "stuck1"
+    && milestoneDuplicatePending([{ ...stuck163, state: "awaiting-credit", pendingLeg: 1 }], legs163)?.id === "stuck1");
+  ok("§163: duplicate guard ignores done records, different amounts and different destinations",
+    milestoneDuplicatePending([{ ...stuck163, state: "done" }], legs163) === null
+    && milestoneDuplicatePending([stuck163], legs163.map((l, i) => i === 0 ? { ...l, fromAmount: "20000" } : l)) === null
+    && milestoneDuplicatePending([stuck163], legs163.map((l, i) => i === 2 ? { ...l, toAddress: "bc1qother" } : l)) === null
+    && milestoneDuplicatePending([], legs163) === null);
+  // Advancer with the claim injection moves a step-2 awaiting-credit
+  // record to leg-due (step 3) — the unlock path the driver now uses.
+  const store163 = (() => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; })();
+  saveMilestoneRecord(store163, { id: "stuck2", label: "WBTC → BTC", state: "awaiting-credit", currentLeg: 1, pendingLeg: 1, pendingPreRaw: null, pendingExpectedRaw: "9000", receivedRaw: "4800000", hashes: ["0xleg1", "0xleg2fund"], legs: legs163 });
+  const changed163 = await advanceMilestoneRecords(store163, { arkadeClaimPayout: async () => ({ claimedSats: 9000 }) });
+  const after163 = loadMilestoneRecords(store163).find(r => r.id === "stuck2");
+  ok("§163: advancer with Arkade claim injection advances step 2 of 3 to leg-due for the offboard leg",
+    changed163 === 1 && after163.state === "leg-due" && after163.currentLeg === 2 && after163.receivedRaw === "9000");
+  ok("§163: Activity row names the Fluid fee when the record carries it, and stays clean without one",
+    formatHistoryEntry({ amount: "0.0001", symbol: "WBTC→BTC", to: "bc1qdest", msState: "in-progress", msStep: "step 2 of 3", msFeeUsd: 0.024014 }).includes("Fluid fee $0.024")
+    && !formatHistoryEntry({ amount: "0.0001", symbol: "WBTC→BTC", to: "bc1qdest", msState: "in-progress", msStep: "step 2 of 3" }).includes("Fluid fee"));
+  const app163 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  ok("§163 app: Arkade injections live at app scope (one definition), driver no longer excludes Arkade records, advancer + resume carry the injection, no viaSheet routing remains",
+    (app163.match(/function milestoneArkadeInjections\(\)/g) || []).length === 1
+    && app163.indexOf("function milestoneArkadeInjections()") < app163.indexOf('$("actSwap").onclick')
+    && !app163.includes("viaSheet")
+    && app163.includes("let msDue = msAll.filter(r => milestoneNeedsAction(r) && due(\"milestone\", r));")
+    && (app163.match(/advanceMilestoneRecords\(localStorage, \{ arkadeClaimPayout: milestoneArkadeInjections\(\)\.arkadeClaimPayout \}\)/g) || []).length >= 2
+    && app163.includes("...milestoneArkadeInjections(), arkadeAddress: arkSession?.address || null, onLegBroadcast: (rec) => syncPendingSwapHistory(\"milestone\", rec)"));
+  ok("§163 app: sheet refuses an identical in-progress composition before executing; history sync carries the fee",
+    app163.includes("milestoneDuplicatePending(loadMilestoneRecords(localStorage), route.milestone?.legs || [])")
+    && app163.includes("msFeeUsd: Number(record.platformFeeUsd)"));
 }
 
 console.log(`\n${passed} checks passed`);

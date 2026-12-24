@@ -28940,6 +28940,38 @@ export function newMilestoneRecord(fields) {
 export function milestoneNeedsAction(record) {
   return !!record && record.state === "leg-due";
 }
+/** Whether a composition passes through Arkade (the
+ *  cheapest-entry door: … -> USDC -> Arkade -> Bitcoin).
+ *  Pure; the app's auto-driver uses it to boot the Arkade
+ *  session before driving — never to exclude the record
+ *  (2026-12-24 repair: exclusion stranded two WBTC->BTC
+ *  swaps at step 2 of 3 with no automatic continue). */
+export function milestoneTouchesArkade(recordOrLegs) {
+  const legs = Array.isArray(recordOrLegs) ? recordOrLegs : (recordOrLegs?.legs || []);
+  return legs.some(l => l?.fromChainKey === "arkade" || l?.toChainKey === "arkade");
+}
+/** Duplicate protection (2026-12-24): an unfinished
+ *  composition with the SAME leg shape, same first-leg
+ *  input amount and same final destination as a route
+ *  about to execute. Starting it again would spend the
+ *  input twice while the first still holds the user's
+ *  money between steps — the sheet refuses and points at
+ *  the in-progress record instead. Pure. */
+export function milestoneDuplicatePending(records, legs) {
+  if (!Array.isArray(records) || !Array.isArray(legs) || !legs.length) return null;
+  const eq = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+  for (const r of records) {
+    if (!r || (r.state !== "awaiting-credit" && r.state !== "leg-due")) continue;
+    const rl = r.legs || [];
+    if (rl.length !== legs.length) continue;
+    if (!eq(rl[0]?.fromAmount, legs[0]?.fromAmount)) continue;
+    if (!eq(rl[rl.length - 1]?.toAddress, legs[legs.length - 1]?.toAddress)) continue;
+    if (rl.every((l, i) => l.fromChainKey === legs[i].fromChainKey && l.toChainKey === legs[i].toChainKey
+      && eq(l.fromTokenAddress, legs[i].fromTokenAddress) && eq(l.toTokenAddress, legs[i].toTokenAddress)))
+      return r;
+  }
+  return null;
+}
 /** One plain line per record for the swap sheet and the
  *  home pending-swap card. Fallback-clarity rule (incident
  *  I3, 2026-11-14): an incomplete composition NEVER reads
@@ -29787,6 +29819,7 @@ export async function executeMilestoneRoute(wallet, route, progress = () => {}, 
     legs: route.milestone.legs.map(l => ({ ...l })),
     fromSymbol: route.fromToken?.symbol || null, toSymbol: route.toToken?.symbol || null,
     fromDecimals: route.fromToken?.decimals ?? null,
+    platformFeeUsd: Number(route.platformFeeUsd) > 0 ? Number(route.platformFeeUsd) : null,
   });
   const out = await runMilestoneForward(wallet, record, progress, { storage, onApprove, onApproveMayan, payInvoice, fundVhtlc, arkadeOffboard, arkadeClaimPayout, arkadeAddress, onLegBroadcast, shouldStop, balanceSnapshot, tabId, firstRoute: route.milestoneLegRoutes?.[0] || null });
   if (!record.id && out.hashes?.[0]) { record.id = out.hashes[0]; if (storage) saveMilestoneRecord(storage, record); }
@@ -41627,7 +41660,9 @@ export function formatHistoryEntry(x) {
   // is not a real Fluid name never renders as one.
   const toName = validateFluidName(normalizeFluidName(x?.toName || "")) ? normalizeFluidName(x.toName) : null;
   const dest = toName || `${String(x?.to ?? "").slice(0, 10)}…`;
-  return `<div class="hist">Sent ${escapeHtml(x?.amount)} ${escapeHtml(x?.symbol)} → ${escapeHtml(dest)}${state}${view}</div>`;
+  const feeUsd = Number(x?.msFeeUsd);
+  const fee = Number.isFinite(feeUsd) && feeUsd > 0 ? ` · Fluid fee $${feeUsd.toFixed(feeUsd < 0.1 ? 3 : 2)}` : "";
+  return `<div class="hist">Sent ${escapeHtml(x?.amount)} ${escapeHtml(x?.symbol)} → ${escapeHtml(dest)}${state}${fee}${view}</div>`;
 }
 
 /** One Token-approvals list row's text span, fully escaped. amountText and
