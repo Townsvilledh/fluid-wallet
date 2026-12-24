@@ -60,7 +60,7 @@ import {
   loadSbtcPegRecords, advanceSbtcPegRecords, sbtcPegHistoryLine, sbtcPegPhase, executeBitflowSwapRoute, bitflowDisclosureLines, STACKS_SWAP_NATIVE_TOKEN, stacksAmountToRaw,
   executeAlgoSwapRoute, algoDisclosureLines, ALGORAND_SWAP_TOKENS,
   formatDestGasLine, executeGasFallbackRoute, completeGasFallbackSwap, advanceGasFallbackRecords, loadGasFallbackRecords, gasFallbackHistoryLine, gasFallbackNeedsAction,
-  executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck, milestoneTouchesArkade, milestoneDuplicatePending,
+  executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck, milestoneTouchesArkade, homeFinishingTitle, milestoneDuplicatePending,
   createIntentJournalEntry, transitionIntentJournalEntry, loadIntentJournal, unfinishedIntentJournalEntries, reconcileIntentJournal, recordLeaseRefusal, intentJournalSentence,
   looksLikePoison, looksLikePoisonText, revokeApproval, revokeTronApproval, scanOnChainAllowances, LEGACY_ROUTER_DIAMOND,
   registerNetworks, fetchEvmChainSources, gateChains, probeChain, fetchStableTokens,
@@ -15268,15 +15268,29 @@ async function paintHomeMilestoneSwaps() {
   const ocRecords = loadOneClickSwapRecords(localStorage).filter(r => !oneClickSwapPhase(r.status).terminal);
   if (!records.length && !gfRecords.length && !satRecords.length && !mayRecords.length && !ocRecords.length) { host.innerHTML = ""; card.classList.add("hidden"); kickPendingSwapDriver(); return; }
   card.classList.remove("hidden");
+  const totalFinishing = records.length + gfRecords.length + satRecords.length + mayRecords.length + ocRecords.length;
+  const titleEl = $("homeMilestoneTitle");
+  if (titleEl) titleEl.textContent = homeFinishingTitle(totalFinishing);
+  // Identical awaiting lines are ONE summarised row, never
+  // duplicated identical paragraphs (§164): two identical
+  // swaps finishing the same way read once, counted.
+  // Records needing action keep their own row and button.
+  const msEntries = [];
+  for (const r of records) {
+    const line = milestoneHistoryLine(r);
+    const dup = !milestoneNeedsAction(r) && msEntries.find(e => e.line === line && !milestoneNeedsAction(e.r));
+    if (dup) dup.count++;
+    else msEntries.push({ r, line, count: 1 });
+  }
   const row = (attr, id) => `<p class="tag" ${attr}="${esc(id || "")}" style="margin:6px 0 2px"></p>`;
-  host.innerHTML = records.map(r => row("data-home-ms", r.id)).join("")
+  host.innerHTML = msEntries.map(e => row("data-home-ms", e.r.id)).join("")
     + gfRecords.map(r => row("data-home-gfb", r.id)).join("")
     + satRecords.map(r => row("data-home-sat", r.id)).join("")
     + mayRecords.map(r => row("data-home-may", r.id)).join("")
     + ocRecords.map(r => row("data-home-oc", r.id)).join("");
   host.querySelectorAll("[data-home-ms]").forEach((el, i) => {
-    const r = records[i];
-    el.textContent = milestoneHistoryLine(r);
+    const r = msEntries[i].r;
+    el.textContent = msEntries[i].count > 1 ? `${msEntries[i].count} swaps — ${msEntries[i].line}` : msEntries[i].line;
     if (milestoneNeedsAction(r)) {
       const b = document.createElement("button");
       b.className = "btn ghost";

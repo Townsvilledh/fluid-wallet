@@ -30,7 +30,7 @@ import { fetchPinnedAsset, LnAssetError, sha256Hex } from "../src/ln-download.js
 import { fetchTip as fetchLnTip, LN_ESPLORA_FALLBACKS } from "../src/lightning-node.js";
 import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanSolanaSolOutlay, mayanSolanaFailureText, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
 import { DEST_GAS_ENOUGH, destGasSpec, destGasPlanFromBalance, planDestGas, isDestNativeToken, destChainName, formatDestGasLine, relayTopupOriginRaw, mayanSupportsSuiGasDropPair, suiCoinTypeEq, GAS_FALLBACK_STORAGE_KEY, loadGasFallbackRecords, saveGasFallbackRecord, newGasFallbackRecord, gasFallbackLeg2AmountRaw, gasFallbackNeedsAction, gasFallbackHistoryLine, executeGasFallbackRoute, isNoQuoteSwapError, swapFloorProbeRungs, findSwapRouteFloor, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapFromTokenIsHubAsset, SWAP_FLOOR_PROBE_USD, milestoneShapes, milestoneLabelFor, searchMilestoneCompositions, MILESTONE_SWAPS_STORAGE_KEY, loadMilestoneRecords, saveMilestoneRecord, newMilestoneRecord, milestoneNeedsAction, milestoneHistoryLine, hubTokenForChain, milestoneAddressFor, swapAddressBookEntry, swapOwnAddressFor, familyRowsTotalUsd, ERC20_ABI, milestoneTwoCrossingShapes, milestoneAltAnchorFor, MILESTONE_TWO_CROSSING_MAX_LEG_QUOTES, MILESTONE_TWO_CROSSING_HUBS, executeMilestoneRoute, milestoneAnchoredShapes, MILESTONE_ANCHORED_MAX_LEG_QUOTES, MILESTONE_LEG_DOWN_THRESHOLD, milestoneLegVerification, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, familyRollupTotalUsd } from "../src/wallet-core.js";
-import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, milestoneTouchesArkade, milestoneDuplicatePending, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit, acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_TTL_MS, createIntentJournalEntry, loadIntentJournal, transitionIntentJournalEntry, claimIntentForSource, releaseIntentJournalLease, intentJournalSentence, unfinishedIntentJournalEntries, recordLeaseRefusal, reconcileIntentJournal, INTENT_JOURNAL_STORAGE_KEY } from "../src/wallet-core.js";
+import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, milestoneTouchesArkade, milestoneDuplicatePending, milestoneStaleAwaitingVerdict, milestonePoolSiblingCount, homeFinishingTitle, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit, acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_TTL_MS, createIntentJournalEntry, loadIntentJournal, transitionIntentJournalEntry, claimIntentForSource, releaseIntentJournalLease, intentJournalSentence, unfinishedIntentJournalEntries, recordLeaseRefusal, reconcileIntentJournal, INTENT_JOURNAL_STORAGE_KEY } from "../src/wallet-core.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { mnemonicToSeedSync, mnemonicToEntropy } from "@scure/bip39";
@@ -29933,5 +29933,48 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     app163.includes("milestoneDuplicatePending(loadMilestoneRecords(localStorage), route.milestone?.legs || [])")
     && app163.includes("msFeeUsd: Number(record.platformFeeUsd)"));
 }
+
+
+// ---------- §164 stale awaiting-credit + banner dedupe (2026-12-24) ----------
+// Two identical WBTC->BTC swaps: 9.554872 USDC landed on Polygon
+// (2 x 4.777436) yet both records stayed awaiting-credit for an
+// hour — no Complete button, banner duplicated identical lines.
+{
+  const legs164 = [
+    { fromChainKey: "arbitrum", toChainKey: "polygon", fromTokenAddress: "0xWBTC", toTokenAddress: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", fromAmount: "10000", fromAddress: "0xE", toAddress: "0xE", fromSymbol: "WBTC", toSymbol: "USDC", expectedToAmount: "4800000" },
+    { fromChainKey: "polygon", toChainKey: "arkade", fromTokenAddress: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", toTokenAddress: "btc", fromAmount: "4800000", fromAddress: "0xE", toAddress: "ark1x", fromSymbol: "USDC", toSymbol: "BTC" },
+    { fromChainKey: "arkade", toChainKey: "bitcoin", fromTokenAddress: "btc", toTokenAddress: "btc", fromAmount: "9000", fromAddress: "ark1x", toAddress: "bc1qdest", fromSymbol: "BTC", toSymbol: "BTC" },
+  ];
+  const now164 = Date.now();
+  const stuck164 = { id: "s164a", at: now164 - 3600000, state: "awaiting-credit", currentLeg: 0, pendingLeg: 0, pendingPreRaw: null, pendingExpectedRaw: "4800000", hashes: ["0xleg1"], legs: legs164 };
+  const stuck164b = { ...stuck164, id: "s164b" };
+  ok("§164: stale awaiting verdict advances on pool share (9.554872 / 2 = 4.777436), missing pre-balance no longer waits forever",
+    milestoneStaleAwaitingVerdict({ record: stuck164, balRaw: "9554872", siblingCount: 2, now: now164 }) === "4777436");
+  ok("§164: stale verdict refuses young records, hashless records and insufficient pool",
+    milestoneStaleAwaitingVerdict({ record: { ...stuck164, at: now164 - 60000 }, balRaw: "9554872", siblingCount: 2, now: now164 }) === null
+    && milestoneStaleAwaitingVerdict({ record: { ...stuck164, hashes: [] }, balRaw: "9554872", siblingCount: 2, now: now164 }) === null
+    && milestoneStaleAwaitingVerdict({ record: stuck164, balRaw: "4000000", siblingCount: 2, now: now164 }) === null);
+  ok("§164: stale verdict caps received at 105% of expectation (excess stays in wallet)",
+    milestoneStaleAwaitingVerdict({ record: stuck164, balRaw: "99999999", siblingCount: 1, now: now164 }) === "5040000");
+  ok("§164: pool sibling count sees both identical records sharing the Polygon USDC pool, and a leg-due sibling",
+    milestonePoolSiblingCount([stuck164, stuck164b], "polygon", legs164[0].toTokenAddress, "0xE") === 2
+    && milestonePoolSiblingCount([stuck164, { ...stuck164b, state: "leg-due", currentLeg: 1, pendingLeg: null }], "polygon", legs164[0].toTokenAddress, "0xE") === 2
+    && milestonePoolSiblingCount([stuck164], "polygon", legs164[0].toTokenAddress, "0xE") === 1);
+  ok("§164: banner title counts several finishing swaps, singular unchanged",
+    homeFinishingTitle(2).includes("2 swaps are still finishing")
+    && homeFinishingTitle(1).includes("A swap is still finishing"));
+  const app164 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const html164 = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  ok("§164 app: title element wired, identical awaiting lines summarised once with count",
+    html164.includes('id="homeMilestoneTitle"')
+    && app164.includes("homeFinishingTitle(totalFinishing)")
+    && app164.includes("msEntries")
+    && app164.includes("`${msEntries[i].count} swaps — ${msEntries[i].line}`"));
+  const core164 = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  ok("§164 core: advancer carries stale verdict + Arkade-awaiting park, no eternal awaiting-credit",
+    core164.includes("milestoneStaleAwaitingVerdict({ record: r, balRaw: bal.toString(), siblingCount: sibs })")
+    && core164.includes("Stale Arkade-awaiting park (§164)"));
+}
+
 
 console.log(`\n${passed} checks passed`);

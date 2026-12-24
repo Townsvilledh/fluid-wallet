@@ -28940,6 +28940,68 @@ export function newMilestoneRecord(fields) {
 export function milestoneNeedsAction(record) {
   return !!record && record.state === "leg-due";
 }
+
+/** Stale awaiting-credit repair (2026-12-24, §164): a record
+ *  saved awaiting-credit before its leg dispatched had NO
+ *  exit when the credit check could not prove landing —
+ *  pendingPreRaw null (pre-read failed), an unusable
+ *  pendingExpectedRaw, or a pre-balance that already held a
+ *  sibling swap's identical credit. Two WBTC->BTC swaps sat
+ *  an hour with 9.554872 USDC landed on Polygon and the
+ *  banner still saying "a step is on its way". Pure verdict:
+ *  a record at least 30 minutes old, with a dispatched leg
+ *  (hash evidence), whose destination balance holds at
+ *  least 90% of the expected credit PER SIBLING record
+ *  sharing that destination pool, advances on its share of
+ *  the pool (capped at 105% of expectation — excess stays
+ *  in the wallet, never spent by this record). */
+export const MILESTONE_STALE_AWAITING_MS = 30 * 60 * 1000;
+export function milestoneStaleAwaitingVerdict({ record, balRaw, siblingCount = 1, now = Date.now() } = {}) {
+  if (!record || record.state !== "awaiting-credit" || record.pendingLeg == null) return null;
+  if (!(Number(record.at) > 0) || now - Number(record.at) < MILESTONE_STALE_AWAITING_MS) return null;
+  const leg = record.legs?.[record.pendingLeg];
+  if (!leg || !(record.hashes?.length || leg.legTxHash)) return null;
+  let bal = 0n, expected = 0n;
+  try { bal = BigInt(balRaw ?? "0"); } catch { return null; }
+  try { expected = BigInt(record.pendingExpectedRaw || "0"); } catch { expected = 0n; }
+  if (expected <= 0n) { try { expected = BigInt(leg.expectedToAmount || "0"); } catch { expected = 0n; } }
+  if (bal <= 0n || expected <= 0n) return null;
+  const sibs = BigInt(Math.max(1, Math.floor(Number(siblingCount) || 1)));
+  const share = bal / sibs;
+  if (share * 10n < expected * 9n) return null;
+  const cap = (expected * 105n) / 100n;
+  return (share < cap ? share : cap).toString();
+}
+/** How many unfinished records share one token pool (same
+ *  chain/token/address): awaiting records whose pending leg
+ *  lands in or spends from the pool, plus leg-due records
+ *  whose next leg spends from it. The advancer divides a
+ *  landed pool by this count so identical sibling swaps
+ *  never each claim the whole balance (§164). Pure. */
+export function milestonePoolSiblingCount(records, chainKey, tokenAddress, address) {
+  const eq = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+  const key = (c, t, a) => c === chainKey && eq(t, tokenAddress) && eq(a, address);
+  let n = 0;
+  for (const r of records || []) {
+    if (!r) continue;
+    if (r.state === "awaiting-credit" && r.pendingLeg != null) {
+      const leg = r.legs?.[r.pendingLeg];
+      if (leg && (key(leg.toChainKey, leg.toTokenAddress, leg.toAddress) || key(leg.fromChainKey, leg.fromTokenAddress, leg.fromAddress))) n++;
+    } else if (r.state === "leg-due") {
+      const leg = r.legs?.[r.currentLeg];
+      if (leg && key(leg.fromChainKey, leg.fromTokenAddress, leg.fromAddress)) n++;
+    }
+  }
+  return Math.max(1, n);
+}
+/** Home finishing-card title (§164): several finishing
+ *  swaps are named as several, never one singular title
+ *  over duplicated identical paragraphs. Pure. */
+export function homeFinishingTitle(count) {
+  return count > 1
+    ? `⏳ ${count} swaps are still finishing — Fluid is completing them`
+    : "⏳ A swap is still finishing — Fluid is completing it";
+}
 /** Whether a composition passes through Arkade (the
  *  cheapest-entry door: … -> USDC -> Arkade -> Bitcoin).
  *  Pure; the app's auto-driver uses it to boot the Arkade
@@ -29845,7 +29907,36 @@ export async function advanceMilestoneRecords(storage, { arkadeClaimPayout = nul
     if (leg.toChainKey === "arkade" && r.pendingLeg < r.legs.length - 1) {
       if (typeof arkadeClaimPayout !== "function") continue;
       const res = await arkadeClaimPayout({ hashes: r.hashes, storage }).catch(() => null);
-      if (!res || !(Number(res.claimedSats) > 0)) continue;
+      if (!res || !(Number(res.claimedSats) > 0)) {
+        // Stale Arkade-awaiting park (§164): the record was
+        // saved awaiting-credit BEFORE this leg dispatched;
+        // if dispatch then failed unproven, no claim will
+        // ever arrive and the record waited forever. When
+        // the record is 30+ minutes old, the leg carries no
+        // broadcast hash, and its full input still sits in
+        // the wallet, the leg provably never sent — park it
+        // leg-due so the driver (or the button) retries it
+        // on a fresh quote, input capped at this record's
+        // share of the shared pool.
+        if (Number(r.at) > 0 && Date.now() - Number(r.at) >= MILESTONE_STALE_AWAITING_MS && !leg.legTxHash) {
+          const fromDec = milestoneLegTokenDecimals(r, r.pendingLeg, "from");
+          const srcBal = await readSwapTokenRaw(leg.fromChainKey, leg.fromTokenAddress, leg.fromAddress, fromDec).catch(() => null);
+          let want = 0n; try { want = BigInt(leg.fromAmount || "0"); } catch { want = 0n; }
+          if (srcBal != null && want > 0n) {
+            const sibs = milestonePoolSiblingCount(loadMilestoneRecords(storage), leg.fromChainKey, leg.fromTokenAddress, leg.fromAddress);
+            const share = srcBal / BigInt(sibs);
+            if (share * 10n >= want * 9n) {
+              if (share < want) leg.fromAmount = share.toString();
+              r.currentLeg = r.pendingLeg;
+              r.state = "leg-due";
+              r.pendingLeg = null;
+              saveMilestoneRecord(storage, r);
+              changed++;
+            }
+          }
+        }
+        continue;
+      }
       r.receivedRaw = String(Math.floor(Number(res.claimedSats)));
       r.currentLeg = r.pendingLeg + 1;
       if (r.legs[r.currentLeg]) rescaleMilestoneLegExpectation(r.legs[r.currentLeg], r.receivedRaw);
@@ -29986,14 +30077,34 @@ export async function advanceMilestoneRecords(storage, { arkadeClaimPayout = nul
     }
     const toDec = milestoneLegTokenDecimals(r, r.pendingLeg, "to");
     const bal = await readSwapTokenRaw(leg.toChainKey, leg.toTokenAddress, leg.toAddress, toDec);
-    if (bal == null || r.pendingPreRaw == null) continue;
+    if (bal == null) continue;
     let expected = 0n;
     try { expected = BigInt(r.pendingExpectedRaw || "0"); } catch { expected = 0n; }
+    if (expected <= 0n) { try { expected = BigInt(leg.expectedToAmount || "0"); } catch { expected = 0n; } }
     if (expected <= 0n) continue;
-    let delta = 0n;
-    try { delta = bal - BigInt(r.pendingPreRaw); } catch { delta = 0n; }
-    if (delta < (expected * 9n) / 10n) continue;
-    r.receivedRaw = delta.toString();
+    const sibs = milestonePoolSiblingCount(loadMilestoneRecords(storage), leg.toChainKey, leg.toTokenAddress, leg.toAddress);
+    let received = null;
+    if (r.pendingPreRaw != null) {
+      let delta = 0n;
+      try { delta = bal - BigInt(r.pendingPreRaw); } catch { delta = 0n; }
+      if (delta * 10n >= expected * 9n) {
+        // Identical sibling swaps share one pool: a delta
+        // that includes a sibling's credit is capped at
+        // this record's share, never claimed whole (§164).
+        const share = bal / BigInt(sibs);
+        received = (sibs > 1 && share * 10n >= expected * 9n && share < delta) ? share : delta;
+      }
+    }
+    if (received == null) {
+      // No provable delta (missing pre-balance, or the
+      // pre-balance already held the credit): the stale
+      // verdict advances a 30+ minute record on its pool
+      // share instead of waiting forever (§164).
+      const stale = milestoneStaleAwaitingVerdict({ record: r, balRaw: bal.toString(), siblingCount: sibs });
+      if (stale == null) continue;
+      received = BigInt(stale);
+    }
+    r.receivedRaw = received.toString();
     if (r.pendingLeg === r.legs.length - 1) { r.state = "done"; }
     else {
       r.currentLeg = r.pendingLeg + 1;
