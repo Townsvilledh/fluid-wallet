@@ -4261,7 +4261,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   ok("ui-p1: unloaded families render skeleton rows, driven by famLoaded",
     appSrc.includes("function skeletonRowsHtml(") && appSrc.includes("const famLoaded = new Set()")
     && appSrc.includes('markLoaded("evm")') && appSrc.includes('markLoaded("cosmos")')
-    && appSrc.includes("const markLoaded = (k) => { famLoaded.add(k); liveFams.add(k); };")
+    && appSrc.includes("famLoaded.add(k); liveFams.add(k); famMeasuredAt.set(k, Date.now())")
     && idxSrc.includes("@keyframes shimmer"));
   ok("ui-p1: wallet header shows name + context address with a lock button (§4.1)",
     idxSrc.includes('class="apphead"') && idxSrc.includes('id="hdrLockBtn"')
@@ -5446,16 +5446,16 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   ok("evm load-failed: failed rows render as couldn't-load, chain total as nothing (rev5 §3 — no dash posing as a figure)",
     appSrcEvm.includes("? evmChainFailureRows(networkKey, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))")
     && readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8").includes("const rows = [{ symbol: net.symbol, amount: null, address: null, verified: true },")
-    && appSrcEvm.includes("m.evm = (evmLoadFailed || !famLoaded.has(\"evm\")) ? null : sumTrustRows(")
+    && appSrcEvm.includes("m.evm = (evmLoadFailed || !famLoaded.has(\"evm\") || balancesKey !== networkKey) ? null : sumTrustRows(")
     && appSrcEvm.includes('totalVal == null ? "" : usd(totalVal || 0)'));
   ok("evm load-failed: hydrate never merges rows over a failed load",
-    appSrcEvm.includes("if (evmLoadFailed) return;\n  const myKey = networkKey, chainId = NETWORKS[networkKey].chainId;"));
+    appSrcEvm.includes("if (evmLoadFailed || balancesKey !== networkKey) return;\n  const myKey = networkKey, chainId = NETWORKS[networkKey].chainId;"));
   ok("evm load-failed: send sheet says the load failed, not \"Enter an amount.\"",
     appSrcEvm.includes("Balances couldn't load right now — tap More → Refresh and try again.")
     && appSrcEvm.includes("if (evmLoadFailed) return msg(\"sMsg\", warnPrefix + resolvedNote + \"Balances couldn't load right now"));
   ok("evm load-failed: refresh reports the load outcome, prices can't stall the render",
     appSrcEvm.includes("toast((evmLoadFailed || btcLoadFailed) ? \"Balances couldn't load — check your connection and try again\" : \"Balances refreshed\")")
-    && appSrcEvm.includes('setTimeout(() => reject(new Error("prices timed out")), 20000)'));
+    && appSrcEvm.includes('setTimeout(() => reject(new Error("prices timed out")), 8000)'));
 }
 
 // 61a. Balance-load recurrence fix (2026-11-21): the owner's
@@ -5742,7 +5742,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   ok("btc load-failed: row renders couldn't-load, total is null, hero total excludes BTC",
     appSrcBtc.includes("scalarAmtHtml(btcLoadFailed, btcBal + btcTrBal, prices.BTC)")
     && appSrcBtc.includes("m.bitcoin = (btcLoadFailed || !famLoaded.has(\"bitcoin\")) ? null : (btcBal + btcTrBal) * (prices.BTC || 0);")
-    && appSrcBtc.includes("let t = (btcLoadFailed ? 0 : btcBal + btcTrBal) * (prices.BTC || 0)"));
+    && appSrcBtc.includes("let t = (btcLoadFailed || !famFresh(\"bitcoin\") ? 0 : btcBal + btcTrBal) * (prices.BTC || 0)"));
   ok("btc load-failed: home-zero card stays hidden while Bitcoin is unknown",
     appSrcBtc.includes("!evmLoadFailed && !btcLoadFailed && !ltcLoadFailed && !dogeLoadFailed && !bchLoadFailed && !adaLoadFailed && !zecLoadFailed && !dashLoadFailed && !anyBal"));
   ok("btc load-failed: sheet header shows couldn't-load per account",
@@ -9132,10 +9132,9 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     ok("unpriced native: scalar rows treat a missing price (null or undefined) as unavailable, never $0.00 for a held coin",
       appSrc72.includes("if (price == null && Number(bal) > 0)")
       && appSrc72.includes("scalarAmtHtml(btcLoadFailed, btcBal + btcTrBal, prices.BTC)"));
-    ok("unpriced native: the cache hydrates before the price load and live prices merge over the cached floor",
-      appSrc72.includes("const cachedPriceSnapshot = { ...prices };")
-      && appSrc72.includes("prices = { ...cachedPriceSnapshot, ...p };")
-      && appSrc72.indexOf("hydrateBalanceCache(w);") < appSrc72.indexOf("const cachedPriceSnapshot")
+    ok("unpriced native: §167 fresh prices only — no cached price floor paints as live value",
+      !appSrc72.includes("cachedPriceSnapshot")
+      && appSrc72.includes("prices = { ...prices, ...p };")
       && (appSrc72.match(/hydrateBalanceCache\(w\);/g) || []).length === 1);
     ok("unpriced native: getPrices rejects a non-list Binance body and tops up per symbol",
       coreSrc72.includes("Binance price response was not a list") && coreSrc72.includes("await mergeCgFallbackPrices(out)"));
@@ -10964,7 +10963,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ok("TS-F2: failed families report a null (—) header total, not $0.00",
     appSrcBatch.includes("m.tron = (tronLoadFailed || !famLoaded.has(\"tron\")) ? null :") && appSrcBatch.includes("m.xrpl = (xrpLoadFailed || !famLoaded.has(\"xrpl\")) ? null :")
     && appSrcBatch.includes("m.bitcoincash = (bchLoadFailed || !famLoaded.has(\"bitcoincash\")) ? null :") && appSrcBatch.includes("m.polkadot = (dotLoadFailed || !famLoaded.has(\"polkadot\")) ? null :")
-    && appSrcBatch.includes("r.amount == null ? null : Number(r.amount)") && appSrcBatch.includes("totalUsd: scopeKey === \"evm\" ? totals.evm : (groupKey ? totals[groupKey] : null)"));
+    && appSrcBatch.includes("r.amount == null ? null : Number(r.amount)") && appSrcBatch.includes("totalUsd: groupKey === \"evm\" ? totals.evm : (groupKey ? totals[groupKey] : null)"));
 
   // P1-16: transaction-id shapes route to a transaction lookup.
   ok("P1-16: a 0x transaction hash is detected as an EVM txid (not a Sui address)",
@@ -11949,15 +11948,12 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
       return s > -1 && openIdx > s && busyIdx > openIdx; })());
   ok("defect D: renderMain registers the EVM settle record before its first await and resolves it when the read settles",
     app.includes("evmSettleKey = networkKey; evmSettlePromise = myEvmSettled;") && app.includes("resolveMyEvmSettle();")
-    && app.indexOf("evmSettleKey = networkKey; evmSettlePromise = myEvmSettled;") < app.indexOf("balances = await Promise.race("));
-  ok("defect D: cross-chain Send/Swap opens wait for the switched chain's settle — the old open-immediately-after-switch pattern is gone",
-    app.includes("async function openAfterNetworkSwitch(key, open)") && app.includes("async function awaitEvmSettled(key)")
+    && app.indexOf("evmSettleKey = networkKey; evmSettlePromise = myEvmSettled;") < app.indexOf("const activeSettle = settleActiveEvm(w, networkKey);"));
+  ok("defect D/§167: cross-chain Send/Swap opens immediately after the switch — chain identity makes previous-chain rows impossible, sheet shows honest loading",
+    app.includes("async function openAfterNetworkSwitch(key, open)")
     && (app.match(/openAfterNetworkSwitch\(netKey,/g) || []).length === 4 && app.includes('openAfterNetworkSwitch("rootstock",')
-    && !app.includes("await selectNetwork(netKey); openEvmSendSheet") && !app.includes("await selectNetwork(netKey); pendingSwapFrom")
-    && !app.includes('await selectNetwork("rootstock");'));
-  ok("defect D: the switch wait is visible — a switching sheet with the progress block, abandoned if the user closes it (§165: a settle timeout opens anyway, never hangs)",
-    app.includes("Switching networks — loading this chain's balances first") && app.includes("txProgressSay(`Switching to ${NETWORKS[key].name}…`)")
-    && app.includes("if (sheetGen !== gen) return;") && app.includes("a settle timeout opens the sheet anyway"));
+    && app.includes("the sheet opens IMMEDIATELY")
+    && !app.includes("Switching networks — loading this chain's balances first"));
   ok("WC tx sheet: a transaction request shows a live estimated-fee row filled from Fluid's own RPC estimate",
     app.includes('id="wcFeeVal"') && app.includes("estimateWcTxFee(decoded.networkKey, decoded.sign.tx, wallet.address)")
     && app.includes("couldn't estimate — the network sets the final fee when it sends")
@@ -12946,8 +12942,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 
   const appR = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   const htmlR = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
-  ok("perf: the cached snapshot is never wiped by the loading line",
-    appR.includes('if (!cachePaint) $("assetList").innerHTML = "Loading assets…";'));
+  ok("perf/§167: first paint is honest loading — no cached snapshot paints, no loading line wipes session rows",
+    !appR.includes('if (!cachePaint) $("assetList").innerHTML = "Loading assets…";')
+    && appR.includes("first paint is honest loading"));
   ok("perf: the CoinGecko token-list cache is per-chain with a chain cap",
     appR.includes("CG_CACHE_MAX_CHAINS") && appR.includes("byChain") && appR.includes("cgCacheReadAll"));
   ok("perf: stale route searches cannot paint over a newer search",
@@ -16176,8 +16173,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ok("app honesty: the header annotates a partial total when any viewed family couldn't load",
     appSrcSZ.includes("function balancesUnloadedInView()")
     && appSrcSZ.includes("+ some balances couldn't load"));
-  ok("app honesty: a late-rescued EVM read is adopted inside its scan's bounded budget",
-    appSrcSZ.includes("EVM_LATE_ADOPT_MS") && appSrcSZ.includes("evmRead.then((late) => {"));
+  ok("app honesty/§167: a fresh EVM read is adopted by wallet + chain identity, never discarded by render sequence",
+    appSrcSZ.includes("async function settleActiveEvm(w, key, opts = {})")
+    && !appSrcSZ.includes("EVM_LATE_ADOPT_MS"));
   ok("core honesty: a failed Polkadot per-asset read is unknown (null), never a fabricated zero",
     coreSrcSZ.includes("} catch { amount = null; /* one asset must not break the list */ }"));
 }
@@ -16280,7 +16278,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ok("header honesty: the couldn't-load signal reads TON's scan flag and jetton rows, not just the family flag",
     buiv.includes("tonScanFailed") && buiv.includes("rowNull(tonBalances)"));
   ok("header honesty: every row family's null rows feed the header signal",
-    ["rowNull(balances)", "rowNull(tronBalances)", "rowNull(stellarBalances)", "rowNull(nearBalances)",
+    ["rowNull(activeBalances())", "rowNull(tronBalances)", "rowNull(stellarBalances)", "rowNull(nearBalances)",
      "rowNull(algoBalances)", "rowNull(xrpBalances)", "rowNull(dotBalances)", "rowNull(aptosBalances)",
      "rowNull(stacksBalances)", "rowNull(solBalances)", "rowNull(suiBalances)"].every(s => buiv.includes(s)));
   ok("header honesty: the TON jetton alert chain reaches the home card header (icon button → sheet)",
@@ -16296,8 +16294,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ];
   ok("in-flight honesty: every row family's \"0\" placeholders are cold-start only (hydrated rows stand)",
     guardPins.every(([k, v]) => appSrc109.includes(`if (!hydratedFams.has("${k}")) ${v} = [`)));
-  ok("in-flight honesty: the cached-paint path itself is untouched — hydration still marks families loaded",
-    appSrc109.includes("famLoaded.add(key); hydratedFams.add(key);"));
+  ok("in-flight honesty/§167: cache hydration marks NOTHING loaded — evidence only, amounts never paint",
+    !appSrc109.includes("famLoaded.add(key); hydratedFams.add(key);")
+    && appSrc109.includes("cacheEvidenceKeys(cached)"));
 }
 
 // 110. Gas-fallback gate resolution (2026-11-14) — section 109's
@@ -16912,19 +16911,18 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && (() => { const at = appSrcCh.indexOf("getBitcoinCashBalance(bchAddr)");
          const s = appSrcCh.slice(at, at + 400); const cut = s.indexOf(".catch");
          return s.slice(0, cut).includes('markLiveOk("bitcoincash")') && !s.slice(cut).includes("markLiveOk"); })());
-  ok("cache-honesty app: the EVM late-adoption path marks provenance too, so a rescued read persists inside its own scan",
-    (() => { const at = appSrcCh.indexOf("evmRead.then((late)");
-         return appSrcCh.slice(at, at + 700).includes('markLiveOk("evm")'); })()
+  ok("cache-honesty app/§167: the active-chain settle marks provenance, so a fresh read persists inside its own scan",
+    (() => { const at = appSrcCh.indexOf("async function settleActiveEvm");
+         return appSrcCh.slice(at, at + 2600).includes('markLiveOk("evm")'); })()
     && appSrcCh.includes("if (!complete && !cacheWriteNeeded && now - lastCacheWrite < 2000) return;"));
-  ok("cache-honesty app: hydration renders persisted scalars exactly as stored — strict numbers, Bitcoin's pair atomic",
-    appSrcCh.includes('const isNum = (v) => typeof v === "number" && Number.isFinite(v);')
-    && appSrcCh.includes("if (isNum(sc.btcBal) && isNum(sc.btcTrBal))")
-    && !appSrcCh.includes("Number.isFinite(Number(sc.bchBal))"));
+  ok("cache-honesty app/§167: hydration renders NO persisted scalars — evidence keys only, amounts never paint",
+    appSrcCh.includes("const ev = cacheEvidenceKeys(cached);")
+    && !appSrcCh.includes("btcBal = sc.btcBal"));
   ok("cache-honesty app: Cosmos placeholder reset respects hydration like every other family (observation 2)",
     appSrcCh.includes('if (!hydratedFams.has("cosmos")) cosmosRows = COSMOS_CHAINS.map('));
   ok("cache-honesty app: the hero total excludes EVERY failed scalar family, not just Bitcoin",
-    appSrcCh.includes("(ltcLoadFailed ? 0 : ltcBal)") && appSrcCh.includes("(dogeLoadFailed ? 0 : dogeBal)")
-    && appSrcCh.includes("(bchLoadFailed ? 0 : bchBal)"));
+    appSrcCh.includes("(ltcLoadFailed || !famFresh(\"litecoin\") ? 0 : ltcBal)") && appSrcCh.includes("(dogeLoadFailed || !famFresh(\"dogecoin\") ? 0 : dogeBal)")
+    && appSrcCh.includes("(bchLoadFailed || !famFresh(\"bitcoincash\") ? 0 : bchBal)"));
 }
 
 // 113. Balance-cache reset (2026-11-14) — the cache-honesty fix
@@ -17177,7 +17175,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ok("dot repair D2 app: familyUsdTotals sums through familyRowsTotalUsd and the scoped hero keeps an unknown total unknown",
     appSrcDw.includes("const sumRows = (rows, priceFn) => familyRowsTotalUsd(rows, (b) => priceOfRow(b, priceFn(b)));")
     && appSrcDw.includes("return m[viewKey] != null ? m[viewKey] : null;")
-    && appSrcDw.includes("const t = st == null ? \"—\" : usd(st);"));
+    && appSrcDw.includes("const t = st == null || heroLoading ? \"—\" : usd(st);"));
 }
 
 // 112b. Incident pins (2026-11-14, same build): I1 home
@@ -19235,7 +19233,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && appSrc5.includes("This network is retired — SEI trades on Sei EVM.")
     && appSrc5.includes("One account, two faces")
     && appSrc5.includes('route.provider === "openocean") return "OpenOcean"')
-    && appSrc5.includes("injectiveCountedOnEvmSide(networkKey, balances)"));
+    && appSrc5.includes("injectiveCountedOnEvmSide(networkKey, activeBalances())"));
 
   // The denom-flavoured CoinGecko list: USDC only survives the
   // address filter (USDT's entry is a peggy denom string).
@@ -20689,7 +20687,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ok("gap8 app: home list, state, cache, totals and alerts carry both families",
     appSrc128.includes('"bitcoincash", "cardano", "zcash", "dash"]') && appSrc128.includes("let zecAddr = null, zecBal = 0, zecLoadFailed = false")
     && appSrc128.includes("let dashAddr = null, dashBal = 0, dashLoadFailed = false")
-    && appSrc128.includes("if (isNum(sc.zecBal))") && appSrc128.includes('if (liveOkFams.has("dash")) scalars.dashBal = dashBal')
+    && appSrc128.includes("cacheEvidenceKeys(cached)") && appSrc128.includes('if (liveOkFams.has("dash")) scalars.dashBal = dashBal')
     && appSrc128.includes("m.zcash = (zecLoadFailed") && appSrc128.includes("m.dash = (dashLoadFailed")
     && appSrc128.includes('"Zcash balances couldn\'t be loaded right now."') && appSrc128.includes('"Dash balances couldn\'t be loaded right now."'));
   ok("gap8 app: home rows, sheets, receive panels and send dispatch open both families",
@@ -21786,7 +21784,7 @@ import { getAlgoSwapRoutes } from "../src/wallet-core.js";
 {
   const app135 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   ok("repair1: renderMain takes its render sequence at the top and defines the one stale guard every family settles through",
-    app135.includes("const myRenderSeq = ++renderSeq;")
+    app135.includes("const myRenderSeq = opts.keepSeq && renderSeq > 0 ? renderSeq : ++renderSeq;")
     && app135.includes("const staleRender = () => wallet !== w || renderSeq !== myRenderSeq;")
     && (app135.match(/\+\+renderSeq/g) || []).length === 1);
   ok("repair1: the family handlers across renderMain settle through the stale guard (bitcoin ×2, tron/solana/sui, stellar, ton, near, algorand, xrpl, polkadot, aptos, stacks, the scalar coins, cosmos, prices)",
@@ -23041,7 +23039,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
 
   // --- perf: budgets + endpoint depth ---
   ok("§145: balance-read budgets — EVM/family attempt budgets widened to phone-realistic values 2026-11-21 (the 2500 ms build-machine calibration discarded slow-but-alive answers on the owner's 4G phone: the D1 recurrence), then widened again 2026-12-04 (§161 slow-network round: 10 s/8 s still discarded answers a slow-but-alive 3G-class link would have delivered); BTC + UTXO fetch budgets unchanged",
-    BALANCE_READ_ATTEMPT_MS === 20000 && FAMILY_READ_ATTEMPT_MS === 16000
+    BALANCE_READ_ATTEMPT_MS === 5000 && FAMILY_READ_ATTEMPT_MS === 8000
     && BTC_BALANCE_FETCH_MS === 2500 && UTXO_READ_FETCH_MS === 2500);
   ok("§145: the major EVM chains carry deepened keyless endpoint lists (≥4)",
     ["ethereum", "base", "arbitrum", "optimism", "polygon", "avalanche"].every(k => evmRpcUrls(k).length >= 4));
@@ -23447,19 +23445,20 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
 
   // --- production wiring (source pins, the §134 discipline) ---
   ok("§147: renderMain arms the pending set from evidence and fires the per-network pass ONCE, in the render's sync prefix — before the awaited active-chain read (2026-12-07: fired at render end it started up to a 20 s settle race late, the All-view start delay)",
-    app147.includes("if (evmChainEvidence(k) || evmChainState.has(k)) evmChainsPending.add(k);")
+    app147.includes("if (evmChainEvidence(k) || st) {")
     && app147.includes("hydrateEvmChains(w, myRenderSeq); // background: per-network reads for the All page (§147)")
     && app147.split("evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq);").length - 1 === 1
-    && app147.indexOf("evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq);") < app147.indexOf("const evmRead = getBalances(w, evmKey);"));
+    && app147.indexOf("const activeSettle = settleActiveEvm(w, networkKey);") < app147.indexOf("evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq);"));
   ok("§147: a per-network read is the balance read + the small known-token scan — never the full CoinGecko list scan (§148: the known-token scan rides the balance attempt budget)",
-    sl147("async function readEvmChainRows(").includes("const base = await getBalances(w, k);")
-    && sl147("async function readEvmChainRows(").includes("scanEvmTokenBalances(k, w.address, known, { attemptTimeoutMs: BALANCE_READ_ATTEMPT_MS })")
+    sl147("async function readEvmChainRows(").includes("const base = await getBalances(w, k, { priority: 1 });")
+    && sl147("async function readEvmChainRows(").includes("scanEvmTokenBalances(k, w.address, known, { attemptTimeoutMs: BALANCE_READ_ATTEMPT_MS, priority: 1 })")
     && !sl147("async function readEvmChainRows(", "async function hydrateEvmChains(").includes("cgTokensForChain"));
   ok("§147: a failed per-network read shapes its failure from the chain's held/custom records",
-    sl147("async function hydrateEvmChains(").includes("evmChainFailureRows(k, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))"));
-  ok("§147: paintAssets builds one group per read chain and the census takes the chain's real state + total (§166: stale counts as failed-honest, rows kept)",
+    sl147("async function readChainIntoState(").includes("evmChainFailureRows(k, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))"));
+  ok("§147/§167: paintAssets builds one group per read chain and the census takes the chain's real state + total (failed is couldn't-load, loading is skeleton — never stale amounts)",
     app147.includes('grp("evm:" + k, "", [fi.html], fi.items);')
-    && app147.includes('failed: st.status === "failed" || st.status === "stale",')
+    && app147.includes('failed: st.status === "failed",')
+    && app147.includes('loading: st.status === "loading",')
     && app147.includes("totalUsd: evmTotals[k] != null ? evmTotals[k] : null"));
   ok("§147: heroTotal sums the per-network chains through core's rule",
     sl147("function heroTotal(").includes("sumEvmChainsUsd(evmChainsForTotal,"));
@@ -23468,10 +23467,10 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     && sl147("function balancesUnloadedInView(").includes("return allViewUnloaded();")
     && sl147("function allViewUnloaded(").includes("for (const [k, st] of evmChainState)"));
   ok("§147: an evm:<key> pager page renders its read rows — the commit-only skeleton is gone",
-    sl147("const renderChainPage = ").includes("const g = groups.find(x => x.key === scope.key);")
+    sl147("const renderChainPage = ").includes("const g = groups.find(x => x.key === (k === networkKey ? \"evm\" : scope.key));")
     && !app147.includes("its rows load when the page commits"));
   ok("§147: cache discipline — per-network rows hydrate as cached state and persist only from that chain's proven live read (§154: the live-only RIF smart-wallet row is filtered out of the persisted rows; 2026-11-23 stale-price: a stale cache's rows lose their priceUsd at hydrate)",
-    app147.includes('evmChainState.set(k, { status: "cached", rows: stripIfStale(rows) });')
+    !app147.includes('status: "cached"') && app147.includes("cacheEvidenceKeys(cached)")
     && app147.includes('if (evmChainOk.has(k) && st && st.status === "ok") evmChainsSnap[k] = st.rows.filter(b => !b.rifSmartWallet);'));
 }
 
@@ -23568,7 +23567,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
 
   // --- the scan budgets are the shipped constants ---
   ok("§148: scan budgets — attempts bounded in the balance spirit, the whole scan wall-clock capped (BALANCE_READ_ATTEMPT_MS widened to 20000 in the §161 slow-network round)",
-    SCAN_ATTEMPT_TIMEOUT_MS === 10000 && SCAN_DEADLINE_MS === 60000 && BALANCE_READ_ATTEMPT_MS === 20000);
+    SCAN_ATTEMPT_TIMEOUT_MS === 10000 && SCAN_DEADLINE_MS === 60000 && BALANCE_READ_ATTEMPT_MS === 5000);
 
   // --- the deadline stops the scan and reports partial, honestly ---
   registerNetworks({ c777001: { name: "Stub148", chainId: 777001, symbol: "S48", priceSym: null,
@@ -23657,10 +23656,10 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     app148.includes("evmKnownPending = true;")
     && app148.includes('if (evmKnownSeq === seq) { evmKnownPending = false; paintHeader(); }')
     && sl148("function paintHeader(").includes("|| evmKnownPending"));
-  ok("§148: evidence is populated from prior balances — positive cached rows and scalars, held/custom records on the active chain",
-    app148.includes("if (f[key].some(r => r && Number(r.amount) > 0)) evidenceFams.add(key);")
-    && app148.includes('if (sc.btcBal > 0 || sc.btcTrBal > 0) evidenceFams.add("bitcoin");')
-    && app148.includes('if (cached.evm.rows.some(r => r && Number(r.amount) > 0)) evidenceFams.add("evm");')
+  ok("§148/§167: evidence is populated from prior balances via cacheEvidenceKeys (keys only), held/custom records on the active chain",
+    app148.includes("const ev = cacheEvidenceKeys(cached);")
+    && app148.includes("for (const k of ev.famKeys) evidenceFams.add(k);")
+    && app148.includes('if (ev.evmKeys.includes(networkKey)) evidenceFams.add("evm");')
     && app148.includes('if (evmChainEvidence(networkKey)) evidenceFams.add("evm");'));
 }
 
@@ -24774,7 +24773,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     && !app154.includes("const b = rowRefs.get(Number(r.dataset.tron));")
     && !app154.includes("r.onclick = () => {\n    const b = rowRefs.get("));
   ok("§154: the smart-wallet upsert never writes into a failed base read's empty balances (the plain send sheet would list the smart-wallet row as its only option) — the failure shape carries the row for paint instead",
-    app154.includes('if (networkKey !== "rootstock" || !rifSwLive || evmLoadFailed) return;'));
+    app154.includes('if (networkKey !== "rootstock" || !rifSwLive || evmLoadFailed || balancesKey !== "rootstock") return;'));
 }
 
 // ================= §155: phone repair order (2026-11-18) =================
@@ -24913,7 +24912,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     // explicit null) — the symbol fallback that priced the
     // Robinhood USDG impostor at $1 has no unpriced row left
     // to land on.
-    app155.includes("await priceHeldEvmRows(chainId, [...base.filter(r => r && r.address), ...knownRows]);"));
+    app155.includes("pricing NEVER gates amount paint") && !app155.includes("await priceHeldEvmRows(chainId, [...base"));
   ok("§155: the scan-tail pricing pass covers scan-discovered held rows too (step 5 rides the same helper)",
     app155.includes("await priceHeldEvmRows(chainId, [...customRows, ...allScannedRows]);"));
   ok("§155: the pricing helper asks CoinGecko by-contract BEFORE DexScreener (the source that verifies the token first)",
@@ -25111,18 +25110,18 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     const app157 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
     const core157 = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
     ok("§157: core gates the All flatten and the page census on held evidence",
-      core157.includes("(x.amount == null && x.evidence === true)") && core157.includes("(e.failed && e.evidence)"));
+      core157.includes("(x.amount == null && x.evidence === true)") && core157.includes("((e.failed || e.loading) && e.evidence)"));
     ok("§157: the app stamps held evidence onto family items (records, cache, or a positive sibling row)",
       app157.includes("function familyHeldEvidence(") && app157.includes("evidence: famEvidence || Number(b.amount) > 0"));
     ok("§157: scalar, Bitcoin and Cosmos items carry their own evidence stamps",
       app157.includes("evidence: evidenceFams.has(key) || Number(cfg.bal) > 0")
       && app157.includes("evidence: evidenceFams.has(\"bitcoin\") || (Number(btcBal) + Number(btcTrBal)) > 0")
       && app157.includes("evidence: evidenceFams.has(r.key) || Number(r.amount) > 0"));
-    ok("§157: the census stamps evidence per scope (family scopes from the cache set, per-network EVM from its token records; §166: last-known positive rows are evidence too)",
+    ok("§157/§167: the census stamps evidence per scope (family scopes from the cache set, per-network EVM from the evidence union — held/custom, cache, proven, in-flight legs)",
       app157.includes("evidence: groupKey === \"evm\" ? (evidenceFams.has(\"evm\") || evmChainEvidence(networkKey))")
-      && app157.includes("evidence: evmChainEvidence(k) || chainRowsHavePositive(st.rows) || (k === \"rootstock\" && hasRifClaimEvidence())"));
-    ok("§157: Cosmos cache hydration records per-chain evidence keys, not only the family key",
-      app157.includes("if (r && r.key && Number(r.amount) > 0) evidenceFams.add(r.key);"));
+      && app157.includes("evidence: evmChainEvidence(k) || (st.status === \"ok\" && chainRowsHavePositive(st.rows))"));
+    ok("§157/§167: Cosmos cache evidence records per-chain keys, not only the family key (core cacheEvidenceKeys)",
+      core157.includes('if (k === "cosmos" && Array.isArray(rows))'));
     ok("§157: the hero couldn't-load line is evidence-scoped in the All view (allViewUnloaded), scoped views untouched",
       app157.includes("function allViewUnloaded()") && app157.includes("if (viewKey === \"all\") return allViewUnloaded();"));
   }
@@ -25704,7 +25703,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     const h3D = (wB.document.querySelector("#sheetBody h3") || {}).textContent || "";
     const selTextD = (selD.options[selD.selectedIndex] || {}).textContent || "";
     const balLineD = (wB.document.querySelector("#sBalLine") || {}).textContent || "";
-    ok("defect D drive: the switch wait is visible — a 'Switching networks' sheet stands in for the old black screen", sawSwitchingD);
+    ok("defect D/§167 drive: no switching-wait sheet — the send sheet opens immediately on the tapped chain", !sawSwitchingD);
     ok("defect D drive: tapping ETH on Base opens 'Send on Base' with ETH selected — not the previous chain's BNB",
       h3D === "Send on Base" && selTextD.startsWith("ETH") && !selTextD.startsWith("BNB"));
     ok("defect D drive: the send sheet's balance line is the tapped asset's (0.5 ETH on Base)",
@@ -25988,7 +25987,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "async function mergeEvmChainDiscovery(")
     && inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "discoverEvmAccountHoldings(k, w.address)")
     && !inRegion(appSrcD, "async function readEvmChainRows(", "async function withRifSmartWalletRow", "if (held.length || custom.length) throw")
-    && appSrcD.includes("mergeEvmChainDiscovery(w, k, myRenderSeq);"));
+    && appSrcD.includes("mergeEvmChainDiscovery(w, k, renderSeq);")); // §167: adoption is wallet-scoped, not renderSeq-scoped
   ok("discovery wiring: untouched indexer chains get the once-per-session no-evidence probe",
     inRegion(appSrcD, "async function hydrateEvmChains(", "async function runEvmDiscovery", "evmDiscoveryProbed"));
   ok("discovery wiring: the add sheet carries a network selector defaulting to the current network and reads meta on the selected one",
@@ -28103,7 +28102,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   const app160 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   const seg160 = app160.slice(app160.indexOf("function allViewUnloaded()"), app160.indexOf("function balancesUnloadedInView()"));
   ok("§160: the All-view signal treats the ACTIVE chain's failed read as evidence-bearing, exactly as the list's §159 stamp does",
-    seg160.includes("if (evmLoadFailed || nul(balances)) { raw = true; evid = true; }"));
+    seg160.includes("if (evmLoadFailed || nul(activeBalances())) { raw = true; evid = true; }")); // §167: chain-tagged rows only
 }
 {
   const { JSDOM } = await import("jsdom");
@@ -29814,13 +29813,13 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     idx161.includes('id="homeIntro"') && app161.includes("function paintHomeIntro()")
     && app161.includes("(c.sends | 0) > 0 || (c.swaps | 0) > 0 || (c.receives | 0) > 0")
     && app161.split("paintHomeIntro();").length - 1 >= 2);
-  ok("§161: balance attempt budgets widened for slow-but-alive links (20 s EVM / 16 s family)",
-    BRA161 === 20000 && FRA161 === 16000);
+  ok("§161/§167: balance attempt budgets bounded for low networks (5 s EVM / 8 s family — §167 supersedes the 20 s/16 s widening that hung the owner's phone)",
+    BRA161 === 5000 && FRA161 === 8000);
   ok("§161: core's balance-read gate exists at 6 slots and wraps the JSON-RPC race and every getBalances part",
     BALANCE_READ_MAX_IN_FLIGHT === 6 && typeof withBalanceReadSlot === "function"
-    && core161.includes("withBalanceReadSlot(() => raceEndpointAttempts(attempts, EVM_RACE_STAGGER_MS))")
-    && core161.includes("withBalanceReadSlot(() => withEvmProvider(networkKey, (provider) => provider.getBalance(wallet.address), opts))")
-    && core161.includes("withBalanceReadSlot(() => getEvmTokenBalance(wallet, networkKey, t, opts))"));
+    && core161.includes("withBalanceReadSlot(() => raceEndpointAttempts(attempts, EVM_RACE_STAGGER_MS), priority)")
+    && core161.includes("withBalanceReadSlot(() => withEvmProvider(networkKey, (provider) => provider.getBalance(wallet.address), opts), priority)")
+    && core161.includes("withBalanceReadSlot(() => getEvmTokenBalance(wallet, networkKey, t, opts), priority)"));
   {
     let inFlight = 0, maxSeen = 0, done = 0;
     await Promise.all(Array.from({ length: 14 }, () => withBalanceReadSlot(async () => {
@@ -29833,11 +29832,11 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   }
   ok("§161: family reads queue at 4 (2026-12-07: the ~22-read census tail at 3 settled minutes after open on the owner's phone) with visible-scope-first ranking and retry with 1.5 s / 4 s backoff before settling as failed",
     app161.includes("const FAMILY_LOAD_CONCURRENCY = 4;")
-    && app161.includes("const BALANCE_RETRY_DELAYS_MS = [1500, 4000];")
-    && app161.includes("function famRead(key, seq, fn)") && app161.includes("function famReadRows(key, seq, fn)")
+    && app161.includes("const BALANCE_RETRY_DELAYS_MS = [700, 1800];")
+    && app161.includes("function famRead(key, seq, fn, id = key)") && app161.includes("function famReadRows(key, seq, fn)")
     && app161.includes("if (key === viewKey) return 0;"));
   ok("§161: renderMain's family fires ride the queue — bitcoin, the account families, the scalars, cosmos, and the row families",
-    app161.includes('famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcAddr))')
+    app161.includes('famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcAddr), "bitcoin-segwit")')
     && app161.includes('famRead("ton", myRenderSeq, () => getTonAccount(tonAddr))')
     && app161.includes('famRead("stellar", myRenderSeq, () => getStellarAccount(stellarAddr))')
     && app161.includes('famRead("litecoin", myRenderSeq, () => getLitecoinBalance(ltcAddr))')
@@ -30017,11 +30016,11 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     [ARKADE_BOOT_TIMEOUT_MS, EVM_SETTLE_WAIT_MS, SHEET_BUSY_ESCAPE_MS].every((n) => Number.isFinite(n) && n > 0 && n <= 120000));
   const app165 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   const html165 = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
-  ok("§165 app: Arkade boot, credit advance and network settle are deadline-bounded; settle timeout opens the sheet anyway",
+  ok("§165 app: Arkade boot, credit advance and network settle are deadline-bounded; §167 opens the sheet immediately instead of waiting out the settle",
     app165.includes("raceDeadline(boot, ARKADE_BOOT_TIMEOUT_MS")
     && (app165.match(/raceDeadline\(advanceMilestoneRecords/g) || []).length >= 2
     && app165.includes("raceDeadline(evmSettlePromise")
-    && app165.includes("a settle timeout opens the sheet anyway"));
+    && app165.includes("the sheet opens IMMEDIATELY"));
   ok("§165 app: busy sheet escapes past the bound; finishing card is dismissible and non-modal",
     app165.includes("sheetBusyEscapeDue(sheetBusySince)")
     && html165.includes('id="homeMilestoneDismiss"')
@@ -30046,8 +30045,9 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     && PAGER_PROGRAMMATIC_MS > 0 && PAGER_PROGRAMMATIC_MS <= 2000);
   const arbRows166 = [{ symbol: "ETH", amount: "0.000021838263978237", address: null }];
   const stale166 = evmChainRereadOutcome({ status: "ok", rows: arbRows166 }, [{ symbol: "ETH", amount: null }]);
-  ok("§166: failed re-read keeps last-known positive rows, stale-marked (Arbitrum never silently drops)",
-    stale166.status === "stale" && stale166.stale === true && stale166.rows === arbRows166
+  ok("§166/§167: failed re-read keeps the chain's evidence/page but NEVER its last-known amounts (no stale balance — supersedes §166 stale-keep)",
+    stale166.status === "failed" && stale166.stale === false && stale166.hadPositive === true
+    && stale166.rows[0].amount === null
     && chainRowsHavePositive(arbRows166) === true
     && chainRowsHavePositive([{ symbol: "ETH", amount: "0" }]) === false);
   ok("§166: no last-known positive rows -> honest couldn't-load failure shape stands",
@@ -30075,19 +30075,333 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     && app166.includes('for (const ev of ["touchstart", "pointerdown"])')
     && app166.includes("pagerGoTo(Math.round(w.scrollLeft / w.clientWidth) - 1, false, true)")
     && app166.includes("rebuild/restore scrolls never commit"));
-  ok("§166 app: network switch lands+sticks (view commit + persistence), leaving chain keeps census rows",
+  ok("§166/§167 app: network switch lands+sticks (view commit + persistence), leaving chain keeps session state under its own key, balances empties",
     app166.includes('localStorage.setItem("fluid_network_v1", key)')
     && app166.includes('localStorage.getItem("fluid_network_v1")')
-    && app166.includes("evmChainState.set(networkKey, { status: \"cached\", rows: balances })")
+    && app166.includes("evmChainState.set(networkKey, { status: \"ok\", rows: balances, measuredAt: balancesMeasuredAt })")
+    && app166.includes("balances = []; balancesKey = null; balancesMeasuredAt = 0;")
     && app166.includes('networkKey = key; viewKey = "evm"; saveViewKey();'));
-  ok("§166 app: last-known rows survive render reset, failed re-read and cache persist",
-    app166.includes("const prevEvmChainState = evmChainState;")
-    && app166.includes("evmChainRereadOutcome(evmChainState.get(k)")
+  ok("§166/§167 app: chain evidence survives render/switch/failure; last-known amounts never present",
+    app166.includes("evmChainRereadOutcome(evmChainState.get(k)")
     && app166.includes("evmChainsSnap[networkKey] = balances.filter")
-    && app166.includes("couldn't refresh just now — showing your last known balances"));
+    && !app166.includes("showing your last known balances")
+    && !app166.includes('status: "cached"'));
   ok("§166: Arbitrum keeps >=4 RPC endpoints for failover racing",
     (NETWORKS.arbitrum.rpcs || []).length >= 4
     && NETWORKS.arbitrum.rpcs.includes("https://arb1.arbitrum.io/rpc"));
+}
+
+
+// ---------- §167 balances load fresh, chain-true, on low network (2026-12-24) ----------
+// Ethuram after §166: balances never loaded on startup (13 min
+// to an hour); All showed Arbitrum's ~$4, Arbitrum showed
+// Polygon's ~$9.55, Polygon flipped back — inverted flicker;
+// low network could not see balances or swap. Ground truth:
+// Arbitrum WBTC ~$4.2 + Polygon USDC 9.554872, All ~$13.7.
+// His correction: NO stale balance — cached-as-current banned;
+// fast FRESH reads + honest loading instead.
+{
+  const { activeEvmRowsFor, balanceSessionFresh, BALANCE_SESSION_FRESH_MS, evmEvidenceUnion,
+    cacheEvidenceKeys, sumEvmChainsUsd: sum167, heldScopes: hs167, withBalanceReadSlot: slot167,
+    BALANCE_READ_QUEUE_MS, BALANCE_READ_ATTEMPT_MS: BRA167 } = await import("../src/wallet-core.js");
+  const arb167 = [{ symbol: "WBTC", amount: "0.00008729", address: "0x2f2a", priceUsd: 48000 }];
+  const poly167 = [{ symbol: "USDC", amount: "9.554872", address: "0x3c49", priceUsd: 1 }];
+  const price167 = (k, b) => b.priceUsd ?? null;
+
+  ok("§167: rows never paint/total under the wrong chain (switch Polygon->Arbitrum before the read lands shows loading, not $9.55)",
+    activeEvmRowsFor("polygon", poly167, "arbitrum").length === 0
+    && activeEvmRowsFor("arbitrum", arb167, "arbitrum") === arb167
+    && activeEvmRowsFor(null, poly167, "arbitrum").length === 0);
+  const all167 = sum167([
+    { key: "arbitrum", status: "ok", rows: arb167 },
+    { key: "polygon", status: "ok", rows: poly167 },
+  ], price167);
+  ok("§167: All total = sum of fresh chain totals (Arbitrum ~$4.19 + Polygon $9.55 = ~$13.74)",
+    Math.abs(all167 - 13.74472) < 0.001);
+  ok("§167: cached/stale/loading/failed chains never total as current money",
+    sum167([{ key: "polygon", status: "cached", rows: poly167 }], price167) === 0
+    && sum167([{ key: "polygon", status: "stale", rows: poly167 }], price167) === 0
+    && sum167([{ key: "polygon", status: "loading", rows: poly167 }], price167) === 0
+    && sum167([{ key: "polygon", status: "failed", failed: true, rows: poly167 }], price167) === 0);
+  const ev167 = cacheEvidenceKeys({
+    evm: { network: "arbitrum", rows: arb167 },
+    evmChains: { polygon: poly167, base: [{ symbol: "ETH", amount: "0" }] },
+    fams: { solana: [{ symbol: "SOL", amount: "1" }], tron: [{ symbol: "TRX", amount: "0" }] },
+    scalars: { btcBal: 0.1, btcTrBal: 0 },
+    prices: { BTC: 99999 },
+  });
+  ok("§167: cache is evidence only — keys of scopes that once held, never amounts or prices",
+    ev167.evmKeys.join() === "arbitrum,polygon" && ev167.famKeys.includes("solana")
+    && ev167.famKeys.includes("bitcoin") && !ev167.famKeys.includes("tron")
+    && !JSON.stringify(ev167).includes("9.554872") && !JSON.stringify(ev167).includes("99999"));
+  ok("§167: chain evidence includes in-flight milestone legs (Polygon swap credit with no token record), cache, proven, held/custom",
+    evmEvidenceUnion({ inFlight: ["polygon"], cachedPositive: ["arbitrum"], proven: ["base"], held: ["bsc"], custom: [] }).join() === "bsc,arbitrum,polygon,base"
+    || evmEvidenceUnion({ inFlight: ["polygon"], cachedPositive: ["arbitrum"], proven: ["base"], held: ["bsc"], custom: [] }).sort().join() === "arbitrum,base,bsc,polygon");
+  ok("§167: failed or loading evidence chain keeps its page; loading without evidence earns none",
+    hs167([{ key: "evm:polygon", name: "Polygon", held: false, failed: true, evidence: true, totalUsd: null }]).some(x => x.key === "evm:polygon")
+    && hs167([{ key: "evm:polygon", name: "Polygon", held: false, loading: true, evidence: true, totalUsd: null }]).some(x => x.key === "evm:polygon")
+    && !hs167([{ key: "evm:polygon", name: "Polygon", held: false, loading: true, evidence: false, totalUsd: null }]).some(x => x.key === "evm:polygon"));
+  ok("§167: session freshness window — measured this session paints, older/storage never does",
+    balanceSessionFresh(100000, 100000 + BALANCE_SESSION_FRESH_MS - 1) === true
+    && balanceSessionFresh(100000, 100000 + BALANCE_SESSION_FRESH_MS + 1) === false
+    && balanceSessionFresh(0) === false && balanceSessionFresh(null) === false);
+  ok("§167: low-network budget constants — 5 s attempt, bounded 10 s slot queue",
+    BRA167 === 5000 && BALANCE_READ_QUEUE_MS === 10000);
+  {
+    // Slot priority under simulated slow network: six slow
+    // non-active parts fill the gate; a queued evidence part
+    // (priority 1) and the active part (priority 2) wait —
+    // the active part must run FIRST when a slot frees.
+    const order167 = [];
+    const slow167 = () => new Promise(r => setTimeout(r, 120));
+    const fill167 = Array.from({ length: 6 }, () => slot167(slow167, 0));
+    const low167 = slot167(async () => { order167.push("evidence"); }, 1);
+    const high167 = slot167(async () => { order167.push("active"); }, 2);
+    await Promise.all([...fill167, low167, high167]);
+    ok("§167: active chain is not starved by non-active chains — slot priority runs it first",
+      order167.join() === "active,evidence");
+  }
+  const app167 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const sl167 = (a, b) => { const i = app167.indexOf(a); if (i < 0) return ""; const j = b ? app167.indexOf(b, i + a.length) : -1; return app167.slice(i, j < 0 ? i + 6000 : j); };
+  ok("§167 app: active rows are chain-tagged and totals read through the identity gate",
+    app167.includes("balancesKey = null") && app167.includes("const activeBalances = () => activeEvmRowsFor(balancesKey, balances, networkKey);")
+    && sl167("function heroTotal(").includes("rows: activeBalances()"));
+  ok("§167 app: startup/switch/failure paint loading, never cached amounts (hydrate is evidence-only)",
+    sl167("function hydrateBalanceCache(", "let lastCacheWrite").includes("cacheEvidenceKeys(cached)")
+    && !sl167("function hydrateBalanceCache(", "let lastCacheWrite").includes("famLoaded.add")
+    && !sl167("function hydrateBalanceCache(", "let lastCacheWrite").includes("balances =")
+    && app167.includes("hero shows loading, never a stale or fabricated"));
+  ok("§167 app: active chain reads first at top priority; evidence chains progressive at priority 1, concurrency 3",
+    app167.indexOf("const activeSettle = settleActiveEvm(w, networkKey);") < app167.indexOf("evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq);")
+    && app167.includes("getBalances(w, key, { priority: 2 })")
+    && app167.includes("getBalances(w, k, { priority: 1 })")
+    && app167.includes("Math.min(3, keys.length)"));
+  ok("§167 app: pricing never gates amount paint (chain read returns measured rows; pricing behind paint)",
+    !sl167("async function readEvmChainRows(", "async function mergeEvmChainDiscovery(").includes("await priceHeldEvmRows")
+    && sl167("async function readChainIntoState(").includes("priceHeldEvmRows(net.chainId"));
+  ok("§167 app: failed chains recover automatically (backoff retry + online event), no switch/refresh needed",
+    app167.includes("function scheduleEvmRetry(w, k)") && app167.includes("EVM_RETRY_DELAYS_MS = [8000, 20000, 45000]")
+    && app167.includes('window.addEventListener("online"'));
+  ok("§167 app: pager/view identity is chain-explicit (evm:<key>), switch A->B->A lands on the named chain",
+    app167.includes('censusPush("evm:" + networkKey, "evm", net.name)')
+    && sl167("function scopeIndexForView(").includes('networkKey === s.key.slice(4)')
+    && sl167("function pagerCommit(").includes("selectNetwork(s.key.slice(4))"));
+  ok("§167 app: swap/send sheet opens immediately after switch; balance line honest-loading until fresh",
+    sl167("async function openAfterNetworkSwitch(").includes("the sheet opens IMMEDIATELY")
+    && app167.includes("balancesKey !== netKey || !famLoaded.has(\"evm\")"));
+  ok("§167 app: cache persist is chain-guarded and stores no prices",
+    app167.includes('liveOkFams.has("evm") && balancesKey === networkKey')
+    && app167.includes("prices are not persisted"));
+  ok("§167 app: proven-positive evidence persists; milestone legs are evidence",
+    app167.includes("fluid_evm_evidence_v1") && app167.includes("function inFlightEvmKeys()")
+    && app167.includes("noteProvenEvmEvidence(k, rows)"));
+}
+
+
+// §168 (2026-12-24): Satora preimage idempotency. One burned
+// index (creation succeeded server-side, response/record lost)
+// blocked EVERY later Satora creation for the wallet — two
+// stuck milestone legs and a direct swap all dead on "a swap
+// with this preimage hash exists already". The fix: a
+// monotonic index counter reserved BEFORE creation, fresh-
+// index retry on the duplicate-hash refusal on every create
+// path, the swap id stamped on the milestone leg before
+// funding, and leg retry resuming that swap status-checked.
+import { reserveSatoraSwapIndex, createSatoraWithFreshIndex, isSatoraPreimageExistsError, resumeSatoraLegSwap, SATORA_INDEX_STORAGE_KEY, SATORA_CREATE_MAX_ATTEMPTS } from "../src/wallet-core.js";
+{
+  const store168 = () => {
+    const m = new Map();
+    return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  };
+  // Reservation: monotonic, distinct under concurrency, and
+  // persisted before any creation could lose its response.
+  {
+    const store = store168();
+    const a = reserveSatoraSwapIndex(store), b = reserveSatoraSwapIndex(store), c = reserveSatoraSwapIndex(store);
+    ok("§168: reserved indices are distinct and monotonic (concurrent executors never share)",
+      a === 0 && b === 1 && c === 2 && Number(store.getItem(SATORA_INDEX_STORAGE_KEY)) === 3);
+    ok("§168: a reservation is consumed even when the creation response is lost",
+      reserveSatoraSwapIndex(store) === 3 && reserveSatoraSwapIndex(store) === 4);
+  }
+  // The 50-record cap can no longer resurrect old indices.
+  {
+    const store = store168();
+    for (let i = 0; i < 60; i++)
+      saveSatoraSwapRecord(store, { id: "swap-" + i, status: "pending", index: i });
+    ok("§168: record-cap pruning never reuses indices (counter survives the cap)",
+      loadSatoraSwapRecords(store).length === 50 && reserveSatoraSwapIndex(store) >= 60);
+  }
+  // Bridge and swap lanes share one counter (same derivation).
+  {
+    const store = store168();
+    const i1 = reserveSatoraSwapIndex(store);
+    ok("§168: the bridge lane can never reuse a swap-consumed index",
+      bridgeCreationIndex(store) > i1 && reserveSatoraSwapIndex(store) > i1);
+  }
+  // Ethuram's exact shape: the server already holds index N,
+  // no local record exists — first attempt refused, same tap
+  // succeeds on N+1 with plain progress, never the raw error.
+  {
+    const store = store168();
+    const seenIdx = [], progress168 = [];
+    const rec = await createSatoraWithFreshIndex(store, async (index) => {
+      seenIdx.push(index);
+      if (index === 0) throw new Error("Satora request failed: a swap with this preimage hash exists already.");
+      return { id: "fresh-swap", index };
+    }, (t) => progress168.push(t));
+    ok("§168: preimage-exists burns the index and retries fresh in the same tap",
+      rec.id === "fresh-swap" && rec.index === 1 && seenIdx.join(",") === "0,1"
+      && progress168.length === 1 && !progress168[0].includes("preimage"));
+    ok("§168: the duplicate-hash refusal is recognised; other errors are not",
+      isSatoraPreimageExistsError(new Error("Satora request failed: a swap with this preimage hash exists already."))
+      && !isSatoraPreimageExistsError(new Error("Satora request failed: HTTP 500")));
+  }
+  // Bounded retries; a non-duplicate error throws at once but
+  // still consumes its reserved index.
+  {
+    const store = store168();
+    let calls = 0, err168 = null;
+    try {
+      await createSatoraWithFreshIndex(store, async () => { calls++; throw new Error("a swap with this preimage hash exists already"); });
+    } catch (e) { err168 = e; }
+    ok("§168: duplicate-hash retries are bounded and end in plain copy, not the raw error",
+      calls === SATORA_CREATE_MAX_ATTEMPTS && !!err168 && !err168.message.includes("preimage hash exists"));
+    const store2 = store168();
+    let err2 = null;
+    try { await createSatoraWithFreshIndex(store2, async () => { throw new Error("network down"); }); }
+    catch (e) { err2 = e; }
+    ok("§168: other creation errors throw immediately; the index stays consumed",
+      !!err2 && err2.message === "network down" && reserveSatoraSwapIndex(store2) === 1);
+  }
+  // Executor end-to-end (the direct-swap shape): index 0 is
+  // burned server-side with no local record; the same tap
+  // creates under index 1 and funds it.
+  {
+    const PHRASE168 = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    const POL_USDC168 = "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359";
+    const TIMELOCK168 = Math.floor(Date.now() / 1000) + 86400;
+    const FUND_TX168 = "0x" + "cd".repeat(32);
+    const json168 = (body, okFlag = true, status = 200) => ({ ok: okFlag, status, json: async () => body });
+    const identity168 = satoraSwapIdentity(PHRASE168, 1);
+    const CALLS168 = [
+      { target: POL_USDC168, value: "0", call_data: "0x095ea7b3000000000000000000000000e592427a0aece92de3edee1f18e0157c058615640000000000000000000000000000000000000000000000000000000001312d00" },
+      { target: "0xe592427a0aece92de3edee1f18e0157c05861564", value: "0", call_data: "0xc04b8d59000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000b79118233552d4b7ed5c8d2d1e2bba7e8eecb71fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000001312d00000000000000000000000000000000000000000000000000000000000000674100000000000000000000000000000000000000000000000000000000000000423c499c542cef5e3811e1192ce70d8cc03d5c3359000064c2132d05d31c914a87c6611c10748aeb04b58e8f000bb81bfd67037b42cf73acf2047067bd4f2c47d9bfd6000000000000000000000000000000000000000000000000000000000000" },
+    ];
+    const quote168 = { exchange_rate: "74630.764293657131342682080407", network_fee: 159, gasless_network_fee: 159, protocol_fee: 134, protocol_fee_rate: 0.005, min_amount: 10000, max_amount: 20000000, source_amount: "20000000", target_amount: "26726", net_source_amount: "20000000", net_target_amount: "26433" };
+    const create168 = {
+      id: "168-swap-id", status: "pending", fee_sats: 427,
+      evm_hash_lock: identity168.hashLock, btc_hash_lock: "d6770bf184e0f3af2451bdeade083e25275c67c9",
+      source_token: { token_id: POL_USDC168, symbol: "USDC", chain: "137", name: "USDC", decimals: 6 },
+      target_token: { token_id: "btc", symbol: "BTC", chain: "Bitcoin", name: "Bitcoin", decimals: 8 },
+      created_at: "2026-11-08T23:05:12.437373Z", chain: "Polygon", evm_chain_id: 137,
+      source_amount: "20000000", evm_expected_sats: "26726", target_amount: "26299",
+      evm_htlc_address: "0x6C38bF44A327bf36BfbeFcedc514c0FB3Fec6748", evm_htlc_version: 7, evm_htlc_kind: "erc20",
+      evm_coordinator_address: "0xb79118233552d4b7eD5c8D2d1E2BbA7e8eecb71f",
+      client_evm_address: "0x0877999faBfDEd6ADBa3A97A3B46159d2F6A2F6B", server_evm_address: "0x5ce278AAec6d9fa67bFcaF98512fE5175dFEebac",
+      evm_fund_txid: null, evm_claim_txid: null, evm_refund_locktime: TIMELOCK168, evm_funding_confirmations: 128,
+      btc_htlc_address: "bc1pnwvn0aqxhr0pa403rncxqdas9e7ddwetp0qg79avqae7u7u2w68q4v39t2",
+      btc_user_claim_pk: satoraClaimKey(PHRASE168).claimPk.slice(2), btc_server_refund_pk: "75653010502f8aa3c4548eb589c094503b7f03bbceb0cf13d872f58db9fed633",
+      btc_refund_locktime: 1794222312, btc_htlc_script_version: 1, btc_fund_txid: null, btc_fund_vout: null, btc_claim_txid: null,
+      wbtc_address: "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6", target_btc_address: null, network: "bitcoin", gasless: true,
+    };
+    const pairs168 = [{ source: "137", target: "Bitcoin", min_sats: 10000, max_sats: 20000000, fee_percentage: 0.005, network_fee_sats: 0 }];
+    const seen168 = { creates: 0, funds: 0 };
+    const realFetch168 = globalThis.fetch;
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes("api.binance.com")) return json168([{ symbol: "BTCUSDT", price: "74414" }, { symbol: "ETHUSDT", price: "3000" }]);
+      if (u.includes("api.coingecko.com")) return json168({});
+      if (u.includes("api.satora.io/version")) return json168({ tag: "backend-v0.3.26" });
+      if (u.includes("api.satora.io/status")) return json168({ healthy: true, swaps_paused: false });
+      if (u.includes("api.satora.io/swap-pairs")) return json168(pairs168);
+      if (u.includes("api.satora.io/quote")) {
+        if (new URL(u).searchParams.get("extra_fees") === "50")
+          return json168({ ...quote168, protocol_fee: 268, protocol_fee_rate: 0.01, net_target_amount: "26299" });
+        return json168(quote168);
+      }
+      if (u.includes("api.satora.io/swap/evm/")) {
+        seen168.creates++;
+        if (seen168.creates === 1)
+          return json168({ error: "a swap with this preimage hash exists already" }, false, 400);
+        return json168(create168);
+      }
+      if (u.includes("swap-and-lock-calldata-permit2")) return json168({
+        coordinator_address: create168.evm_coordinator_address, htlc_kind: "erc20", htlc_version: 7,
+        permit2_address: "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+        source_token_address: POL_USDC168, source_amount: "20000000",
+        lock_token_address: "0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6",
+        preimage_hash: identity168.hashLock, claim_address: "0x5ce278AAec6d9fa67bfcaf98512fe5175dfeebac",
+        timelock: TIMELOCK168, calls: CALLS168,
+        calls_hash: "0x1b865e45034d8be753a876eb72909104ca9cd22f663c82134ade2eafb04ea027",
+      });
+      if (u.includes("fund-gasless")) { seen168.funds++; return json168({ id: create168.id, status: "clientfundingseen", tx_hash: FUND_TX168, message: "ok" }); }
+      if (u.includes("api.satora.io/swap/")) return json168({ id: create168.id, status: "clientfundingseen" });
+      throw new Error("unexpected fetch: " + u);
+    };
+    try {
+      resetSatoraCaches();
+      const wallet168 = await unlockVault((await importVault(PHRASE168, "password123")).keystore, "password123");
+      const store = store168();
+      const route = (await getSwapRoutes({ fromChainKey: "polygon", toChainKey: "bitcoin", fromTokenAddress: POL_USDC168, toTokenAddress: "btc", fromAmount: "20000000", fromAddress: wallet168.address, toAddress: "bc1pnwvn0aqxhr0pa403rncxqdas9e7ddwetp0qg79avqae7u7u2w68q4v39t2" }))[0];
+      let stamped168 = null;
+      const hashes = await executeSatoraSwapRoute(wallet168, route, () => {}, { storage: store, onCreated: (r) => { stamped168 = r; } });
+      const saved168 = loadSatoraSwapRecords(store)[0];
+      ok("§168 exec: burned index 0 retries fresh under index 1 and funds in the same tap",
+        seen168.creates === 2 && seen168.funds === 1 && hashes[0] === FUND_TX168
+        && saved168.index === 1 && saved168.fundTxHash === FUND_TX168);
+      ok("§168 exec: onCreated stamps the swap before funding (milestone-leg idempotency hook)",
+        !!stamped168 && stamped168.id === create168.id && stamped168.index === 1);
+    } finally { globalThis.fetch = realFetch168; }
+  }
+  // Leg resume: already-funded advances without resubmit;
+  // expired frees the leg; a mismatched funded record refuses.
+  {
+    const json168b = (body) => ({ ok: true, status: 200, json: async () => body });
+    const realFetch168b = globalThis.fetch;
+    let fundSubmits168 = 0;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("fund-gasless")) { fundSubmits168++; return json168b({}); }
+      if (u.includes("api.satora.io/swap/")) return json168b({ id: "leg-swap", status: globalThis.__s168Status || "clientfunded" });
+      throw new Error("unexpected fetch: " + u);
+    };
+    try {
+      const store = store168();
+      saveSatoraSwapRecord(store, { id: "leg-swap", status: "pending", index: 5, fromChainKey: "polygon", fromAmount: "4777436", destInput: "ark1dest", fundTxHash: "0x" + "ef".repeat(32) });
+      const leg = { fromChainKey: "polygon", fromAmount: "4777436", toAddress: "ark1dest", satoraSwapId: "leg-swap", satoraSwapIndex: 5 };
+      const hashes = await resumeSatoraLegSwap({}, leg, store, () => {});
+      ok("§168 leg: retry resumes the same swap id and an already-funded swap advances without resubmit",
+        hashes[0] === "0x" + "ef".repeat(32) && fundSubmits168 === 0);
+      globalThis.__s168Status = "expired";
+      saveSatoraSwapRecord(store, { id: "leg-swap", status: "pending", index: 5, fromChainKey: "polygon", fromAmount: "4777436", destInput: "ark1dest", fundTxHash: null });
+      const freed = await resumeSatoraLegSwap({}, leg, store, () => {});
+      ok("§168 leg: an expired unfunded swap frees the leg to create fresh",
+        freed === null && leg.satoraSwapId === null);
+      globalThis.__s168Status = "clientfunded";
+      saveSatoraSwapRecord(store, { id: "leg-swap", status: "pending", index: 5, fromChainKey: "polygon", fromAmount: "999", destInput: "ark1dest", fundTxHash: "0x" + "ef".repeat(32) });
+      leg.satoraSwapId = "leg-swap";
+      let mismatchErr = null;
+      try { await resumeSatoraLegSwap({}, leg, store, () => {}); } catch (e) { mismatchErr = e; }
+      ok("§168 leg: a funded swap that no longer matches the leg is never funded again",
+        !!mismatchErr && mismatchErr.milestoneLegDue === true && fundSubmits168 === 0);
+    } finally { globalThis.fetch = realFetch168b; delete globalThis.__s168Status; }
+  }
+  // Wiring pins: every create path reserves + retries fresh;
+  // the leg stamp + resume are in the milestone runner.
+  {
+    const core168 = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+    const app168 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+    ok("§168 wiring: all four executors create via the fresh-index helper",
+      (core168.match(/await createSatoraWithFreshIndex\(storage,/g) || []).length === 4
+      && !core168.includes("const index = nextSatoraSwapIndex(loadSatoraSwapRecords(storage));"));
+    ok("§168 wiring: bridge creations reserve before creating, via the same helper",
+      (app168.match(/createSatoraWithFreshIndex\(localStorage,/g) || []).length === 2
+      && !app168.includes("bridgeCreationIndex(localStorage)"));
+    ok("§168 wiring: milestone legs stamp the swap id pre-funding and resume it on retry",
+      core168.includes("leg.satoraSwapId = rec.id;")
+      && core168.includes("hashes = await resumeSatoraLegSwap(wallet, leg, storage, progress")
+      && core168.includes("if (record.fundTxHash) return record;"));
+  }
 }
 
 console.log(`\n${passed} checks passed`);

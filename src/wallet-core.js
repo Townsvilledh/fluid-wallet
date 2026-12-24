@@ -826,7 +826,7 @@ export const EVM_RACE_STAGGER_MS = 300;
  *  array) against a network's read endpoints, racing as
  *  described above. Returns the parsed reply. Throws the last
  *  error when every endpoint fails. */
-export async function evmRpcFetchJson(networkKey, body, { timeoutMs = 20000 } = {}) {
+export async function evmRpcFetchJson(networkKey, body, { timeoutMs = 20000, priority = 0 } = {}) {
   const urls = evmRpcOrder(networkKey);
   if (!urls.length) throw new Error("No RPC endpoint is configured for " + networkKey + ".");
   const attempts = urls.map((url) => async () => {
@@ -845,7 +845,7 @@ export async function evmRpcFetchJson(networkKey, body, { timeoutMs = 20000 } = 
       return data;
     } catch (e) { evmRpcNoteFailure(url); throw e; }
   });
-  return withBalanceReadSlot(() => raceEndpointAttempts(attempts, EVM_RACE_STAGGER_MS));
+  return withBalanceReadSlot(() => raceEndpointAttempts(attempts, EVM_RACE_STAGGER_MS), priority);
 }
 
 /* ---------- balance-read concurrency gate (2026-12-04 slow-network round) ----------
@@ -861,21 +861,66 @@ export async function evmRpcFetchJson(networkKey, body, { timeoutMs = 20000 } = 
  * in-flight count never overshoots. Send/swap/broadcast paths
  * do not take slots: they keep their exactly-once discipline. */
 export const BALANCE_READ_MAX_IN_FLIGHT = 6;
+/* §167 (2026-12-24, owner's phone: balances never loaded, All /
+ * Arbitrum / Polygon inverted): the gate was FIFO with no
+ * priority and no queue bound — two slow non-active chains
+ * filled all six slots and the ACTIVE chain queued behind
+ * their retries for minutes. Waiters now carry a priority
+ * (active chain 2, evidence chains 1, discovery/scans 0):
+ * a freed slot goes to the highest-priority waiter, FIFO
+ * inside a priority. The queue wait itself is bounded —
+ * past BALANCE_READ_QUEUE_MS the read rejects honestly and
+ * the caller's retry/backoff owns recovery, instead of a
+ * promise that can sit queued past every paint budget. */
+export const BALANCE_READ_QUEUE_MS = 10000;
+/* Priority alone cannot preempt reads already running: six
+ * slow census reads holding every slot still made the active
+ * chain wait out their attempt budget (throttled harness,
+ * 2026-12-24: 8.5s to fresh active at 2.5s latency). Two
+ * slots are therefore RESERVED for the active chain —
+ * lower-priority reads may occupy at most cap-2 — so the
+ * active chain's native + first token reads always start
+ * immediately, whatever the census is doing. */
+export const BALANCE_READ_ACTIVE_RESERVED = 2;
+const balanceReadCapFor = (priority) =>
+  priority >= 2 ? BALANCE_READ_MAX_IN_FLIGHT : BALANCE_READ_MAX_IN_FLIGHT - BALANCE_READ_ACTIVE_RESERVED;
 let balanceReadInFlight = 0;
 const balanceReadWaiters = [];
-export async function withBalanceReadSlot(fn) {
-  if (balanceReadInFlight >= BALANCE_READ_MAX_IN_FLIGHT) {
-    await new Promise((resolve) => balanceReadWaiters.push(resolve));
-    // The slot is inherited from the read that woke us — it
-    // was never released, so the count already includes us.
+function wakeBalanceReadWaiters() {
+  for (;;) {
+    let best = -1;
+    for (let i = 0; i < balanceReadWaiters.length; i++) {
+      if (balanceReadInFlight >= balanceReadCapFor(balanceReadWaiters[i].priority)) continue;
+      if (best < 0 || balanceReadWaiters[i].priority > balanceReadWaiters[best].priority) best = i;
+    }
+    if (best < 0) return;
+    const next = balanceReadWaiters.splice(best, 1)[0];
+    clearTimeout(next.timer);
+    balanceReadInFlight++;
+    next.resolve();
+  }
+}
+export async function withBalanceReadSlot(fn, priority = 0) {
+  const p = Number(priority) || 0;
+  if (balanceReadInFlight >= balanceReadCapFor(p) || balanceReadWaiters.some(w => w.priority > p)) {
+    await new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, priority: p, timer: null };
+      waiter.timer = setTimeout(() => {
+        const i = balanceReadWaiters.indexOf(waiter);
+        if (i >= 0) { balanceReadWaiters.splice(i, 1); reject(new Error("balance read queue timed out")); }
+      }, BALANCE_READ_QUEUE_MS);
+      if (waiter.timer && typeof waiter.timer.unref === "function") waiter.timer.unref();
+      balanceReadWaiters.push(waiter);
+      wakeBalanceReadWaiters();
+    });
+    // wakeBalanceReadWaiters already counted our slot.
   } else {
     balanceReadInFlight++;
   }
   try { return await fn(); }
   finally {
-    const next = balanceReadWaiters.shift();
-    if (next) next();
-    else balanceReadInFlight--;
+    balanceReadInFlight--;
+    wakeBalanceReadWaiters();
   }
 }
 
@@ -912,7 +957,7 @@ export const EVM_PROVIDER_ATTEMPT_TIMEOUT_MS = 30000;
  *  and the 120 s late-adopt window rescues a slow-but-
  *  alive read that outlives the race. Token scans pass
  *  their own bounded budgets (below). */
-export const BALANCE_READ_ATTEMPT_MS = 20000;
+export const BALANCE_READ_ATTEMPT_MS = 5000;
 /** Budgets for the DEEP token scan (balance-speed round,
  *  2026-11-17): the scan is a discovery tail behind the known-
  *  token reads, not a paint-path read — but the unbounded 30 s
@@ -1015,7 +1060,7 @@ export function familyRpcOrder(key, urls, now = Date.now()) {
  *  the sequential rotation below, byte for byte. Widened
  *  from 8 s to 16 s in the 2026-12-04 slow-network round —
  *  the same reasoning as BALANCE_READ_ATTEMPT_MS above. */
-export const FAMILY_READ_ATTEMPT_MS = 16000;
+export const FAMILY_READ_ATTEMPT_MS = 8000;
 /** Run `attempt(url)` against a family's endpoints in rotation
  *  order until one returns; rethrows the last error when every
  *  endpoint throws. An attempt error carrying `noRotate` is a
@@ -1560,7 +1605,7 @@ export async function verifyIdNumber({ country, idNumber, verifier = KYC_VERIFIE
   return { status: "unreachable", message: KYC_COPY.unreachable };
 }
 
-export async function getBalances(wallet, networkKey) {
+export async function getBalances(wallet, networkKey, { priority = 0 } = {}) {
   // Endpoint rotation (2026-11-14, replacing the single retry
   // against one fallback): free public endpoints refuse in
   // bursts — the primary 429s under shared-IP load (live:
@@ -1594,8 +1639,8 @@ export async function getBalances(wallet, networkKey) {
   const tokens = net.tokens.filter(t => !isNativePredeploy(net.chainId, t.address));
   const opts = { attemptTimeoutMs: BALANCE_READ_ATTEMPT_MS };
   const [nativeRes, ...tokenRes] = await Promise.allSettled([
-    withBalanceReadSlot(() => withEvmProvider(networkKey, (provider) => provider.getBalance(wallet.address), opts)),
-    ...tokens.map((t) => withBalanceReadSlot(() => getEvmTokenBalance(wallet, networkKey, t, opts))),
+    withBalanceReadSlot(() => withEvmProvider(networkKey, (provider) => provider.getBalance(wallet.address), opts), priority),
+    ...tokens.map((t) => withBalanceReadSlot(() => getEvmTokenBalance(wallet, networkKey, t, opts), priority)),
   ]);
   if (nativeRes.status === "rejected") throw nativeRes.reason;
   const rows = [{ symbol: net.symbol, amount: ethers.formatEther(nativeRes.value), address: null }];
@@ -17897,20 +17942,21 @@ export async function createSatoraBtcSourceSwap(route, { phrase, index = 0 } = {
  *  a Lightning payout needs no claim (Satora pays the
  *  destination once it claims the lock), and an expired
  *  funded swap is recovered by the record's refund action. */
-export async function executeSatoraBtcSourceRoute({ phrase, route, storage, onProgress = () => {}, fundSwap = null } = {}) {
+export async function executeSatoraBtcSourceRoute({ phrase, route, storage, onProgress = () => {}, fundSwap = null, onCreated = null } = {}) {
   const gate = swapRouteExecutable(route);
   if (!gate.ok) throw reasonError(gate.reason);
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
     throw new Error("Satora swaps need storage to persist the swap id before funding — refusing to create an unrecoverable swap.");
   if (!phrase) throw new Error("The unlocked wallet is not available for this swap.");
-  const index = nextSatoraSwapIndex(loadSatoraSwapRecords(storage));
   onProgress("Creating the swap with Satora…");
-  const record = await createSatoraBtcSourceSwap(route, { phrase, index });
+  const record = await createSatoraWithFreshIndex(storage,
+    (index) => createSatoraBtcSourceSwap(route, { phrase, index }), onProgress);
   saveSatoraSwapRecord(storage, record);
+  if (typeof onCreated === "function") { try { onCreated(record); } catch { /* as above */ } }
   // The funding inspection, run a second time over the
   // PERSISTED record: what is about to be funded is what was
   // saved, re-derived from its own fields.
-  const identity = satoraSwapClaimKey(phrase, index);
+  const identity = satoraSwapClaimKey(phrase, record.index);
   const recheck = satoraBtcSourceHtlcAddress({ hashLock160Hex: record.btcHashLock, serverClaimPkXonly: record.btcServerPk, userRefundPkXonly: identity.claimPk, refundLocktime: record.btcRefundLocktime });
   if (recheck !== record.btcHtlcAddress)
     throw new Error("The saved swap's Bitcoin lock address no longer recomputes from its own parameters — refusing to fund it. The unfunded record stays in your Satora list.");
@@ -18552,7 +18598,7 @@ export const claimSatoraBtcEvmSwap = claimSatoraArkadeEvmSwap;
  *  and claims the lock); an EVM destination is claimed from
  *  the swaps list once Satora has locked its side
  *  (claimSatoraArkadeEvmSwap). */
-export async function executeSatoraArkadeSourceRoute({ phrase, route, storage, fundVhtlc, onProgress = () => {} } = {}) {
+export async function executeSatoraArkadeSourceRoute({ phrase, route, storage, fundVhtlc, onProgress = () => {}, onCreated = null } = {}) {
   const gate = swapRouteExecutable(route);
   if (!gate.ok) throw reasonError(gate.reason);
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
@@ -18560,10 +18606,11 @@ export async function executeSatoraArkadeSourceRoute({ phrase, route, storage, f
   if (typeof fundVhtlc !== "function")
     throw new Error("This swap needs the Arkade module to fund the lock — open Fluid from fluidwallet.dpdns.org to run it.");
   if (!phrase) throw new Error("The unlocked wallet is not available for this swap.");
-  const index = nextSatoraSwapIndex(loadSatoraSwapRecords(storage));
   onProgress("Creating the swap with Satora…");
-  const record = await createSatoraArkadeSourceSwap(route, { phrase, index });
+  const record = await createSatoraWithFreshIndex(storage,
+    (index) => createSatoraArkadeSourceSwap(route, { phrase, index }), onProgress);
   saveSatoraSwapRecord(storage, record);
+  if (typeof onCreated === "function") { try { onCreated(record); } catch { /* as above */ } }
   onProgress("Locking your sats into the swap's Arkade address…");
   const res = await fundVhtlc({ vhtlc: record.vhtlc, hashLock: record.hashLock, amountSats: record.sourceAmountSats });
   const txid = typeof res === "string" ? res : res?.txid;
@@ -19131,7 +19178,7 @@ function bytesToHexPub(secretKey) {
  *  payment is never re-attempted by this path. Returns
  *  [record.id] (a Lightning payment has no chain hash; the
  *  record id is the tracking handle). */
-export async function executeSatoraLnSourceRoute({ phrase, route, storage, payInvoice, onProgress = () => {} } = {}) {
+export async function executeSatoraLnSourceRoute({ phrase, route, storage, payInvoice, onProgress = () => {}, onCreated = null } = {}) {
   const gate = swapRouteExecutable(route);
   if (!gate.ok) throw reasonError(gate.reason);
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function")
@@ -19139,10 +19186,11 @@ export async function executeSatoraLnSourceRoute({ phrase, route, storage, payIn
   if (typeof payInvoice !== "function")
     throw new Error("This swap pays from your Lightning wallet — open Fluid from fluidwallet.dpdns.org to run it.");
   if (!phrase) throw new Error("The unlocked wallet is not available for this swap.");
-  const index = nextSatoraSwapIndex(loadSatoraSwapRecords(storage));
   onProgress("Creating the swap with Satora…");
-  const record = await createSatoraLnSourceSwap(route, { phrase, index });
+  const record = await createSatoraWithFreshIndex(storage,
+    (index) => createSatoraLnSourceSwap(route, { phrase, index }), onProgress);
   saveSatoraSwapRecord(storage, record);
+  if (typeof onCreated === "function") { try { onCreated(record); } catch { /* as above */ } }
   onProgress("Paying the swap's invoice from your Lightning wallet…");
   await payInvoice(record.invoice);
   let current = { ...record, updatedAt: Date.now() };
@@ -20198,6 +20246,69 @@ export function saveSatoraSwapRecord(storage, record) {
 }
 export function nextSatoraSwapIndex(records) {
   return (records || []).reduce((m, r) => Math.max(m, Math.floor(Number(r?.index) || 0) + 1), 0);
+}
+/** §168 — the monotonic Satora identity counter. A swap's
+ *  preimage is deterministic per index (satoraSwapIdentity),
+ *  and Satora refuses a second creation under a hash lock it
+ *  already holds ("a swap with this preimage hash exists
+ *  already"). The old allocation — max saved record index + 1,
+ *  computed at create time, record saved only AFTER the server
+ *  answered — reused an index whenever a creation succeeded
+ *  server-side but its response, bounds check or save failed,
+ *  whenever two executors raced, and whenever the 50-record
+ *  cap pruned old indices; one burned index then blocked EVERY
+ *  later Satora creation for the wallet (2026-12-24: two stuck
+ *  milestone legs and a direct swap all dead on the same
+ *  error). The counter below is reserved — read, maxed against
+ *  every record store that carries an index, and written back
+ *  incremented — synchronously BEFORE any creation request, so
+ *  an index is consumed even if the response is lost, and
+ *  concurrent executors in the tab can never share one. It
+ *  never decreases and survives record pruning. The bridge
+ *  counter is kept in step so the bridge lane can never reuse
+ *  an index a swap consumed (same derivation, same hash lock). */
+export const SATORA_INDEX_STORAGE_KEY = "fluid_satora_next_index_v1";
+export function reserveSatoraSwapIndex(storage) {
+  let stored = 0;
+  try { stored = Math.floor(Number(storage.getItem(SATORA_INDEX_STORAGE_KEY)) || 0); } catch { /* storage blocked */ }
+  const index = Math.max(
+    stored,
+    nextSatoraSwapIndex(loadSatoraSwapRecords(storage)),
+    bridgeCreationIndex(storage),
+  );
+  try { storage.setItem(SATORA_INDEX_STORAGE_KEY, String(index + 1)); } catch { /* storage blocked: the record save still advances the floor */ }
+  bumpBridgeCreationIndex(storage, index);
+  return index;
+}
+/** Satora's duplicate-hash-lock refusal, recognised so the
+ *  executor can burn the index and retry fresh instead of
+ *  surfacing it as a dead end. Pure. */
+export function isSatoraPreimageExistsError(e) {
+  return /preimage hash exists/i.test(String(e?.message || e || ""));
+}
+/** Create a Satora swap under a freshly reserved index,
+ *  retrying under a new index when Satora reports the hash
+ *  lock already exists — the shape a wallet whose next index
+ *  was burned server-side with no local record is in: the
+ *  first attempt hits the refusal, the index is already
+ *  consumed by the reservation, and the same tap succeeds on
+ *  the next index. Bounded; any other error throws as-is.
+ *  The orphaned unfunded swap behind a burned index simply
+ *  expires — creation moves no funds. */
+export const SATORA_CREATE_MAX_ATTEMPTS = 8;
+export async function createSatoraWithFreshIndex(storage, create, onProgress = () => {}) {
+  let lastError = null;
+  for (let attempt = 0; attempt < SATORA_CREATE_MAX_ATTEMPTS; attempt++) {
+    const index = reserveSatoraSwapIndex(storage);
+    try {
+      return await create(index);
+    } catch (e) {
+      if (!isSatoraPreimageExistsError(e)) throw e;
+      lastError = e;
+      onProgress("That swap reference was already used — retrying with a fresh one…");
+    }
+  }
+  throw new Error("Satora kept refusing the swap reference — nothing was sent. Tap again in a moment and Fluid will use a fresh reference." + (lastError ? "" : ""));
 }
 export async function fetchSatoraSwapStatus(id) {
   const data = await satoraFetchJson("/swap/" + encodeURIComponent(String(id)));
@@ -22043,6 +22154,10 @@ async function fundSatoraNativeSwapRecord(wallet, record, storage, onProgress = 
   return updated;
 }
 async function fundSatoraSwapRecord(wallet, record, storage, onProgress = () => {}, opts = {}) {
+  // §168 idempotency: a record that already carries its
+  // funding transaction is funded — a resume advances on it,
+  // never submits a second funding.
+  if (record.fundTxHash) return record;
   // Native records (chain 30) fund by the user's own lock
   // call — there is no funding payload to fetch (the server
   // refuses gasless funding for native locks by design).
@@ -22304,6 +22419,72 @@ async function driveSatoraBridge(wallet, record, storage, onProgress = () => {},
   satoraBridgePersist(storage, rec);
   return rec;
 }
+/** §168 milestone-leg resume: a leg that already created its
+ *  Satora swap (the id is stamped on the leg immediately after
+ *  creation, before funding) resumes THAT swap on retry —
+ *  status-checked first, so an already-funded swap advances
+ *  without a second funding submit, a pending EVM-source swap
+ *  is funded gaslessly, and only a provably expired/refunded
+ *  unfunded swap frees the leg to create fresh (returns null).
+ *  The saved record must verifiably match the leg (source
+ *  chain, exact amount, destination) or nothing is funded.
+ *  Satora exposes no fetch-by-hash-lock endpoint in the API
+ *  surface Fluid is built against (only GET /swap/:id), so a
+ *  creation whose response was lost before the record saved
+ *  cannot be resumed by hash — the fresh-index retry covers
+ *  it and the orphaned unfunded swap expires harmlessly. */
+export async function resumeSatoraLegSwap(wallet, leg, storage, onProgress = () => {}, opts = {}) {
+  const record = loadSatoraSwapRecords(storage).find(r => r.id === leg?.satoraSwapId);
+  if (!record) return null;
+  const destOk = !record.destInput || !leg.toAddress
+    || String(record.destInput).toLowerCase() === String(leg.toAddress).toLowerCase();
+  const matches = record.fromChainKey === leg.fromChainKey
+    && String(record.fromAmount) === String(leg.fromAmount) && destOk;
+  let status = record.status;
+  try { const fresh = await fetchSatoraSwapStatus(record.id); if (fresh?.status) status = fresh.status; } catch { /* last known status stands */ }
+  const phase = satoraSwapPhase(status).phase;
+  if (!matches) {
+    if (record.fundTxHash || ["funding-seen", "funded", "server-funded", "claiming", "complete"].includes(phase)) {
+      const err = new Error("This step's Satora swap was already funded but no longer matches the step's plan, so Fluid refused to fund anything else. Check the swap in your Satora list before trying again.");
+      err.milestoneLegDue = true;
+      throw err;
+    }
+    return null; // unfunded and not this leg's swap: it expires; create fresh
+  }
+  if (phase === "expired" || phase === "refunded") {
+    leg.satoraSwapId = null; leg.satoraSwapIndex = null;
+    return null;
+  }
+  if (record.fundTxHash || ["funding-seen", "funded", "server-funded", "claiming", "complete"].includes(phase)) {
+    if (status !== record.status) saveSatoraSwapRecord(storage, { ...record, status, updatedAt: Date.now() });
+    onProgress("This step's swap is already funded — carrying on from there…");
+    return [record.fundTxHash || record.id];
+  }
+  if (phase === "refund-available") {
+    const err = new Error("This step's Satora swap needs its refund path — open it in your Satora list to recover the funds, then tap \"Complete the swap\" again.");
+    err.milestoneLegDue = true;
+    throw err;
+  }
+  // Pending and unfunded. Only the EVM-source lane can be
+  // funded from the saved record alone (the gasless Permit2
+  // submit); other sources fund through injected senders
+  // whose re-submit is not provably idempotent, so a pending
+  // stamped leg waits for expiry rather than risking a second
+  // payment — strictly safer than the old fresh-create retry.
+  if (record.sourceKey) {
+    const err = new Error("This step's Satora swap was already created and is waiting to be funded — Fluid won't create a second one. It will finish or expire on its own; tap \"Complete the swap\" again in a few minutes.");
+    err.milestoneLegDue = true;
+    throw err;
+  }
+  onProgress("Resuming this step's swap with Satora…");
+  let rec = { ...record, status };
+  if (rec.bridge && rec.bridgePhase !== "funding") {
+    rec = await driveSatoraBridge(wallet, rec, storage, onProgress, { ...opts, foreground: true });
+    if (rec.bridgePhase !== "funding") return rec.burnTx ? [rec.burnTx] : [];
+  }
+  const updated = await fundSatoraSwapRecord(wallet, rec, storage, onProgress, opts);
+  return [updated.fundTxHash];
+}
 export async function executeSatoraSwapRoute(wallet, route, onProgress = () => {}, opts = {}) {
   const gate = swapRouteExecutable(route);
   if (!gate.ok) throw reasonError(gate.reason);
@@ -22313,10 +22494,14 @@ export async function executeSatoraSwapRoute(wallet, route, onProgress = () => {
   const phrase = wallet?.mnemonic?.phrase;
   if (!phrase || !ethers.isAddress(wallet?.address || ""))
     throw new Error("The unlocked wallet is not available for this swap.");
-  const index = nextSatoraSwapIndex(loadSatoraSwapRecords(storage));
   onProgress("Creating the swap with Satora…");
-  let record = await createSatoraSwap(route, { phrase, index, userAddress: wallet.address });
+  let record = await createSatoraWithFreshIndex(storage,
+    (index) => createSatoraSwap(route, { phrase, index, userAddress: wallet.address }), onProgress);
   saveSatoraSwapRecord(storage, record);
+  // §168: the caller (a milestone leg) stamps the swap id onto
+  // its own record NOW — after creation, before funding — so
+  // any retry resumes THIS swap instead of creating another.
+  if (typeof opts?.onCreated === "function") { try { opts.onCreated(record); } catch { /* the swap record itself is saved either way */ } }
   satoraBridgeInFlight.add(record.id);
   try {
     if (record.bridge) {
@@ -29645,19 +29830,34 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
     // funding send, and an Arkade -> Bitcoin leg runs the
     // offboard executor through the injected operator exit —
     // both are legs a via-Arkade composition is built from.
+    // §168: stamp the created Satora swap's id + index onto
+    // the leg the moment creation returns — before funding —
+    // so any retry (driver, tap, reload) resumes that swap
+    // instead of creating a second one under a reused index.
+    const stampSatoraLeg = (rec) => {
+      leg.satoraSwapId = rec.id;
+      leg.satoraSwapIndex = rec.index;
+      if (storage) saveMilestoneRecord(storage, record);
+    };
     let hashes;
     try {
-      hashes = route.provider === "satora" && route.satora?.sourceKey === "lightning"
-        ? await executeSatoraLnSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, payInvoice, onProgress: progress })
-        : route.provider === "satora" && route.satora?.sourceKey === "bitcoin"
-          ? await executeSatoraBtcSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, onProgress: progress })
-        : route.provider === "satora" && route.satora?.sourceKey === "arkade"
-          ? await executeSatoraArkadeSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, fundVhtlc, onProgress: progress })
-        : route.provider === "arkade-offboard"
-          ? await executeArkadeOffboardRoute({ route, btcAddress: leg.toAddress, amountSats: leg.fromAmount, offboard: arkadeOffboard, onProgress: progress })
-        : route.provider === "satora"
-          ? await executeSatoraSwapRoute(wallet, route, progress, { storage, onApprove })
-          : await dispatchSwapExecution(wallet, route, progress, { onApprove, onApproveMayan, storage, balanceSnapshot });
+      hashes = null;
+      if (route.provider === "satora" && leg.satoraSwapId && storage)
+        hashes = await resumeSatoraLegSwap(wallet, leg, storage, progress, { onApprove });
+      if (!hashes) {
+        if (leg.satoraSwapId) { leg.satoraSwapId = null; leg.satoraSwapIndex = null; }
+        hashes = route.provider === "satora" && route.satora?.sourceKey === "lightning"
+          ? await executeSatoraLnSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, payInvoice, onProgress: progress, onCreated: stampSatoraLeg })
+          : route.provider === "satora" && route.satora?.sourceKey === "bitcoin"
+            ? await executeSatoraBtcSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, onProgress: progress, onCreated: stampSatoraLeg })
+          : route.provider === "satora" && route.satora?.sourceKey === "arkade"
+            ? await executeSatoraArkadeSourceRoute({ phrase: wallet?.mnemonic?.phrase, route, storage, fundVhtlc, onProgress: progress, onCreated: stampSatoraLeg })
+          : route.provider === "arkade-offboard"
+            ? await executeArkadeOffboardRoute({ route, btcAddress: leg.toAddress, amountSats: leg.fromAmount, offboard: arkadeOffboard, onProgress: progress })
+          : route.provider === "satora"
+            ? await executeSatoraSwapRoute(wallet, route, progress, { storage, onApprove, onCreated: stampSatoraLeg })
+            : await dispatchSwapExecution(wallet, route, progress, { onApprove, onApproveMayan, storage, balanceSnapshot });
+      }
     } catch (e) {
       // A leg whose executor PROVED nothing moved — a
       // pre-broadcast refusal (legNothingSent: an
@@ -29673,7 +29873,7 @@ async function runMilestoneForward(wallet, record, progress, { storage = null, o
       // record stays awaiting-credit for the advancer,
       // because an outcome the executor could not prove is
       // never dressed as a clean failure.
-      if (e && (e.legNothingSent || e.legProvenFailed)) {
+      if (e && (e.legNothingSent || e.legProvenFailed || e.milestoneLegDue)) {
         if (e.legTxHash) leg.legTxHash = e.legTxHash;
         leg.failureReason = e.message;
         record.state = "leg-due";
@@ -36351,7 +36551,7 @@ export function orderEvmScanList(tokens, priorityAddresses) {
 /** How many independent chunk rounds of a token scan may be
  *  in flight at once (see scanEvmTokenBalances). */
 export const SCAN_CHUNK_CONCURRENCY = 3;
-export async function scanEvmTokenBalances(networkKey, ownerAddress, tokens, { chunkSize = 250, onChunk = null, attemptTimeoutMs = null, deadlineMs = null } = {}) {
+export async function scanEvmTokenBalances(networkKey, ownerAddress, tokens, { chunkSize = 250, onChunk = null, attemptTimeoutMs = null, deadlineMs = null, priority = 0 } = {}) {
   const net = NETWORKS[networkKey];
   if (!net) throw new Error("Unknown network: " + networkKey);
   // Bounded scan budgets (balance-speed round, 2026-11-17):
@@ -36443,7 +36643,7 @@ export async function scanEvmTokenBalances(networkKey, ownerAddress, tokens, { c
       // endpoint down, so later rounds skip it instead of paying
       // its refusal latency again; it throws only when every
       // endpoint failed the round.
-      const out = await evmRpcFetchJson(networkKey, payload, { timeoutMs: attemptMs });
+      const out = await evmRpcFetchJson(networkKey, payload, { timeoutMs: attemptMs, priority });
       if (!Array.isArray(out)) throw new Error("batch unsupported");
       for (const item of out) {
         const t = item && grp[item.id];
@@ -40709,11 +40909,75 @@ export function pagerScrollIsProgrammatic(programmaticUntil, now = Date.now()) {
 export function chainRowsHavePositive(rows) {
   return Array.isArray(rows) && rows.some(b => b && Number(b.amount) > 0);
 }
+/* §167 (2026-12-24, owner's correction — supersedes §166's
+ * stale-keep presentation): NO stale balance. Cached or
+ * last-known amounts must never paint or total as current
+ * money, on startup, on switch, or after a failed re-read.
+ * What survives from §166 is the evidence: a chain that
+ * previously loaded positive rows keeps its page, its
+ * couldn't-load state and its retry — but the amounts shown
+ * are fresh-measured this session or explicitly unknown.
+ * A failed re-read therefore settles on the failure shape
+ * (amount-null rows) with hadPositive stamped as evidence. */
 export function evmChainRereadOutcome(prevState, failureRows) {
   const prevRows = prevState && Array.isArray(prevState.rows) ? prevState.rows : null;
-  if (chainRowsHavePositive(prevRows))
-    return { status: "stale", rows: prevRows, stale: true };
-  return { status: "failed", rows: Array.isArray(failureRows) ? failureRows : [], stale: false };
+  return { status: "failed", rows: Array.isArray(failureRows) ? failureRows : [],
+    stale: false, hadPositive: chainRowsHavePositive(prevRows) };
+}
+/** §167 chain identity for the active rows: rows measured for
+ *  one network must never paint, total, census, persist or
+ *  spend under another network's name. The app tags its
+ *  active rows with the key they were measured for; this is
+ *  the single gate every consumer reads through. */
+export function activeEvmRowsFor(balancesKey, rows, networkKey) {
+  return balancesKey && balancesKey === networkKey && Array.isArray(rows) ? rows : [];
+}
+/** §167 session freshness: an amount may paint only when it
+ *  was measured THIS session inside the freshness window.
+ *  Storage-cache amounts are never session-fresh (measuredAt
+ *  is a session clock, never persisted). */
+export const BALANCE_SESSION_FRESH_MS = 45000;
+export function balanceSessionFresh(measuredAt, now = Date.now(), windowMs = BALANCE_SESSION_FRESH_MS) {
+  const t = Number(measuredAt);
+  return Number.isFinite(t) && t > 0 && Number(now) - t < windowMs;
+}
+/** §167 chain evidence union: every reason a chain must be
+ *  read at open and must keep its page when its read fails —
+ *  held/custom token records, a previously proven positive
+ *  (persisted evidence), cache evidence (the stored snapshot
+ *  once held something; amounts themselves never paint), and
+ *  in-flight milestone leg chains (a swap credit landing on
+ *  a chain with no token record — the Polygon USDC case —
+ *  is evidence by itself). */
+export function evmEvidenceUnion({ held = [], custom = [], cachedPositive = [], inFlight = [], proven = [] } = {}) {
+  const out = new Set();
+  for (const list of [held, custom, cachedPositive, inFlight, proven])
+    for (const k of list || []) if (typeof k === "string" && k) out.add(k);
+  return [...out];
+}
+/** §167 cache-as-evidence: derive ONLY which scopes once held
+ *  something from a stored balance snapshot. Returns key
+ *  lists, never amounts or prices — the snapshot's figures
+ *  must not reach any paint or total. */
+export function cacheEvidenceKeys(cache) {
+  const evmKeys = [], famKeys = [];
+  if (!cache || typeof cache !== "object") return { evmKeys, famKeys };
+  const positive = (rows) => Array.isArray(rows) && rows.some(r => r && Number(r.amount) > 0);
+  if (cache.evm && typeof cache.evm.network === "string" && positive(cache.evm.rows)) evmKeys.push(cache.evm.network);
+  if (cache.evmChains && typeof cache.evmChains === "object")
+    for (const [k, rows] of Object.entries(cache.evmChains))
+      if (positive(rows) && !evmKeys.includes(k)) evmKeys.push(k);
+  if (cache.fams && typeof cache.fams === "object")
+    for (const [k, rows] of Object.entries(cache.fams)) {
+      if (positive(rows)) famKeys.push(k);
+      if (k === "cosmos" && Array.isArray(rows))
+        for (const r of rows) if (r && r.key && Number(r.amount) > 0 && !famKeys.includes(r.key)) famKeys.push(r.key);
+    }
+  const sc = cache.scalars || {};
+  if (Number(sc.btcBal) > 0 || Number(sc.btcTrBal) > 0) famKeys.push("bitcoin");
+  for (const [scalar, fam] of [["ltcBal", "litecoin"], ["dogeBal", "dogecoin"], ["bchBal", "bitcoincash"], ["zecBal", "zcash"], ["dashBal", "dash"]])
+    if (Number(sc[scalar]) > 0) famKeys.push(fam);
+  return { evmKeys, famKeys };
 }
 
 export function heldScopes(entries) {
@@ -40725,7 +40989,7 @@ export function heldScopes(entries) {
   // proved the gate could take the active chain's page (and
   // with it its native row) away entirely — the header said
   // "Ethereum only" over no Ethereum page at all.
-  const keep = (Array.isArray(entries) ? entries : []).filter(e => e && e.key && (e.held || e.inFlight || e.active || (e.failed && e.evidence)));
+  const keep = (Array.isArray(entries) ? entries : []).filter(e => e && e.key && (e.held || e.inFlight || e.active || ((e.failed || e.loading) && e.evidence)));
   const valued = (e) => typeof e.totalUsd === "number" && Number.isFinite(e.totalUsd) && e.totalUsd > 0;
   const tier = (e) => valued(e) ? 0 : (e.failed ? 1 : 2);
   const byName = (a, b) => String(a.name || a.key).localeCompare(String(b.name || b.key));
@@ -40854,7 +41118,10 @@ export function sumEvmChainsUsd(chains, priceFor) {
   if (typeof priceFor !== "function") return 0;
   let t = 0;
   for (const c of chains || []) {
+    // §167: only fresh-measured rows total. A cached, stale,
+    // loading or failed chain is unknown — never current money.
     if (!c || c.failed || !Array.isArray(c.rows)) continue;
+    if (c.status && c.status !== "ok") continue;
     for (const b of c.rows) {
       if (!b || b.amount == null) continue;
       const p = priceFor(c.key, b);

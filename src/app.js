@@ -49,7 +49,7 @@ import {
   rifSmartWalletAddress, rifSmartWalletBalanceRow, readRifSmartWalletState, estimateRifRelayCall, sendRifSmartWalletRbtc,
   formatSatoraLnSourceIntent, executeSatoraLnSourceRoute, claimSatoraLnEvmSwap, buildSatoraBtcHtlcClaimTx, satoraBtcHtlcAddress, fetchBtcUtxos, getBtcFeeRateInfo,
   formatSatoraBtcSourceIntent, executeSatoraBtcSourceRoute, claimSatoraBtcEvmSwap, satoraTaprootClaimKey, checkSatoraEvmBtcClaim, buildSatoraEvmBtcClaim, satoraBtcSourceHtlcAddress, buildSatoraBtcHtlcRefundTx, fetchSatoraSwapStatus, executeSatoraCollabRefundEvmSwap, executeSatoraUnilateralRefundEvmSwap, satoraSwapPhase,
-  satoraSwapClaimKey, fetchLnArkadePair, estimateLnArkadeFeeSats, createLnArkadeSwap, fetchLnArkadeSwapStatus, parseArkadeIntentFees, arkadeOffboardFeeSats, composeBridgeQuote, formatBridgeQuoteLines, loadBridgeRecords, saveBridgeRecord, bridgeCreationIndex, bumpBridgeCreationIndex, bridgePhaseLabel, bridgeHistoryLine, BRIDGE_ROUTE_COST_CAP_SATS, isValidBitcoinAddress,
+  satoraSwapClaimKey, fetchLnArkadePair, estimateLnArkadeFeeSats, createLnArkadeSwap, fetchLnArkadeSwapStatus, parseArkadeIntentFees, arkadeOffboardFeeSats, composeBridgeQuote, formatBridgeQuoteLines, loadBridgeRecords, saveBridgeRecord, reserveSatoraSwapIndex, createSatoraWithFreshIndex, bridgePhaseLabel, bridgeHistoryLine, BRIDGE_ROUTE_COST_CAP_SATS, isValidBitcoinAddress,
   runArkadeAutoExit, loadArkadeAutoExitRecords, arkadeAutoExitSentence, getSatoraArkadeSourceRoute, getArkadeOffboardRoute, executeArkadeOffboardRoute,
   acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_HEARTBEAT_MS,
   executeMayanSwapRoute, loadMayanSwapRecords, saveMayanSwapRecord, pollMayanSwapStatuses, mayanSwapHistoryLine, mayanSwapPhase, formatMayanRefundNote,
@@ -76,6 +76,7 @@ import {
   decodeWcRequest, wcSessionSummary, wcRequestWithinGrant, signWcMessage, signWcTypedData, executeWcTransaction, estimateWcTxFee, evmNetworkKeyForChainId,
   sortHomeFamilies, sortHomeRows, splitHomeRows, countUnpricedHoldings, mergeCgFallbackPrices,
   heldScopes, withJumpedScopes, flattenHeldRows, pendingGateScopes, pagerScrollIsProgrammatic, chainRowsHavePositive, evmChainRereadOutcome, PAGER_PROGRAMMATIC_MS,
+  activeEvmRowsFor, balanceSessionFresh, BALANCE_SESSION_FRESH_MS, evmEvidenceUnion, cacheEvidenceKeys,
   evmChainFailureRows, mergeEvmChainRows, sumEvmChainsUsd,
   BALANCE_READ_ATTEMPT_MS, SCAN_ATTEMPT_TIMEOUT_MS, SCAN_DEADLINE_MS,
   BALANCE_CACHE_KEY, packBalanceCache, unpackBalanceCache, dropLegacyBalanceCache,
@@ -173,7 +174,8 @@ let cachePaint = false;
 // it. Populated by hydrateBalanceCache + the renderMain
 // evidence pass; reset every render.
 const evidenceFams = new Set();
-const markLoaded = (k) => { famLoaded.add(k); liveFams.add(k); };
+const famMeasuredAt = new Map(); // §167: session clock of each family's last settled live read
+const markLoaded = (k) => { famLoaded.add(k); liveFams.add(k); famMeasuredAt.set(k, Date.now()); };
 // Cache-honesty provenance (2026-11-14): liveOkFams tracks families
 // whose LIVE read this render actually SUCCEEDED — whole, or in the
 // family's partial sense (its rows then carry per-row nulls for the
@@ -209,7 +211,7 @@ const usd = (n) => formatDisplayUsd(n);
 const fmt = (n, d = 6) => formatDisplayAmount(n, d);
 const fmtFixed = (n, d = 6) => formatDisplayFixed(n, d);
 
-let wallet = null, networkKey = "bsc", balances = [], prices = {}, btcAddr = null, btcBal = 0, btcTrAddr = null, btcTrBal = 0, pendingSend = null;
+let wallet = null, networkKey = "bsc", balances = [], balancesKey = null, balancesMeasuredAt = 0, prices = {}, btcAddr = null, btcBal = 0, btcTrAddr = null, btcTrBal = 0, pendingSend = null;
 // §166: the selected EVM network persists across reloads, like
 // viewKey — switching to Arbitrum must stick, not reset to the
 // default chain (or bounce to All) on the next open.
@@ -223,6 +225,19 @@ try { const nk = localStorage.getItem("fluid_network_v1"); if (nk && NETWORKS[nk
 // network switch is built from the NEW chain's balances, never
 // the previous chain's rows.
 let evmSettleKey = null, evmSettlePromise = Promise.resolve();
+/* §167 chain identity + no-stale discipline: `balances` is
+ * only ever the ACTIVE chain's fresh-measured rows, tagged
+ * by balancesKey. On switch the old rows move to their own
+ * chain state and `balances` empties until the new chain's
+ * read lands — another chain's money can never paint, total
+ * or spend under this chain's name. activeBalances() is the
+ * defensive read every total/paint path uses. */
+const activeBalances = () => activeEvmRowsFor(balancesKey, balances, networkKey);
+let sessionAddress = null; // wallet the session balance state belongs to
+const cacheEvmEvidence = new Set(); // chains the stored snapshot once held (evidence only, never amounts)
+let provenEvmEvidence = new Set(); // chains ever proven positive (persisted, §167)
+const evmRetryTimers = new Map(); // chainKey -> { timer, rounds } background recovery
+let renderForceFresh = false; // current renderMain pass ignores session freshness (manual refresh)
 let tronAddr = null, tronBalances = [], tronLoadFailed = false;
 let solAddr = null, solBalances = [];
 let suiAddr = null, suiBalances = [];
@@ -256,9 +271,10 @@ let evmScanState = { key: null, status: "idle" }; // idle|scanning|done|limited|
 // every chain's holdings, so each NON-active EVM chain with
 // on-device evidence (an ever-held or custom token record) gets
 // its own bounded balance read at open. evmChainState maps
-// netKey -> { status: "cached"|"ok"|"failed", rows } ("cached" =
-// last-known rows from the balance cache, shown under the
-// "Updating…" flag until the live read lands); evmChainOk is the
+// netKey -> { status: "loading"|"ok"|"failed", rows, measuredAt }
+// (§167: only "ok" rows — fresh-measured this session — paint
+// or total; "loading" is skeleton, "failed" is couldn't-load);
+// evmChainOk is the
 // cache-provenance set (chains whose LIVE read succeeded this
 // render); evmChainsPending holds evidence-bearing chains whose
 // live read has not settled yet — the header's "Updating…" stays
@@ -299,7 +315,6 @@ let evmKnownSeq = 0;
 // null everywhere else (the active network is the default).
 let evmRowCtxKey = null;
 let renderSeq = 0; // increments per renderMain run — stale renders must not adopt late reads
-const EVM_LATE_ADOPT_MS = 120000; // bounded window in which a rescued EVM read may still repaint its scan
 // Deep-scan paint discipline (balance-speed round, 2026-11-17):
 // the discovery tail merges its finds at most once per batch
 // window — a chunk landing every few hundred ms must not
@@ -1631,9 +1646,10 @@ async function loadFamilyRows(allFn, fallbackFn, fam) {
  * caps the EVM fan-out at 6 — 4 keeps the census a queue, not
  * a burst, while cutting the tail by a quarter. */
 const FAMILY_LOAD_CONCURRENCY = 4;
-const BALANCE_RETRY_DELAYS_MS = [1500, 4000];
+const BALANCE_RETRY_DELAYS_MS = [700, 1800];
 const famLoadQueue = [];
 let famLoadActive = 0;
+const famLoadInflight = new Map(); // §167: one live read per family, shared across switch renders
 function famLoadRank(key) {
   if (key === viewKey) return 0;
   if (key === "evm") return 1;
@@ -1655,8 +1671,6 @@ function pumpFamLoadQueue() {
   }
 }
 function enqueueFamLoad(key, seq, job) {
-  for (let i = famLoadQueue.length - 1; i >= 0; i--)
-    if (famLoadQueue[i].seq !== seq) { famLoadQueue[i].reject(new Error("family read superseded")); famLoadQueue.splice(i, 1); }
   return new Promise((resolve, reject) => {
     famLoadQueue.push({ key, seq, job, resolve, reject });
     pumpFamLoadQueue();
@@ -1678,8 +1692,17 @@ async function retryBalanceRead(fn) {
  *  read's value and rejects only after every attempt failed —
  *  the caller's existing .catch then paints the honest
  *  failure state. */
-function famRead(key, seq, fn) {
-  return enqueueFamLoad(key, seq, () => retryBalanceRead(fn));
+function famRead(key, seq, fn, id = key) {
+  // §167: a family measured fresh this session is not re-read
+  // because the user switched network/view — its rows stand
+  // (session-fresh, never storage-cache) and the census does
+  // not restart from zero on every tap.
+  if (!renderForceFresh && liveOkFams.has(key) && balanceSessionFresh(famMeasuredAt.get(key))) return new Promise(() => {});
+  if (famLoadInflight.has(id)) return famLoadInflight.get(id);
+  const p = enqueueFamLoad(key, seq, () => retryBalanceRead(fn));
+  famLoadInflight.set(id, p);
+  p.then(() => famLoadInflight.delete(id), () => famLoadInflight.delete(id));
+  return p;
 }
 /** The loadFamilyRows shape (Tron/Solana/Sui): failure is a
  *  null result, not a rejection — retry the whole read while
@@ -1687,7 +1710,9 @@ function famRead(key, seq, fn) {
  *  (rows or null) exactly as the un-queued read would. A
  *  superseded read settles null; its handler stale-checks. */
 function famReadRows(key, seq, fn) {
-  return enqueueFamLoad(key, seq, async () => {
+  if (!renderForceFresh && liveOkFams.has(key) && balanceSessionFresh(famMeasuredAt.get(key))) return new Promise(() => {});
+  if (famLoadInflight.has(key)) return famLoadInflight.get(key);
+  const p = enqueueFamLoad(key, seq, async () => {
     let rows = null;
     for (let i = 0; i <= BALANCE_RETRY_DELAYS_MS.length; i++) {
       rows = await fn();
@@ -1697,6 +1722,9 @@ function famReadRows(key, seq, fn) {
     }
     return rows;
   }).catch(() => null);
+  famLoadInflight.set(key, p);
+  p.then(() => famLoadInflight.delete(key));
+  return p;
 }
 
 /* One-time balance-cache reset (2026-11-14): entries written
@@ -1710,98 +1738,32 @@ function famReadRows(key, seq, fn) {
  * contract is in docs/CHAINS.md, "The balance cache contract". */
 try { dropLegacyBalanceCache(localStorage); } catch { /* storage unavailable — the v2 key alone guarantees nothing legacy is read */ }
 
-/* ---------- balance cache: paint last-known amounts instantly ----------
- * hydrateBalanceCache runs mid-renderMain (after the placeholder
- * state is set up, before the EVM await): it copies the cached rows
- * into the live globals and marks those families loaded, so the
- * first paint shows real amounts — marked "Updating…" in the hero —
- * instead of skeletons. Every live read then replaces its family's
- * paint as it lands; persistBalanceCache (called from paintAssets)
- * writes back only families whose live read SUCCEEDED this render
- * (liveOkFams), so a failed read never overwrites the last good
- * values and never writes an untouched balance global as if it
- * were measured — the failure rendering (couldn't-load) overrides
- * the cache in-session only. The full contract is stated in
- * docs/CHAINS.md, "The balance cache contract". */
+/* ---------- balance cache: evidence only, never amounts (§167) ----------
+ * hydrateBalanceCache runs in renderMain's synchronous prefix:
+ * it records which scopes the stored snapshot proves once held
+ * something (evidenceFams / cacheEvmEvidence) and nothing else.
+ * persistBalanceCache (called from paintAssets) writes back only
+ * families whose live read SUCCEEDED (liveOkFams) — the stored
+ * snapshot remains the evidence source for the next open, and
+ * under §167 its figures are never presented as balances. */
 function hydrateBalanceCache(w) {
+  // §167 NO STALE BALANCE (owner's correction, 2026-12-24 —
+  // supersedes the paint-last-known-instantly contract):
+  // the stored snapshot is EVIDENCE ONLY. It tells the load
+  // which families/chains once held something, so those reads
+  // go first and gate the header — its amounts, scalars and
+  // prices NEVER paint, total or spend. Until a fresh read
+  // lands, every surface shows honest loading; a chain that
+  // fails its bounded attempts shows couldn't-load, not the
+  // stored figure. Prices likewise: fresh or blank.
   let cached = null;
   try { cached = unpackBalanceCache(localStorage.getItem(BALANCE_CACHE_KEY), w.address); } catch { /* storage unavailable */ }
+  cachePaint = false;
   if (!cached) return;
-  // Prices age out (2026-11-23 stale-price defect): the
-  // cache envelope carries `t`, and anything older than the
-  // max age is NOT live — its prices never paint, and its
-  // rows lose their priceUsd so the live re-price (or the
-  // symbol table) supplies a current value instead of the
-  // hours-old one standing as fact. Amounts still paint
-  // instantly either way; only prices are age-gated.
-  const pricesFresh = balanceCachePricesFresh(cached);
-  if (pricesFresh && cached.prices && typeof cached.prices === "object" && Object.keys(cached.prices).length) {
-    prices = { ...prices, ...cached.prices };
-  }
-  const stripIfStale = (rows) => { if (!pricesFresh) stripCachedRowPrices(rows); return rows; };
-  const f = cached.fams || {};
-  // A cached family whose rows carry a positive balance is
-  // holding EVIDENCE (balance-speed round): it gates the
-  // header's done state until its live read settles. A cached
-  // all-zero family is proven-quiet, not evidence — it settles
-  // in the background like any zero-evidence scope.
-  const put = (key, apply) => { if (Array.isArray(f[key])) { stripIfStale(f[key]); apply(f[key]); famLoaded.add(key); hydratedFams.add(key); if (f[key].some(r => r && Number(r.amount) > 0)) evidenceFams.add(key); } };
-  put("tron", (rows) => { tronBalances = rows; });
-  put("solana", (rows) => { solBalances = rows; });
-  put("sui", (rows) => { suiBalances = rows; });
-  put("stellar", (rows) => { stellarBalances = rows; });
-  put("ton", (rows) => { tonBalances = rows; });
-  put("near", (rows) => { nearBalances = rows; });
-  put("algorand", (rows) => { algoBalances = rows; });
-  put("tezos", (rows) => { tezBalances = rows; });
-  put("hedera", (rows) => { hbaBalances = rows; });
-  put("xrpl", (rows) => { xrpBalances = rows; });
-  put("polkadot", (rows) => { dotBalances = rows; });
-  put("aptos", (rows) => { aptosBalances = rows; });
-  put("stacks", (rows) => { stacksBalances = rows; });
-  put("cosmos", (rows) => { cosmosRows = rows; });
-  // Per-chain Cosmos evidence (§157/D8): the family-level put
-  // records "cosmos" when ANY chain held; the All view's
-  // couldn't-load rule and the page census judge each chain on
-  // its own evidence, so a cached positive on one chain also
-  // records that chain's key.
-  for (const r of cosmosRows) if (r && r.key && Number(r.amount) > 0) evidenceFams.add(r.key);
-  if (cached.evm && cached.evm.network === networkKey && Array.isArray(cached.evm.rows)) {
-    balances = stripIfStale(cached.evm.rows);
-    famLoaded.add("evm"); hydratedFams.add("evm");
-    if (cached.evm.rows.some(r => r && Number(r.amount) > 0)) evidenceFams.add("evm");
-  }
-  // Per-network EVM rows (§147): last-known rows for non-active
-  // chains paint instantly under the "Updating…" flag (their
-  // chains sit in the pending set until the live read lands) —
-  // never presented as live, exactly the family discipline.
-  if (cached.evmChains && typeof cached.evmChains === "object") {
-    for (const [k, rows] of Object.entries(cached.evmChains)) {
-      if (k === networkKey || !NETWORKS[k] || !Array.isArray(rows)) continue;
-      evmChainState.set(k, { status: "cached", rows: stripIfStale(rows) });
-    }
-  }
-  const sc = cached.scalars || {};
-  // Scalars hydrate ONLY as stored finite numbers — never coerced
-  // (Number(null) is 0, and a coerced unknown would paint as a
-  // measured zero). Bitcoin's two account scalars hydrate TOGETHER
-  // or not at all: the row shows their sum, and a one-sided cache
-  // must not present a partial sum as the BTC balance — the live
-  // reads fill in whichever account is missing.
-  const isNum = (v) => typeof v === "number" && Number.isFinite(v);
-  if (isNum(sc.btcBal) && isNum(sc.btcTrBal)) {
-    btcBal = sc.btcBal; btcTrBal = sc.btcTrBal;
-    famLoaded.add("bitcoin"); hydratedFams.add("bitcoin");
-    if (sc.btcBal > 0 || sc.btcTrBal > 0) evidenceFams.add("bitcoin");
-  }
-  if (isNum(sc.ltcBal)) { ltcBal = sc.ltcBal; famLoaded.add("litecoin"); hydratedFams.add("litecoin"); if (sc.ltcBal > 0) evidenceFams.add("litecoin"); }
-  if (isNum(sc.dogeBal)) { dogeBal = sc.dogeBal; famLoaded.add("dogecoin"); hydratedFams.add("dogecoin"); if (sc.dogeBal > 0) evidenceFams.add("dogecoin"); }
-  if (isNum(sc.bchBal)) { bchBal = sc.bchBal; famLoaded.add("bitcoincash"); hydratedFams.add("bitcoincash"); if (sc.bchBal > 0) evidenceFams.add("bitcoincash"); }
-  if (isNum(sc.adaBal)) { adaBal = sc.adaBal; famLoaded.add("cardano"); hydratedFams.add("cardano"); if (sc.adaBal > 0) evidenceFams.add("cardano"); }
-  if (isNum(sc.zecBal)) { zecBal = sc.zecBal; famLoaded.add("zcash"); hydratedFams.add("zcash"); if (sc.zecBal > 0) evidenceFams.add("zcash"); }
-  if (isNum(sc.dashBal)) { dashBal = sc.dashBal; famLoaded.add("dash"); hydratedFams.add("dash"); if (sc.dashBal > 0) evidenceFams.add("dash"); }
-  cachePaint = hydratedFams.size > 0;
-  if (cachePaint || evmChainState.size) paintAssets();
+  const ev = cacheEvidenceKeys(cached);
+  for (const k of ev.famKeys) evidenceFams.add(k);
+  for (const k of ev.evmKeys) if (NETWORKS[k]) cacheEvmEvidence.add(k);
+  if (ev.evmKeys.includes(networkKey)) evidenceFams.add("evm");
 }
 
 let lastCacheWrite = 0;
@@ -1852,7 +1814,10 @@ function persistBalanceCache() {
     // holds, e.g. BTCB 0.00001 against an on-chain zero) repaint
     // next session as spendable truth in the Send/Swap sheets.
     // They now re-enter only from a fresh scan/read this session.
-    const evm = liveOkFams.has("evm")
+    // §167: persist only rows measured for THIS network —
+    // writing another chain's rows under networkKey was a
+    // cross-chain cache-poisoning path after a switch.
+    const evm = liveOkFams.has("evm") && balancesKey === networkKey
       ? { network: networkKey, rows: balances.filter(b => !b.scanned && !b.custom && !b.rifSmartWallet) }
       : (prev && prev.evm ? prev.evm : null);
     // Per-network EVM rows (§147), same provenance gate: a
@@ -1870,7 +1835,7 @@ function persistBalanceCache() {
     // the chain from the All census (it used to be deleted
     // here, so a native-only holding like Arbitrum ETH dust
     // vanished from All until a lucky re-read).
-    if (liveOkFams.has("evm")) evmChainsSnap[networkKey] = balances.filter(b => !b.scanned && !b.custom && !b.rifSmartWallet);
+    if (liveOkFams.has("evm") && balancesKey === networkKey) evmChainsSnap[networkKey] = balances.filter(b => !b.scanned && !b.custom && !b.rifSmartWallet);
     for (const k of Object.keys(evmChainsSnap)) if (!NETWORKS[k]) delete evmChainsSnap[k];
     const cosmosRowsSnap = liveOkFams.has("cosmos") ? cosmosRows
       : (prev && prev.fams && Array.isArray(prev.fams.cosmos) ? prev.fams.cosmos : null);
@@ -1879,14 +1844,15 @@ function persistBalanceCache() {
       ...(evm ? { evmNetwork: evm.network, evmRows: evm.rows } : {}),
       ...(Object.keys(evmChainsSnap).length ? { evmChains: evmChainsSnap } : {}),
       ...(cosmosRowsSnap ? { cosmosRows: cosmosRowsSnap } : {}),
-      prices,
+      // §167: prices are not persisted — a stored price must
+      // never present as live value on the next open.
     }, now);
     if (packed) localStorage.setItem(BALANCE_CACHE_KEY, packed);
     if (packed) gameOnBalanceSnapshot(rows, scalars, evm, cosmosRowsSnap);
   } catch { /* storage unavailable/full — the cache is an optimisation only */ }
 }
 
-async function renderMain() {
+async function renderMain(opts = {}) {
   // Snapshot the wallet for the whole render: this function awaits
   // (prices, balances) while the auto-lock / lock button can null
   // the global at any moment, and every derivation below reads
@@ -1910,8 +1876,27 @@ async function renderMain() {
   // switched, or a newer render of any wallet owns the
   // screen — returns without touching anything; the current
   // render's own reads repaint every family for real.
-  const myRenderSeq = ++renderSeq;
+  // §167: view/network-switch renders keep the sequence, so
+  // in-flight family reads stay adoptable instead of being
+  // discarded and restarted on every tap (the startup
+  // starvation shape). A fresh sequence is for unlock,
+  // wallet change and manual refresh.
+  renderForceFresh = !!opts.force;
+  const myRenderSeq = opts.keepSeq && renderSeq > 0 ? renderSeq : ++renderSeq;
   const staleRender = () => wallet !== w || renderSeq !== myRenderSeq;
+  // Wallet change: every session balance fact belongs to the
+  // previous wallet — clear it all before anything paints.
+  if (sessionAddress !== w.address) {
+    sessionAddress = w.address;
+    balances = []; balancesKey = null; balancesMeasuredAt = 0;
+    evmChainState = new Map(); evmChainOk = new Set();
+    famLoaded.clear(); liveFams.clear(); liveOkFams.clear(); famMeasuredAt.clear();
+    evidenceFams.clear(); cacheEvmEvidence.clear();
+    provenEvmEvidence = loadProvenEvmEvidence(w.address);
+    prices = {};
+    for (const [, r] of evmRetryTimers) clearTimeout(r.timer);
+    evmRetryTimers.clear();
+  }
   // Defect D settle record (see the declaration up top):
   // registered NOW, in this render's synchronous prefix before
   // its first await, so a waiter starting the moment a network
@@ -1926,13 +1911,22 @@ async function renderMain() {
   // set-only write here used to leave the previous wallet's name
   // in the description across a remove + import.
   renderAgents();
-  famLoaded.clear();
-  liveFams.clear();
-  liveOkFams.clear();
+  // §167 session freshness: a family/chain measured fresh
+  // this session keeps its rows across switch/view renders
+  // (no census restart, no skeleton flash); anything older
+  // than the window, failed, or force-refreshed goes back
+  // to honest loading until its fresh read lands. Storage
+  // cache amounts never enter this state at all.
   cacheWriteNeeded = false;
   hydratedFams.clear();
-  evidenceFams.clear();
   cachePaint = false;
+  for (const k of [...famLoaded]) {
+    const keepFresh = !renderForceFresh && liveOkFams.has(k) && balanceSessionFresh(famMeasuredAt.get(k))
+      && (k !== "evm" || (balancesKey === networkKey && !evmLoadFailed));
+    if (keepFresh) hydratedFams.add(k);
+    else { famLoaded.delete(k); liveFams.delete(k); liveOkFams.delete(k); }
+  }
+  if (balancesKey !== networkKey) { balances = []; balancesKey = null; balancesMeasuredAt = 0; }
   // Per-network EVM state (§147) resets with the render, like
   // every family's; the cache hydration below re-seeds the
   // last-known rows, and the evidence pass after it arms the
@@ -1944,13 +1938,17 @@ async function renderMain() {
   // last-known rows across the reset (cache hydration may
   // overwrite with its own snapshot; the live read then
   // replaces or stale-marks them, never silently drops them).
-  const prevEvmChainState = evmChainState;
-  evmChainState = new Map();
-  for (const [k, st] of prevEvmChainState) {
-    if (k !== networkKey && st && chainRowsHavePositive(st.rows))
-      evmChainState.set(k, { status: "cached", rows: st.rows });
+  // §167: per-chain state is SESSION state, not render
+  // state. A fresh-measured chain keeps its amounts; a
+  // chain past the freshness window (or force-refreshed)
+  // returns to loading — its old amounts stop painting and
+  // totalling until the re-read lands (§166's stale-keep
+  // presentation is superseded); a failed evidence chain
+  // keeps its couldn't-load state and retry, never drops.
+  for (const [k, st] of evmChainState) {
+    if (st && st.status === "ok" && (renderForceFresh || !balanceSessionFresh(st.measuredAt)))
+      evmChainState.set(k, { status: "loading", rows: st.rows, measuredAt: st.measuredAt });
   }
-  evmChainOk = new Set();
   evmChainsPending.clear();
   rifSwLive = null;
   evmChainsPassPromise = null;
@@ -1981,7 +1979,12 @@ async function renderMain() {
   // concurrency.
   for (const k of Object.keys(NETWORKS)) {
     if (k === networkKey) continue;
-    if (evmChainEvidence(k) || evmChainState.has(k)) evmChainsPending.add(k);
+    const st = evmChainState.get(k);
+    if (st && st.status === "ok" && balanceSessionFresh(st.measuredAt) && !renderForceFresh) continue;
+    if (evmChainEvidence(k) || st) {
+      evmChainsPending.add(k);
+      if (!st || st.status === "ok") evmChainState.set(k, { status: "loading", rows: st ? st.rows : [], measuredAt: st ? st.measuredAt : 0 });
+    }
   }
   // Rootstock evidence (§154): a Satora swap record paying out
   // to this wallet's RIF smart wallet (a native chain-30
@@ -1998,22 +2001,28 @@ async function renderMain() {
   // visiting each network — the pass now runs concurrently with
   // everything else this render fires, so the All page's chains
   // load at open like the families do.
+  // §167: the ACTIVE chain's read fires FIRST, at the top
+  // slot priority — non-active chains and families can no
+  // longer starve the chain the user is looking at.
+  const activeSettle = settleActiveEvm(w, networkKey);
   evmChainsPassPromise = hydrateEvmChains(w, myRenderSeq); // background: per-network reads for the All page (§147)
   // The ACTIVE chain's held/custom records are holding evidence
   // too (balance-speed round): its known-token reads gate the
   // header through evmKnownPending while they run.
   if (evmChainEvidence(networkKey)) evidenceFams.add("evm");
-  const cachedPriceSnapshot = { ...prices };
   (async () => {
     try {
       const p = await Promise.race([
         getPrices(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("prices timed out")), 20000)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("prices timed out")), 8000)),
       ]);
-      if (staleRender()) return; // locked, wallet switched, or superseded meanwhile
-      prices = { ...cachedPriceSnapshot, ...p };
+      if (wallet !== w) return;
+      // §167: fresh prices only — merge over this session's
+      // live prices, never over a stored snapshot. Pricing
+      // never gates amount paint; it repaints values behind.
+      prices = { ...prices, ...p };
       paintAssets();
-    } catch { /* keep last-known (cached) prices */ }
+    } catch { /* unpriced rows stay honestly blank until a fresh price lands */ }
   })();
   if (wallet !== w) return;
   // Bitcoin first (all chains, one wallet)
@@ -2038,11 +2047,11 @@ async function renderMain() {
   // Flags reset at load start so a Refresh can clear them.
   btcSegwitFailed = btcTaprootFailed = false; btcLoadFailed = false;
   btcSegwitOk = btcTaprootOk = false;
-  famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcAddr)).then(b => { if (staleRender()) return; btcBal = b; btcSegwitFailed = false; btcSegwitOk = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); }).catch(() => { if (staleRender()) return; btcSegwitFailed = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); });
+  famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcAddr), "bitcoin-segwit").then(b => { if (staleRender()) return; btcBal = b; btcSegwitFailed = false; btcSegwitOk = true; syncBtcLoadFailed(); if (btcSegwitOk && btcTaprootOk) markLiveOk("bitcoin"); markLoaded("bitcoin"); paintAssets(); }).catch(() => { if (staleRender()) return; btcSegwitFailed = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); });
   // Taproot (BIP86) — a second Bitcoin account from the same seed
   // (Build B): its own address and balance, rolled into the BTC totals.
   btcTrAddr = bitcoinTaprootAddress(w.mnemonic.phrase);
-  famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcTrAddr)).then(b => { if (staleRender()) return; btcTrBal = b; btcTaprootFailed = false; btcTaprootOk = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); }).catch(() => { if (staleRender()) return; btcTaprootFailed = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); });
+  famRead("bitcoin", myRenderSeq, () => getBitcoinBalance(btcTrAddr), "bitcoin-taproot").then(b => { if (staleRender()) return; btcTrBal = b; btcTaprootFailed = false; btcTaprootOk = true; syncBtcLoadFailed(); if (btcSegwitOk && btcTaprootOk) markLiveOk("bitcoin"); markLoaded("bitcoin"); paintAssets(); }).catch(() => { if (staleRender()) return; btcTaprootFailed = true; syncBtcLoadFailed(); markLoaded("bitcoin"); paintAssets(); });
   // Tron next (a family like Bitcoin, not an EVM network): same key as
   // the EVM account, its own rows, painted with zero placeholders until
   // TronGrid answers.
@@ -2368,73 +2377,22 @@ async function renderMain() {
     if (hydratedFams.has("cosmos")) cosmosRows = cosmosRows.map(r => ({ ...r, amount: null }));
     markLoaded("cosmos"); paintAssets();
   });
-  // First-paint fix (2026-11-13 performance repair): when the
-  // balance cache hydrated, paintAssets has ALREADY rendered the
-  // last-known snapshot above — overwriting it here, in the same
-  // synchronous run before the browser can present it, erased
-  // the snapshot and left "Loading assets…" standing until the
-  // EVM read landed. The loading line is only for a genuine
-  // cold start with nothing painted yet.
-  if (!cachePaint) $("assetList").innerHTML = "Loading assets…";
-  // Hydration already ran at the top of renderMain (its prices are
-  // the floor the live price merge builds on); the cached amounts it
-  // painted stand until the live reads fired above replace them
-  // family by family.
-  evmLoadFailed = false;
-  // myRenderSeq was taken at the TOP of this render (repair
-  // batch, 2026-11-15) so the family handlers above share the
-  // one sequence this EVM guard has always used.
-  const evmKey = networkKey;
-  const evmRead = getBalances(w, evmKey);
-  // The read's rotation may outlive the settle race below and
-  // reject after it — expected, and never an unhandled rejection.
-  evmRead.catch(() => {});
-  try {
-    balances = await Promise.race([
-      evmRead,
-      new Promise((_, reject) => setTimeout(() => reject(new Error("balance load timed out")), 20000)),
-    ]);
-  } catch {
-    // A failed load is UNKNOWN, not zero: the flag makes paintAssets
-    // render "couldn't load" rows under a load-failure alert. (The old
-    // code wrote an honest message into #assetList here — and the
-    // paintAssets() call on the very next line erased it, which is
-    // how the silent $0.00 shipped. The message now lives in the
-    // alert, where rendering can't clobber it.)
-    evmLoadFailed = true; balances = [];
-    // Late adoption (2026-11-14 BSC fix): this settle used to
-    // DISCARD the still-running read — in the post-release sweep
-    // the BSC rotation reached a healthy endpoint (blastapi,
-    // 200 ×4) seconds after the rows had settled "couldn't load",
-    // and nothing ever repainted them within the scan. The read
-    // keeps rotating in the background; if it lands inside this
-    // scan's bounded budget (EVM_LATE_ADOPT_MS) while this render
-    // is still current, its rows replace the failure state and
-    // the token scan starts. Past the budget the scan is honestly
-    // over — a Refresh re-reads.
-    const settleAt = Date.now();
-    evmRead.then((late) => {
-      if (!evmLoadFailed) return;
-      if (wallet !== w || networkKey !== evmKey || renderSeq !== myRenderSeq) return;
-      if (Date.now() - settleAt > EVM_LATE_ADOPT_MS) return;
-      balances = late;
-      evmLoadFailed = false;
-      markLiveOk("evm");
-      markLoaded("evm");
-      upsertRifSwRow();
-      paintAssets();
-      hydrateEvmTokens();
-    }).catch(() => {});
-  }
-  if (!evmLoadFailed) markLiveOk("evm");
-  markLoaded("evm");
-  // Defect D: this render's EVM read has settled — balances
-  // (or the honest failure state) now belong to evmKey, and a
-  // sheet waiting on the switch may open against them.
-  resolveMyEvmSettle();
+  // §167: first paint is honest loading (skeletons + hero
+  // loading) or session-fresh rows — never stored amounts.
   paintAssets();
-  hydrateEvmTokens(); // background: custom tokens + full scan of the active chain
-  hydrateRifSmartWallet(w, myRenderSeq); // background: the RIF smart wallet's own read (§154; Rootstock only, no-ops elsewhere)
+  // The active chain's read fired first, in the synchronous
+  // prefix (settleActiveEvm); this await only bounds the
+  // render's own completion — balances paint the moment the
+  // read lands, and a failure settles couldn't-load with
+  // background recovery, never a 20 s hang or a discarded
+  // late read.
+  await activeSettle;
+  resolveMyEvmSettle();
+  if (wallet === w) {
+    paintAssets();
+    hydrateEvmTokens(); // background: custom tokens + full scan of the active chain
+    hydrateRifSmartWallet(w, myRenderSeq); // background: the RIF smart wallet's own read (§154; Rootstock only, no-ops elsewhere)
+  }
   // (The per-network pass for the All page fires in the sync
   // prefix above — see the All-view start delay repair there.)
   renderHistory();
@@ -2450,10 +2408,15 @@ function heroTotal() {
   // familyUsdTotals). Before this, the hero total kept counting
   // a failed altcoin's last cached value while its row said
   // "couldn't load".
-  let t = (btcLoadFailed ? 0 : btcBal + btcTrBal) * (prices.BTC || 0)
-    + (ltcLoadFailed ? 0 : ltcBal) * (prices.LTC || 0) + (dogeLoadFailed ? 0 : dogeBal) * (prices.DOGE || 0) + (bchLoadFailed ? 0 : bchBal) * (prices.BCH || 0)
-    + (adaLoadFailed ? 0 : adaBal) * (prices.ADA || 0)
-    + (zecLoadFailed ? 0 : zecBal) * (prices.ZEC || 0) + (dashLoadFailed ? 0 : dashBal) * (prices.DASH || 0);
+  // §167: only fresh-measured scopes total. A family whose
+  // live read has not settled this session contributes
+  // nothing (unknown, shown loading) — never a stored or
+  // previous-session figure.
+  const famFresh = (k) => liveFams.has(k);
+  let t = (btcLoadFailed || !famFresh("bitcoin") ? 0 : btcBal + btcTrBal) * (prices.BTC || 0)
+    + (ltcLoadFailed || !famFresh("litecoin") ? 0 : ltcBal) * (prices.LTC || 0) + (dogeLoadFailed || !famFresh("dogecoin") ? 0 : dogeBal) * (prices.DOGE || 0) + (bchLoadFailed || !famFresh("bitcoincash") ? 0 : bchBal) * (prices.BCH || 0)
+    + (adaLoadFailed || !famFresh("cardano") ? 0 : adaBal) * (prices.ADA || 0)
+    + (zecLoadFailed || !famFresh("zcash") ? 0 : zecBal) * (prices.ZEC || 0) + (dashLoadFailed || !famFresh("dash") ? 0 : dashBal) * (prices.DASH || 0);
   // Token trust (§146): a Scam-tagged token is EXCLUDED from
   // the total — its pairs quote fantasy prices, and letting
   // them inflate the hero figure would break the live-prices
@@ -2464,63 +2427,65 @@ function heroTotal() {
   // chain whose read failed is excluded as unknown (core's
   // sumEvmChainsUsd owns the rule), not silently zeroed into
   // a total labelled "Across all networks".
-  const evmChainsForTotal = [{ key: networkKey, rows: balances, failed: evmLoadFailed }];
+  const evmChainsForTotal = [{ key: networkKey, rows: activeBalances(),
+    status: balancesKey === networkKey && famLoaded.has("evm") && !evmLoadFailed ? "ok" : "loading",
+    failed: evmLoadFailed }];
   for (const [k, st] of evmChainState) {
-    if (k !== networkKey && st) evmChainsForTotal.push({ key: k, rows: st.rows, failed: st.status === "failed" });
+    if (k !== networkKey && st) evmChainsForTotal.push({ key: k, rows: st.rows, status: st.status, failed: st.status === "failed" });
   }
   t += sumEvmChainsUsd(evmChainsForTotal, (k, b) => {
     if (b.address && trustScamActive(k, b.address)) return null;
     const n = NETWORKS[k];
     return evmRowPriceUsd(b, prices[n.priceSym]);
   });
-  for (const b of tronBalances) {
+  for (const b of famFresh("tron") ? tronBalances : []) {
     if (b.address && trustScamActive("tron", b.address)) continue;
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of solBalances) {
+  for (const b of famFresh("solana") ? solBalances : []) {
     if (b.address && trustScamActive("solana", b.address)) continue;
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of suiBalances) {
+  for (const b of famFresh("sui") ? suiBalances : []) {
     if (b.address && trustScamActive("sui", b.address)) continue;
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of stellarBalances) {
+  for (const b of famFresh("stellar") ? stellarBalances : []) {
     if (b.issuer && trustScamActive("stellar", b.issuer)) continue;
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of tonBalances) {
+  for (const b of famFresh("ton") ? tonBalances : []) {
     if (b.address && trustScamActive("ton", b.address)) continue;
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of nearBalances) {
+  for (const b of famFresh("near") ? nearBalances : []) {
     // wNEAR is NEAR, wrapped 1:1 — price it as NEAR.
     const p = priceOfRow(b, b.symbol === "wNEAR" ? prices.NEAR : prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of algoBalances) {
+  for (const b of famFresh("algorand") ? algoBalances : []) {
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of xrpBalances) {
+  for (const b of famFresh("xrpl") ? xrpBalances : []) {
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of dotBalances) {
+  for (const b of famFresh("polkadot") ? dotBalances : []) {
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of aptosBalances) {
+  for (const b of famFresh("aptos") ? aptosBalances : []) {
     if (b.address && trustScamActive("aptos", b.address)) continue;
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
-  for (const b of stacksBalances) {
+  for (const b of famFresh("stacks") ? stacksBalances : []) {
     const p = priceOfRow(b, prices[b.symbol]);
     if (p != null) t += Number(b.amount) * p;
   }
@@ -2528,8 +2493,8 @@ function heroTotal() {
   // when Injective EVM is the active network and its native INJ
   // row is counted above, the Cosmos row's INJ is the same
   // coins — counting both would double the user's INJ.
-  const injOnEvm = injectiveCountedOnEvmSide(networkKey, balances);
-  for (const r of cosmosRows) {
+  const injOnEvm = injectiveCountedOnEvmSide(networkKey, activeBalances());
+  for (const r of famFresh("cosmos") ? cosmosRows : []) {
     if (r.amount == null) continue; // unavailable is not zero — it is unknown, and stays out of the total
     if (injOnEvm && r.key === "injective") continue; // the same INJ, already counted on its EVM face
     const p = prices[r.symbol] ?? null;
@@ -2581,7 +2546,7 @@ function familyUsdTotals() {
   m.zcash = (zecLoadFailed || !famLoaded.has("zcash")) ? null : zecBal * (prices.ZEC || 0);
   m.dash = (dashLoadFailed || !famLoaded.has("dash")) ? null : dashBal * (prices.DASH || 0);
   const net = NETWORKS[networkKey];
-  m.evm = (evmLoadFailed || !famLoaded.has("evm")) ? null : sumTrustRows(balances, networkKey, (b) => b.address, (b) => evmRowPriceUsd(b, prices[net.priceSym]));
+  m.evm = (evmLoadFailed || !famLoaded.has("evm") || balancesKey !== networkKey) ? null : sumTrustRows(balances, networkKey, (b) => b.address, (b) => evmRowPriceUsd(b, prices[net.priceSym]));
   m.tron = (tronLoadFailed || !famLoaded.has("tron")) ? null : sumTrustRows(tronBalances, "tron", (b) => b.address, (b) => prices[b.symbol]);
   m.solana = !famLoaded.has("solana") ? null : sumTrustRows(solBalances, "solana", (b) => b.address, (b) => prices[b.symbol]);
   m.sui = !famLoaded.has("sui") ? null : sumTrustRows(suiBalances, "sui", (b) => b.address, (b) => prices[b.symbol]);
@@ -2597,6 +2562,13 @@ function familyUsdTotals() {
   m.stacks = (stacksLoadFailed || stacksScanFailed || !famLoaded.has("stacks")) ? null : sumRows(stacksBalances, (b) => prices[b.symbol]);
   m.lightning = lnSession ? (Number(lnSession.balance().spendableMsat || 0) / 1e11) * (prices.BTC || 0) : null;
   for (const r of cosmosRows) m[r.key] = r.amount == null ? null : Number(r.amount) * (prices[r.symbol] || 0);
+  for (const [k, st] of evmChainState) {
+    if (k === networkKey) { m["evm:" + k] = m.evm; continue; }
+    const cn = NETWORKS[k];
+    m["evm:" + k] = st && st.status === "ok" && cn
+      ? familyRowsTotalUsd(st.rows, (b) => (b.address && trustScamActive(k, b.address)) ? null : evmRowPriceUsd(b, prices[cn.priceSym]))
+      : null;
+  }
   return m;
 }
 function scopedTotal() {
@@ -2625,7 +2597,7 @@ function scopedTotal() {
 function unpricedHoldingGroups() {
   const net = NETWORKS[networkKey];
   return [
-    [balances, (b) => evmRowPriceUsd(b, prices[net.priceSym])],
+    [activeBalances(), (b) => evmRowPriceUsd(b, prices[net.priceSym])],
     [tronBalances, (b) => prices[b.symbol]],
     [solBalances, (b) => prices[b.symbol]],
     [suiBalances, (b) => prices[b.symbol]],
@@ -2729,13 +2701,13 @@ function allViewUnloaded() {
   // record/cache evidence the list never asks the active chain
   // for, and the cold-start fallback below dies the moment any
   // unrelated family's read lands).
-  if (evmLoadFailed || nul(balances)) { raw = true; evid = true; }
+  if (evmLoadFailed || nul(activeBalances())) { raw = true; evid = true; }
   // Per-network EVM reads (§147).
   for (const [k, st] of evmChainState) {
     if (!st) continue;
     const ev = evmChainEvidence(k) || (k === "rootstock" && hasRifClaimEvidence());
     if (st.status === "failed") { raw = true; if (ev) evid = true; }
-    else if (nul(st.rows)) { raw = true; if (ev || pos(st.rows)) evid = true; }
+    else if (st.status === "ok" && nul(st.rows)) { raw = true; if (ev || pos(st.rows)) evid = true; }
   }
   if (btcLoadFailed) { raw = true; if (evidenceFams.has("bitcoin") || (Number(btcBal) + Number(btcTrBal)) > 0) evid = true; }
   const scalar = (flag, bal, key) => { if (flag) { raw = true; if (evidenceFams.has(key) || Number(bal) > 0) evid = true; } };
@@ -2767,7 +2739,7 @@ function balancesUnloadedInView() {
   const cosmosChainFailed = (key) => famLoaded.has("cosmos") && cosmosRows.some(r => r.key === key && r.amount == null);
   if (viewKey === "all") return allViewUnloaded();
   switch (viewKey) {
-    case "evm": return evmLoadFailed || rowNull(balances);
+    case "evm": return evmLoadFailed || rowNull(activeBalances());
     case "bitcoin": return btcLoadFailed;
     case "litecoin": return ltcLoadFailed;
     case "dogecoin": return dogeLoadFailed;
@@ -2800,7 +2772,14 @@ function paintHeader() {
   const totalEl = $("totalUsd");
   if (totalEl) {
     const st = scopedTotal();
-    const t = st == null ? "—" : usd(st);
+    // §167: hero shows loading, never a stale or fabricated
+    // figure — while no evidence scope has fresh-settled,
+    // the All total is unknown ("—"), not $0.00. Once fresh
+    // scopes land it sums those, flagged Updating… until
+    // every evidence scope settles.
+    const anyFresh = liveOkFams.size > 0 || [...evmChainState.values()].some(x => x && x.status === "ok");
+    const heroLoading = viewKey === "all" && !anyFresh && (evidenceFams.size > 0 || evmChainsPending.size > 0 || !liveFams.size);
+    const t = st == null || heroLoading ? "—" : usd(st);
     if (totalEl.textContent !== t) { // Part 5: hero number cross-fades on change
       totalEl.textContent = t;
       totalEl.classList.remove("herofade"); void totalEl.offsetWidth; totalEl.classList.add("herofade");
@@ -2900,8 +2879,8 @@ function trustScamActive(chainKey, tokenId) {
 function heldTrustEntries() {
   const out = [];
   const push = (chainKey, id, amount) => { if (id && Number(amount) > 0) out.push({ chainKey, tokenId: id }); };
-  for (const b of balances) push(networkKey, b.address, b.amount);
-  for (const [k, st] of evmChainState) if (st && st.rows) for (const b of st.rows) push(k, b.address, b.amount);
+  for (const b of activeBalances()) push(networkKey, b.address, b.amount);
+  for (const [k, st] of evmChainState) if (st && st.status === "ok" && st.rows) for (const b of st.rows) push(k, b.address, b.amount);
   for (const b of solBalances) push("solana", b.address, b.amount);
   for (const b of suiBalances) push("sui", b.address, b.amount);
   for (const b of tonBalances) push("ton", b.address, b.amount);
@@ -3096,7 +3075,6 @@ function familyAlertMap() {
     if (st && st.status === "failed") m["evm:" + k] = `${NETWORKS[k].name} balances couldn't be loaded right now.`;
     // §166: last-known rows kept after a failed re-read say so —
     // stale is honest, vanishing is not.
-    else if (st && st.status === "stale") m["evm:" + k] = `${NETWORKS[k].name} couldn't refresh just now — showing your last known balances.`;
   }
   if (famLoaded.has("cosmos") && cosmosRows.some(r => r.amount == null))
     m.cosmos = "Some Cosmos chains didn't answer just now — those balances couldn't load. Receiving still works on every chain.";
@@ -3212,8 +3190,8 @@ function paintAssets() {
   {
     const symNets = new Map();
     const noteSym = (sym, where) => { if (!sym) return; if (!symNets.has(sym)) symNets.set(sym, new Set()); symNets.get(sym).add(where); };
-    for (const b of balances) noteSym(b.symbol, "evm:" + networkKey);
-    for (const [k, st] of evmChainState) if (st && st.rows) for (const b of st.rows) noteSym(b.symbol, "evm:" + k);
+    for (const b of activeBalances()) noteSym(b.symbol, "evm:" + networkKey);
+    for (const [k, st] of evmChainState) if (st && st.status === "ok" && st.rows) for (const b of st.rows) noteSym(b.symbol, "evm:" + k);
     for (const b of tronBalances) noteSym(b.symbol, "tron");
     for (const b of solBalances) noteSym(b.symbol, "solana");
     for (const b of suiBalances) noteSym(b.symbol, "sui");
@@ -3255,7 +3233,7 @@ function paintAssets() {
     // never silently absent (core's evmChainFailureRows).
     let evmRows = evmLoadFailed
       ? evmChainFailureRows(networkKey, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))
-      : balances;
+      : activeBalances();
     // §154: the base read failed but the smart wallet's own
     // read landed live — its proven row replaces the failure
     // shape's placeholder, so a true balance is never hidden
@@ -3279,6 +3257,11 @@ function paintAssets() {
   for (const [k, st] of evmChainState) {
     if (k === networkKey || !st || !Array.isArray(st.rows)) continue;
     const cnet = NETWORKS[k]; if (!cnet) continue;
+    if (st.status === "loading") {
+      // §167: honest loading — no amounts until fresh rows land.
+      grp("evm:" + k, "", [skeletonRowsHtml(2) + `<p class="tag" style="text-align:center;margin:8px 0 2px">Loading ${esc(cnet.name)}…</p>`], []);
+      continue;
+    }
     const render = ({ b, v }) => {
       evmRowCtxKey = k;
       try { return tokenRowHtml(b, v, b.rifSmartWallet ? cnet.name + " · Smart wallet" : cnet.name, `data-evmrow="${rowRefFor(b)}" data-evmchain="${k}"`, "evm"); }
@@ -3452,14 +3435,14 @@ function paintAssets() {
   {
     const net0 = NETWORKS[networkKey];
     if (!evmLoadFailed) {
-      const row = balances.find(b => isNativeRow("evm", b));
+      const row = activeBalances().find(b => isNativeRow("evm", b));
       if (row && Number(row.amount) > 0) {
         const p = evmRowPriceUsd(row, prices[net0.priceSym]);
         if (p == null) unpricedNativeByKey.evm = { amount: fmt(row.amount), sym: row.symbol };
       }
     }
     for (const [k, st] of evmChainState) {
-      if (!st || st.status === "failed" || !Array.isArray(st.rows)) continue;
+      if (!st || st.status !== "ok" || !Array.isArray(st.rows)) continue;
       const cn = NETWORKS[k]; if (!cn) continue;
       const row = st.rows.find(b => isNativeRow("evm", b));
       if (row && Number(row.amount) > 0) {
@@ -3504,7 +3487,7 @@ function paintAssets() {
   const anyHeld = (rows) => Array.isArray(rows) && rows.some(b => Number(b && b.amount) > 0);
   const heldMap = {
     bitcoin: (Number(btcBal) + Number(btcTrBal)) > 0,
-    evm: anyHeld(balances), tron: anyHeld(tronBalances), solana: anyHeld(solBalances),
+    evm: anyHeld(activeBalances()), tron: anyHeld(tronBalances), solana: anyHeld(solBalances),
     sui: anyHeld(suiBalances), stellar: anyHeld(stellarBalances), ton: anyHeld(tonBalances),
     near: anyHeld(nearBalances), algorand: anyHeld(algoBalances), tezos: anyHeld(tezBalances), hedera: anyHeld(hbaBalances), xrpl: anyHeld(xrpBalances),
     polkadot: anyHeld(dotBalances), aptos: anyHeld(aptosBalances), stacks: anyHeld(stacksBalances),
@@ -3554,7 +3537,7 @@ function paintAssets() {
   // unknown, exactly the family rule (familyRowsTotalUsd).
   const evmTotals = {};
   for (const [k, st] of evmChainState) {
-    if (!st || st.status === "failed" || !Array.isArray(st.rows)) { evmTotals[k] = null; continue; }
+    if (!st || st.status !== "ok" || !Array.isArray(st.rows)) { evmTotals[k] = null; continue; }
     const cn = NETWORKS[k]; if (!cn) { evmTotals[k] = null; continue; }
     evmTotals[k] = familyRowsTotalUsd(st.rows, (b) => (b.address && trustScamActive(k, b.address)) ? null : evmRowPriceUsd(b, prices[cn.priceSym]));
   }
@@ -3577,10 +3560,10 @@ function paintAssets() {
       // user is on (build-6/7: the Ethereum page vanished).
       active: groupKey === "evm",
       inFlight: inFlight.has(scopeKey),
-      totalUsd: scopeKey === "evm" ? totals.evm : (groupKey ? totals[groupKey] : null) });
+      totalUsd: groupKey === "evm" ? totals.evm : (groupKey ? totals[groupKey] : null) });
   };
   censusPush("bitcoin", "bitcoin", "Bitcoin");
-  censusPush("evm", "evm", net.name);
+  censusPush("evm:" + networkKey, "evm", net.name); // §167: chain-explicit scope identity
   for (const g of groups) {
     if (["bitcoin", "evm", "lightning"].includes(g.key)) continue;
     if (g.key.startsWith("evm:")) continue; // per-network EVM scopes are censused from their read state below
@@ -3598,9 +3581,10 @@ function paintAssets() {
       // read, total from its rows — never the record-only
       // placeholder this loop used to hard-code.
       census.push({ key: "evm:" + k, name: NETWORKS[k].name,
-        held: chainRowsHavePositive(st.rows),
-        failed: st.status === "failed" || st.status === "stale",
-        evidence: evmChainEvidence(k) || chainRowsHavePositive(st.rows) || (k === "rootstock" && hasRifClaimEvidence()),
+        held: st.status === "ok" && chainRowsHavePositive(st.rows),
+        failed: st.status === "failed",
+        loading: st.status === "loading",
+        evidence: evmChainEvidence(k) || (st.status === "ok" && chainRowsHavePositive(st.rows)) || st.hadPositive === true || (k === "rootstock" && hasRifClaimEvidence()),
         inFlight: inFlight.has("evm:" + k),
         totalUsd: evmTotals[k] != null ? evmTotals[k] : null });
     } else if (evidence || inFlight.has("evm:" + k)) census.push({ key: "evm:" + k, name: NETWORKS[k].name, held: evidence, failed: false, evidence: true, inFlight: inFlight.has("evm:" + k), totalUsd: null });
@@ -3646,11 +3630,15 @@ function paintAssets() {
       // load rows when its read failed — instead of a skeleton
       // that only the page commit (network switch) could fill.
       // The skeleton remains only while the read is in flight.
+      // §167: the ACTIVE chain's page is evm:<networkKey> and
+      // renders the active group — hero, pill, page and swipe
+      // bar name the same chain by construction.
       const k = scope.key.slice(4);
-      const g = groups.find(x => x.key === scope.key);
+      const g = groups.find(x => x.key === (k === networkKey ? "evm" : scope.key));
       if (g) {
-        const totalTxt = cardTotalHtml(scope.key, evmTotals[k]);
-        const chip = alerts[scope.key] ? ` <button class="falert" data-famalert="${scope.key}" aria-label="Network note">${icon("alert", "ic ic-sm")}</button>` : "";
+        const totalTxt = cardTotalHtml(k === networkKey ? "evm" : scope.key, k === networkKey ? totals.evm : evmTotals[k]);
+        const alertK = k === networkKey ? "evm" : scope.key;
+        const chip = alerts[alertK] ? ` <button class="falert" data-famalert="${alertK}" aria-label="Network note">${icon("alert", "ic ic-sm")}</button>` : "";
         inner = `<div class="pagetotal">${totalTxt}${chip}</div>` + g.html;
       } else {
         inner = skeletonRowsHtml(2) + `<p class="tag" style="text-align:center;margin:8px 0 2px">Loading ${esc(scope.name || scope.key)}…</p>`;
@@ -3713,9 +3701,9 @@ function paintAssets() {
   const hz = $("homeZero");
   if (hz) {
     const anyBal = (btcBal + btcTrBal + ltcBal + dogeBal + bchBal + adaBal + zecBal + dashBal) > 0
-      || [balances, tronBalances, solBalances, suiBalances, stellarBalances, tonBalances, nearBalances, algoBalances, tezBalances, hbaBalances, xrpBalances, dotBalances, aptosBalances, stacksBalances]
+      || [activeBalances(), tronBalances, solBalances, suiBalances, stellarBalances, tonBalances, nearBalances, algoBalances, tezBalances, hbaBalances, xrpBalances, dotBalances, aptosBalances, stacksBalances]
         .some(a => a.some(b => Number(b.amount) > 0))
-      || [...evmChainState.values()].some(st => st && (st.rows || []).some(b => Number(b.amount) > 0))
+      || [...evmChainState.values()].some(st => st && st.status === "ok" && (st.rows || []).some(b => Number(b.amount) > 0))
       || cosmosRows.some(r => Number(r.amount) > 0);
     const zeroShow = viewKey === "all" && famLoaded.has("evm") && !evmLoadFailed && !btcLoadFailed && !ltcLoadFailed && !dogeLoadFailed && !bchLoadFailed && !adaLoadFailed && !zecLoadFailed && !dashLoadFailed && !anyBal && scopedTotal() === 0;
     hz.classList.toggle("hidden", !zeroShow);
@@ -3761,7 +3749,7 @@ function inFlightScopes() {
       for (const l of r.legs || []) {
         for (const ck of [l.fromChainKey, l.toChainKey]) {
           if (!ck) continue;
-          if (NETWORKS[ck]) out.add(ck === networkKey ? "evm" : "evm:" + ck);
+          if (NETWORKS[ck]) out.add("evm:" + ck);
           else if (ck === "arkade") out.add("bitcoin");
           else out.add(ck);
         }
@@ -3773,7 +3761,6 @@ function inFlightScopes() {
 /** The pager index matching the committed view (page 0 = All). */
 function scopeIndexForView(scopes) {
   const i = scopes.findIndex(s => s.key === "all" ? viewKey === "all"
-    : s.key === "evm" ? viewKey === "evm"
     : s.key.startsWith("evm:") ? (viewKey === "evm" && networkKey === s.key.slice(4))
     : s.key === viewKey);
   return i < 0 ? 0 : i;
@@ -3804,10 +3791,15 @@ function pagerGoTo(idx, instant = false, commitAfter = false) {
  * selectNetwork path. renderMain re-reads and re-paints. */
 function pagerCommit(idx) {
   const s = homeScopes[idx]; if (!s) return;
-  if (s.key === "all") { if (viewKey !== "all") { viewKey = "all"; saveViewKey(); renderMain(); } return; }
-  if (s.key === "evm") { if (viewKey !== "evm") { viewKey = "evm"; saveViewKey(); renderMain(); } return; }
-  if (s.key.startsWith("evm:")) { viewKey = "evm"; saveViewKey(); selectNetwork(s.key.slice(4)); return; }
-  if (viewKey !== s.key) { viewKey = s.key; saveViewKey(); renderMain(); }
+  if (s.key === "all") { if (viewKey !== "all") { viewKey = "all"; saveViewKey(); renderMain({ keepSeq: true }); } return; }
+  if (s.key.startsWith("evm:")) {
+    // §167: committing a chain page lands on exactly that
+    // chain and sticks — same chain is a view commit, a
+    // different chain switches through selectNetwork.
+    if (s.key.slice(4) === networkKey) { if (viewKey !== "evm") { viewKey = "evm"; saveViewKey(); renderMain({ keepSeq: true }); } return; }
+    viewKey = "evm"; saveViewKey(); selectNetwork(s.key.slice(4)); return;
+  }
+  if (viewKey !== s.key) { viewKey = s.key; saveViewKey(); renderMain({ keepSeq: true }); }
 }
 /** Land the user ON a chain (§158): the one commit every
  *  chain-name surface uses — Assets search, Explore's "Open the
@@ -3828,7 +3820,7 @@ function jumpToChainPage(key) {
     const netKey = key.startsWith("evm:") ? key.slice(4) : key;
     if (!NETWORKS[netKey]) return false;
     if (netKey === networkKey) {
-      const idx = homeScopes.findIndex(s => s.key === "evm");
+      const idx = homeScopes.findIndex(s => s.key === "evm:" + netKey);
       if (idx >= 0) { pagerGoTo(idx); pagerCommit(idx); }
       else if (viewKey !== "evm") { viewKey = "evm"; saveViewKey(); renderMain(); }
     } else {
@@ -4071,17 +4063,12 @@ async function openAfterNetworkSwitch(key, open) {
   if (key === networkKey) { open(); return; }
   await selectNetwork(key);
   if (!wallet || networkKey !== key) return;
-  openSheet(`<h3>${esc(NETWORKS[key].name)}</h3>
-    <p class="tag">Switching networks — loading this chain's balances first, so the sheet opens on the right assets.</p>`);
-  txProgressShow();
-  txProgressSay(`Switching to ${NETWORKS[key].name}…`);
-  const gen = sheetGen;
-  const ok = await awaitEvmSettled(key);
-  txProgressHide();
-  if (sheetGen !== gen) return; // the user closed/replaced the switching sheet — their close wins
-  if (!wallet || networkKey !== key) return;
-  // §165: a settle timeout opens the sheet anyway (ok=false)
-  // — Arbitrum hanging must never block the swap itself.
+  // §167 low-network: the sheet opens IMMEDIATELY — a slow
+  // balance census never blocks swap/send. Chain identity
+  // makes the old defect impossible (the previous chain's
+  // rows cannot render under this chain); the sheet shows
+  // honest loading for the balance until the fresh read
+  // lands, and execution still re-verifies before signing.
   open();
 }
 
@@ -4403,7 +4390,8 @@ function paintHomeSearch() {
     if (!heldHere) pushUnheld(familyTokenDesc(m.id, { symbol: nat, name: m.name, amount: "0", verified: true }), nat, m.name, m.name);
   }
   const heldOnChain = (kk, addr) => {
-    const rows = kk === networkKey ? balances : ((evmChainState.get(kk) || {}).rows || []);
+    const st = evmChainState.get(kk);
+    const rows = kk === networkKey ? activeBalances() : (st && st.status === "ok" ? st.rows || [] : []);
     return rows.some(b => b.address && b.address.toLowerCase() === addr);
   };
   for (const k of Object.keys(NETWORKS)) {
@@ -4674,6 +4662,7 @@ async function cgTokensForChain(chainId) {
   return list;
 }
 function mergeEvmRows(customRows, scannedRows) {
+  if (balancesKey !== networkKey) return; // §167: never merge into another chain's rows
   const base = balances.filter(b => !b.custom && !b.scanned);
   const seen = new Set(base.map(b => (b.address || "").toLowerCase()));
   const extra = [];
@@ -4694,11 +4683,61 @@ function mergeEvmRows(customRows, scannedRows) {
  * balance read, plus the chain's ever-held/custom records via
  * the small known-token scan — never the full CoinGecko list
  * scan (that stays active-chain-only, as documented there). */
-/** On-device evidence that a chain may hold something: an
- *  ever-held or custom token record (the census's own test). */
+/** §167 chain evidence: every reason a chain must be read at
+ *  open and keep its page when its read fails — held/custom
+ *  token records, cache evidence (the stored snapshot once
+ *  held something there), a chain ever proven positive
+ *  (persisted), and in-flight milestone leg chains. The
+ *  milestone leg is the Polygon case: swap credits landed
+ *  USDC on a chain with no token record, and the old
+ *  held/custom-only test let Polygon vanish from All. */
+const PROVEN_EVM_EVIDENCE_KEY = "fluid_evm_evidence_v1";
+function loadProvenEvmEvidence(address) {
+  try {
+    const all = JSON.parse(localStorage.getItem(PROVEN_EVM_EVIDENCE_KEY) || "{}");
+    const list = all[String(address || "").toLowerCase()];
+    return new Set(Array.isArray(list) ? list.filter(k => NETWORKS[k]) : []);
+  } catch { return new Set(); }
+}
+function noteProvenEvmEvidence(k, rows) {
+  if (!wallet || !NETWORKS[k] || !chainRowsHavePositive(rows)) return;
+  // Positive addressed rows also persist as held-token
+  // identities (never amounts), so later opens quick-read
+  // them directly — a curated USDC credit becomes evidence.
+  try { saveHeldTokens(NETWORKS[k].chainId, rows.filter(b => b && b.address && Number(b.amount) > 0)); } catch { /* best effort */ }
+  if (provenEvmEvidence.has(k)) return;
+  provenEvmEvidence.add(k);
+  try {
+    const all = JSON.parse(localStorage.getItem(PROVEN_EVM_EVIDENCE_KEY) || "{}");
+    all[wallet.address.toLowerCase()] = [...provenEvmEvidence];
+    localStorage.setItem(PROVEN_EVM_EVIDENCE_KEY, JSON.stringify(all));
+  } catch { /* storage unavailable — session evidence still holds */ }
+}
+function inFlightEvmKeys() {
+  const out = new Set();
+  try {
+    for (const r of loadMilestoneRecords(localStorage)) {
+      if (!r || r.state === "done") continue;
+      for (const l of r.legs || [])
+        for (const ck of [l.fromChainKey, l.toChainKey])
+          if (ck && NETWORKS[ck]) out.add(ck);
+    }
+  } catch { /* records unreadable — no in-flight evidence */ }
+  return out;
+}
 function evmChainEvidence(k) {
-  try { return loadHeldTokens(NETWORKS[k].chainId).length > 0 || loadCustomTokens(NETWORKS[k].chainId).length > 0; }
-  catch { return false; }
+  if (!NETWORKS[k]) return false;
+  let held = false, custom = false;
+  try {
+    held = loadHeldTokens(NETWORKS[k].chainId).length > 0;
+    custom = loadCustomTokens(NETWORKS[k].chainId).length > 0;
+  } catch { /* records unreadable */ }
+  return evmEvidenceUnion({
+    held: held ? [k] : [], custom: custom ? [k] : [],
+    cachedPositive: cacheEvmEvidence.has(k) ? [k] : [],
+    inFlight: inFlightEvmKeys().has(k) ? [k] : [],
+    proven: provenEvmEvidence.has(k) ? [k] : [],
+  }).includes(k);
 }
 /** Price held EVM rows no list priced (§155, 2026-11-18):
  *  CoinGecko by-contract first — the same source whose chain
@@ -4768,13 +4807,13 @@ async function repriceUnpricedHeldRows() {
   const jobs = [];
   for (const [k, st] of evmChainState) {
     const net = NETWORKS[k];
-    if (!net || !st || !Array.isArray(st.rows)) continue;
+    if (!net || !st || st.status !== "ok" || !Array.isArray(st.rows)) continue;
     const rows = st.rows.filter(r => r && r.address && r.priceUsd == null && Number(r.amount) > 0);
     if (rows.length) jobs.push(priceHeldEvmRows(net.chainId, rows));
   }
   const net = NETWORKS[networkKey];
   if (net) {
-    const rows = balances.filter(r => r && r.address && r.priceUsd == null && Number(r.amount) > 0);
+    const rows = activeBalances().filter(r => r && r.address && r.priceUsd == null && Number(r.amount) > 0);
     if (rows.length) jobs.push(priceHeldEvmRows(net.chainId, rows));
   }
   if (!jobs.length) return;
@@ -4784,8 +4823,8 @@ async function repriceUnpricedHeldRows() {
 let heldRepriceLoop = null; // { wallet, rounds } while armed
 function unpricedHeldRowCount() {
   let n = 0;
-  for (const [, st] of evmChainState) if (st && Array.isArray(st.rows)) n += st.rows.filter(r => r && r.address && r.priceUsd == null && Number(r.amount) > 0).length;
-  if (NETWORKS[networkKey]) n += balances.filter(r => r && r.address && r.priceUsd == null && Number(r.amount) > 0).length;
+  for (const [, st] of evmChainState) if (st && st.status === "ok" && Array.isArray(st.rows)) n += st.rows.filter(r => r && r.address && r.priceUsd == null && Number(r.amount) > 0).length;
+  if (NETWORKS[networkKey]) n += activeBalances().filter(r => r && r.address && r.priceUsd == null && Number(r.amount) > 0).length;
   return n;
 }
 /* The re-price loop (§155 D1, completed in the follow-through
@@ -4820,7 +4859,7 @@ function scheduleHeldReprice() {
  *  amount-null rows: unknown, never silently absent. */
 async function readEvmChainRows(w, k) {
   const net = NETWORKS[k], chainId = net.chainId;
-  const base = await getBalances(w, k);
+  const base = await getBalances(w, k, { priority: 1 });
   const held = loadHeldTokens(chainId), custom = loadCustomTokens(chainId);
   const baseAddrs = new Set(base.map(b => String((b && b.address) || "").toLowerCase()).filter(Boolean));
   const knownByAddr = new Map();
@@ -4841,7 +4880,7 @@ async function readEvmChainRows(w, k) {
     try {
       // A known-token read is a paint-path read (§148): it rides
       // the balance attempt budget, never the 30 s scan default.
-      const scan = await scanEvmTokenBalances(k, w.address, known, { attemptTimeoutMs: BALANCE_READ_ATTEMPT_MS });
+      const scan = await scanEvmTokenBalances(k, w.address, known, { attemptTimeoutMs: BALANCE_READ_ATTEMPT_MS, priority: 1 });
       for (const [addrLower, raw] of scan.balances) {
         const t = knownByAddr.get(addrLower);
         if (!t) continue;
@@ -4887,7 +4926,9 @@ async function readEvmChainRows(w, k) {
   // is exactly the surface the impostor-USDG price came
   // through — every addressed row on the chain prices from
   // its own contract record or not at all.
-  await priceHeldEvmRows(chainId, [...base.filter(r => r && r.address), ...knownRows]);
+  // §167: pricing NEVER gates amount paint. Rows return as
+  // measured; the caller prices behind the paint and
+  // repaints values when prices land (fresh price or blank).
   return withRifSmartWalletRow(mergeEvmChainRows(base, extraRows), w, k);
 }
 /** The per-network discovery merge tail (2026-12-07): account-
@@ -4902,7 +4943,7 @@ async function readEvmChainRows(w, k) {
  *  and any failure is silent — discovery only adds, and what
  *  the balance read measured stands either way. */
 async function mergeEvmChainDiscovery(w, k, myRenderSeq) {
-  const stale = () => wallet !== w || renderSeq !== myRenderSeq;
+  const stale = () => wallet !== w; // §167: adoption by wallet + chain identity
   const net = NETWORKS[k], chainId = net.chainId;
   let disc;
   try { disc = await discoverEvmAccountHoldings(k, w.address); }
@@ -4987,9 +5028,119 @@ async function hydrateRifSmartWallet(w, myRenderSeq) {
  *  sheet's only option. A late-adopted base read re-runs this
  *  upsert with the flag cleared. */
 function upsertRifSwRow() {
-  if (networkKey !== "rootstock" || !rifSwLive || evmLoadFailed) return;
+  if (networkKey !== "rootstock" || !rifSwLive || evmLoadFailed || balancesKey !== "rootstock") return;
   balances = balances.filter(b => !b.rifSmartWallet);
   if (rifSwLive.status === "failed" || Number(rifSwLive.row.amount) > 0) balances.push(rifSwLive.row);
+}
+/** §167 background recovery: a failed active/evidence chain
+ *  retries on its own clock (8 s, 20 s, then 45 s) while the
+ *  wallet stays unlocked — automatic recovery when the
+ *  network improves, no user switch or refresh required.
+ *  Adoption is by wallet + chain identity, never render
+ *  sequence, so a fresh result is never discarded because
+ *  the user tapped something meanwhile. */
+const EVM_RETRY_DELAYS_MS = [8000, 20000, 45000];
+function scheduleEvmRetry(w, k) {
+  if (evmRetryTimers.has(k)) return;
+  const rec = { rounds: 0, timer: null };
+  evmRetryTimers.set(k, rec);
+  const tick = async () => {
+    if (wallet !== w) { evmRetryTimers.delete(k); return; }
+    const st = evmChainState.get(k);
+    const activeFailed = k === networkKey && evmLoadFailed;
+    if (!activeFailed && !(st && st.status === "failed")) { evmRetryTimers.delete(k); return; }
+    rec.rounds++;
+    if (k === networkKey) await settleActiveEvm(w, k, { retry: true });
+    else await readChainIntoState(w, k);
+    if (wallet !== w) { evmRetryTimers.delete(k); return; }
+    const st2 = evmChainState.get(k);
+    if ((k === networkKey && evmLoadFailed) || (st2 && st2.status === "failed")) {
+      rec.timer = setTimeout(tick, EVM_RETRY_DELAYS_MS[Math.min(rec.rounds, EVM_RETRY_DELAYS_MS.length - 1)]);
+    } else evmRetryTimers.delete(k);
+  };
+  rec.timer = setTimeout(tick, EVM_RETRY_DELAYS_MS[0]);
+}
+/** One evidence chain's read into session state (§167):
+ *  fresh rows paint chain-by-chain as they land; failure
+ *  settles couldn't-load with evidence/page/retry kept —
+ *  last-known amounts are never presented. Pricing runs
+ *  behind the paint. */
+async function readChainIntoState(w, k) {
+  const net = NETWORKS[k];
+  try {
+    const rows = await retryBalanceRead(() => readEvmChainRows(w, k));
+    if (wallet !== w) return false;
+    evmChainState.set(k, { status: "ok", rows, measuredAt: Date.now() });
+    evmChainOk.add(k);
+    noteProvenEvmEvidence(k, rows);
+    evmChainsPending.delete(k);
+    paintAssets();
+    mergeEvmChainDiscovery(w, k, renderSeq);
+    priceHeldEvmRows(net.chainId, rows.filter(r => r && r.address))
+      .then(changed => { if (changed && wallet === w) paintAssets(); }).catch(() => {});
+    return true;
+  } catch {
+    if (wallet !== w) return false;
+    evmChainState.set(k, evmChainRereadOutcome(evmChainState.get(k),
+      evmChainFailureRows(k, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))));
+    evmChainsPending.delete(k);
+    paintAssets();
+    scheduleEvmRetry(w, k);
+    return false;
+  }
+}
+/** The ACTIVE chain's settle (§167): fires first at top slot
+ *  priority, retries bounded, adopts by wallet + chain
+ *  identity. Session-fresh rows (measured this session
+ *  inside the window) stand without a re-read; anything
+ *  else is honest loading until the fresh read lands, then
+ *  fresh rows or couldn't-load with background recovery.
+ *  Another chain's rows can never occupy `balances`. */
+async function settleActiveEvm(w, key, opts = {}) {
+  const freshActive = balancesKey === key && !evmLoadFailed && balanceSessionFresh(balancesMeasuredAt);
+  if (freshActive && !renderForceFresh && !opts.retry) { markLiveOk("evm"); markLoaded("evm"); return; }
+  const st = evmChainState.get(key);
+  if (st && st.status === "ok" && balanceSessionFresh(st.measuredAt) && !renderForceFresh && !opts.retry) {
+    balances = st.rows; balancesKey = key; balancesMeasuredAt = st.measuredAt;
+    evmLoadFailed = false; markLiveOk("evm"); markLoaded("evm"); paintAssets();
+    return;
+  }
+  if (networkKey === key) {
+    balances = []; balancesKey = null; balancesMeasuredAt = 0;
+    evmLoadFailed = false;
+    famLoaded.delete("evm"); liveFams.delete("evm"); liveOkFams.delete("evm");
+    paintAssets();
+  }
+  let rows;
+  try {
+    rows = await retryBalanceRead(() => getBalances(w, key, { priority: 2 }));
+  } catch {
+    if (wallet !== w) return;
+    const net = NETWORKS[key];
+    evmChainState.set(key, evmChainRereadOutcome(evmChainState.get(key),
+      evmChainFailureRows(key, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))));
+    if (networkKey === key) {
+      evmLoadFailed = true; balances = []; balancesKey = null;
+      markLoaded("evm");
+    }
+    paintAssets();
+    scheduleEvmRetry(w, key);
+    return;
+  }
+  if (wallet !== w) return;
+  const measuredAt = Date.now();
+  evmChainState.set(key, { status: "ok", rows, measuredAt });
+  evmChainOk.add(key);
+  noteProvenEvmEvidence(key, rows);
+  if (networkKey === key) {
+    balances = rows; balancesKey = key; balancesMeasuredAt = measuredAt;
+    evmLoadFailed = false; markLiveOk("evm"); markLoaded("evm");
+    upsertRifSwRow();
+  }
+  paintAssets();
+  const net = NETWORKS[key];
+  priceHeldEvmRows(net.chainId, rows.filter(r => r && r.address))
+    .then(changed => { if (changed && wallet === w) paintAssets(); }).catch(() => {});
 }
 /** Work the pending set with bounded concurrency (2): the
  *  active network and the families keep priority for the 1–2 s
@@ -5003,33 +5154,14 @@ async function hydrateEvmChains(w, myRenderSeq) {
   scheduleHeldReprice();
   const keys = [...evmChainsPending];
   let next = 0;
-  const runOne = async (k) => {
-    const stale = () => wallet !== w || renderSeq !== myRenderSeq;
-    try {
-      // Slow-network discipline (2026-12-04): a chain's read
-      // retries with backoff before the chain may settle as
-      // failed — one timeout on a weak link is not a verdict.
-      const rows = await retryBalanceRead(() => readEvmChainRows(w, k));
-      if (stale()) return;
-      evmChainState.set(k, { status: "ok", rows });
-      evmChainOk.add(k);
-      // Discovery merge tail (2026-12-07): fired, never awaited —
-      // the chain's measured rows paint now; holdings no record
-      // names merge in behind them when discovery lands.
-      mergeEvmChainDiscovery(w, k, myRenderSeq);
-    } catch {
-      if (stale()) return;
-      const net = NETWORKS[k];
-      // §166: failed re-read keeps last-known positive rows
-      // (stale-marked) instead of dropping the chain from All.
-      evmChainState.set(k, evmChainRereadOutcome(evmChainState.get(k),
-        evmChainFailureRows(k, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))));
-    }
-    evmChainsPending.delete(k);
-    paintAssets();
-  };
-  const workers = Array.from({ length: Math.min(2, keys.length) }, async () => {
-    while (next < keys.length) { const k = keys[next++]; await runOne(k); }
+  // §167: evidence chains read at concurrency 3, priority 1
+  // (behind the active chain's priority 2, ahead of scans);
+  // each settles fresh or couldn't-load on its own and
+  // paints as it lands — no chain blocks another, and
+  // adoption is by wallet + chain identity, so a switch
+  // render never discards a measured result.
+  const workers = Array.from({ length: Math.min(3, keys.length) }, async () => {
+    while (next < keys.length) { const k = keys[next++]; await readChainIntoState(w, k); }
   });
   await Promise.all(workers);
   // §155 D1 follow-through: the chain reads have settled — give
@@ -5054,11 +5186,11 @@ async function hydrateEvmChains(w, myRenderSeq) {
       const k = probeKeys[pi++];
       try {
         const disc = await discoverEvmAccountHoldings(k, w.address, { skipLogs: true });
-        if (wallet !== w || renderSeq !== myRenderSeq) return;
+        if (wallet !== w) return;
         if (!disc.holdings.length) continue;
         saveHeldTokens(NETWORKS[k].chainId, disc.holdings);
         evmChainsPending.add(k);
-        await runOne(k);
+        await readChainIntoState(w, k);
       } catch { /* no evidence — a failed probe contradicts nothing */ }
     }
   });
@@ -5093,8 +5225,12 @@ async function hydrateEvmTokens() {
   // right now (same RPC), and merging custom rows at their fallback
   // "0" would dress the failure up as loaded balances. Wait for a
   // successful load — renderMain re-runs this after one.
-  if (evmLoadFailed) return;
+  if (evmLoadFailed || balancesKey !== networkKey) return;
   const myKey = networkKey, chainId = NETWORKS[networkKey].chainId;
+  // §167: a session-fresh scan already merged into these
+  // rows — switching back must not restart the census tail.
+  const scanPrev = evmScanCache.get(chainId);
+  if (!renderForceFresh && scanPrev && balanceSessionFresh(scanPrev.at) && balanceSessionFresh(balancesMeasuredAt)) return;
   const seq = ++evmHydrateSeq;
   const alive = () => seq === evmHydrateSeq && networkKey === myKey && !!wallet;
   // Known-token phase (balance-speed round, 2026-11-17): steps
@@ -5120,8 +5256,10 @@ async function hydrateEvmTokens() {
     customRows.push({ symbol: ct.symbol, name: ct.name, amount, address: ct.address, decimals: ct.decimals, custom: true, verified: false, priceUsd: null });
   }
   if (!alive()) return;
-  const prev = evmScanCache.get(chainId);
-  mergeEvmRows(customRows, (prev && prev.rows) || []);
+  // §167: no scan-cache row paint — amounts from an earlier
+  // scan are not fresh-measured; the quick read below
+  // re-measures known tokens immediately.
+  mergeEvmRows(customRows, []);
   // 2) QUICK READ (item E): curated + custom + ever-held tokens with
   // persisted metadata are read as one small Multicall round BEFORE
   // the full token list is fetched. This is the snapshot Ethuram
@@ -5887,15 +6025,18 @@ async function selectNetwork(key) {
     msg("netMsg", `Checking ${d.name}…`, true);
     if (!(await probeChain(d))) return msg("netMsg", "That network didn't answer correctly — not switching.");
   }
-  // §166: switching networks LANDS on that network and sticks —
-  // the view commits to the EVM page (never bounces back to
-  // All), and the chain being left keeps its last-known rows
-  // in the census so All never drops it.
-  if (chainRowsHavePositive(balances))
-    evmChainState.set(networkKey, { status: "cached", rows: balances });
+  // §166/§167: switching networks LANDS on that network and
+  // sticks — the view commits to that chain's page (never
+  // bounces back to All). The chain being left keeps its
+  // session state under its OWN key; `balances` empties so
+  // the previous chain's money can never paint or total
+  // under the new chain's name while its fresh read runs.
+  if (balancesKey === networkKey && famLoaded.has("evm") && !evmLoadFailed)
+    evmChainState.set(networkKey, { status: "ok", rows: balances, measuredAt: balancesMeasuredAt });
   networkKey = key; viewKey = "evm"; saveViewKey();
+  balances = []; balancesKey = null; balancesMeasuredAt = 0;
   try { localStorage.setItem("fluid_network_v1", key); } catch { /* best effort */ }
-  closeSheet(); renderMain();
+  closeSheet(); renderMain({ keepSeq: true });
   if (d) ensureStableTokens(key);
 }
 $("netBtn").onclick = () => {
@@ -5931,7 +6072,7 @@ $("netBtn").onclick = () => {
       const selAll = viewKey === "all";
       allSlot.innerHTML = `<button class="netitem${selAll ? " sel" : ""}" data-viewall="1"><span><svg class="ic ic-sm"><use href="#i-layers"/></svg> All networks</span><span class="vtotal">${total(heroTotal())}${selAll ? " " + check : ""}</span></button>`;
       allSlot.querySelector("[data-viewall]").onclick = () => {
-        viewKey = "all"; saveViewKey(); closeSheet(); renderMain();
+        viewKey = "all"; saveViewKey(); closeSheet(); renderMain({ keepSeq: true });
       };
     }
     if (!q) { host.innerHTML = ""; return; }
@@ -5941,7 +6082,7 @@ $("netBtn").onclick = () => {
       if (s.key === "all") continue;
       if (!String(s.name || "").toLowerCase().includes(q)) continue;
       const sel = scopeIndexForView(homeScopes) === homeScopes.indexOf(s);
-      html += `<button class="netitem${sel ? " sel" : ""}" data-jump="${esc(s.key)}"><span>${esc(s.name || s.key)}</span><span class="vtotal">${s.key === "evm" ? total(totals.evm) : total(totals[s.key])}${sel ? " " + check : ""}</span></button>`;
+      html += `<button class="netitem${sel ? " sel" : ""}" data-jump="${esc(s.key)}"><span>${esc(s.name || s.key)}</span><span class="vtotal">${total(totals[s.key])}${sel ? " " + check : ""}</span></button>`;
     }
     // EVM networks without a page: switch (the switch creates
     // the page). SECURITY (audit M3): discovered-chain names are
@@ -10426,10 +10567,14 @@ async function bridgeDoQuote() {
   bridgeBusy = true;
   msg("bridgeMsg", "Asking Satora for the exact quote…", true);
   try {
-    const idx = bridgeCreationIndex(localStorage);
-    const identity = satoraSwapClaimKey(wallet.mnemonic.phrase, idx);
-    const creation = await createLnArkadeSwap({ identity, sourceSats, targetArkadeAddress: session.address, extraFeesBps: 0 });
-    bumpBridgeCreationIndex(localStorage, idx);
+    // §168: reserve the identity index BEFORE creating (and
+    // retry fresh on a duplicate hash lock) — a lost response
+    // can never make a later creation reuse this index.
+    let identity = null;
+    const creation = await createSatoraWithFreshIndex(localStorage, (idx) => {
+      identity = satoraSwapClaimKey(wallet.mnemonic.phrase, idx);
+      return createLnArkadeSwap({ identity, sourceSats, targetArkadeAddress: session.address, extraFeesBps: 0 });
+    });
     const quote = composeBridgeQuote({ sourceSats, pair: bridgePair, legAQuoteSats: creation.legAFeeSats, offboardProgram: program, btcUsd: prices.BTC || 0 });
     if (!quote) throw new Error("After the quoted fees nothing would arrive — increase the amount.");
     bridgeQuote = { quote, quoteLegAFeeSats: creation.legAFeeSats, sourceSats, btcAddress };
@@ -10461,10 +10606,12 @@ async function bridgeCreateReal() {
   bridgeBusy = true;
   msg("bridgeMsg", "Creating the real swap…", true);
   try {
-    const idx = bridgeCreationIndex(localStorage);
-    const identity = satoraSwapClaimKey(wallet.mnemonic.phrase, idx);
-    const real = await createLnArkadeSwap({ identity, sourceSats, targetArkadeAddress: session.address, extraFeesBps: quote.fluidFeeBps });
-    bumpBridgeCreationIndex(localStorage, idx);
+    let idx = null, identity = null;
+    const real = await createSatoraWithFreshIndex(localStorage, (i) => {
+      idx = i;
+      identity = satoraSwapClaimKey(wallet.mnemonic.phrase, idx);
+      return createLnArkadeSwap({ identity, sourceSats, targetArkadeAddress: session.address, extraFeesBps: quote.fluidFeeBps });
+    });
     // Two-pass honesty: the real creation's deduction over the
     // fee-free quote creation must be exactly Fluid's quoted fee
     // (±1 sat of integer rounding) — anything else means the
@@ -12102,7 +12249,8 @@ $("actSwap").onclick = () => {
   const swapAmtPriceTried = new Set(); // `${netKey}:${addrLower}` — one fetch per pick per sheet
   function heldRowPriceUsd(netKey, t) {
     if (!t || !t.address || !NETWORKS[netKey]) return null;
-    const rows = netKey === networkKey ? balances : ((evmChainState.get(netKey) || {}).rows || []);
+    const st0 = evmChainState.get(netKey);
+    const rows = netKey === networkKey ? activeBalances() : (st0 && st0.status === "ok" ? st0.rows || [] : []);
     const b = rows.find(r => r.address && String(r.address).toLowerCase() === String(t.address).toLowerCase());
     return b ? evmRowPriceUsd(b, prices[NETWORKS[netKey].priceSym]) : null;
   }
@@ -12119,11 +12267,13 @@ $("actSwap").onclick = () => {
     if (NETWORKS[netKey]) {
       let rows;
       if (netKey === networkKey) {
-        if (evmLoadFailed) return null;
+        // §167: honest loading until this chain's fresh read
+        // lands — never another chain's or a stored balance.
+        if (evmLoadFailed || balancesKey !== netKey || !famLoaded.has("evm")) return null;
         rows = balances;
       } else {
         const st = evmChainState.get(netKey);
-        if (!st || st.status === "failed") return null;
+        if (!st || st.status !== "ok") return null;
         rows = st.rows || [];
       }
       const b = tok.native ? rows.find(r => !r.address)
@@ -16175,6 +16325,10 @@ renderNameSection();
 // Refresh with visible feedback (cosmetic, QA 2026-11-07): the row
 // shows its working state and a completion toast — never a tap that
 // looks like nothing happened.
+// §167: network recovery is automatic — when connectivity
+// returns, failed/loading scopes re-read without the user
+// switching or refreshing.
+try { window.addEventListener("online", () => { if (wallet) renderMain({ force: true }); }); } catch { /* no window events */ }
 $("refreshBtn").onclick = async () => {
   const btn = $("refreshBtn");
   if (btn.dataset.busy) return;
@@ -16183,7 +16337,7 @@ $("refreshBtn").onclick = async () => {
   const old = label ? label.textContent : "";
   if (label) label.innerHTML = `<span class="spinner"></span> Refreshing…`;
   try {
-    await renderMain();
+    await renderMain({ force: true });
     await new Promise(r => setTimeout(r, 900));
     // The old toast claimed success even when the EVM load had just
     // failed again — the refresh looked like it worked while nothing
