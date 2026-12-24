@@ -60,7 +60,7 @@ import {
   loadSbtcPegRecords, advanceSbtcPegRecords, sbtcPegHistoryLine, sbtcPegPhase, executeBitflowSwapRoute, bitflowDisclosureLines, STACKS_SWAP_NATIVE_TOKEN, stacksAmountToRaw,
   executeAlgoSwapRoute, algoDisclosureLines, ALGORAND_SWAP_TOKENS,
   formatDestGasLine, executeGasFallbackRoute, completeGasFallbackSwap, advanceGasFallbackRecords, loadGasFallbackRecords, gasFallbackHistoryLine, gasFallbackNeedsAction,
-  executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck, milestoneTouchesArkade, homeFinishingTitle, milestoneDuplicatePending,
+  executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck, milestoneTouchesArkade, homeFinishingTitle, milestoneDuplicatePending, raceDeadline, sheetBusyEscapeDue, milestoneDuplicateMessage, ARKADE_BOOT_TIMEOUT_MS, PENDING_ADVANCE_TIMEOUT_MS, EVM_SETTLE_WAIT_MS,
   createIntentJournalEntry, transitionIntentJournalEntry, loadIntentJournal, unfinishedIntentJournalEntries, reconcileIntentJournal, recordLeaseRefusal, intentJournalSentence,
   looksLikePoison, looksLikePoisonText, revokeApproval, revokeTronApproval, scanOnChainAllowances, LEGACY_ROUTER_DIAMOND,
   registerNetworks, fetchEvmChainSources, gateChains, probeChain, fetchStableTokens,
@@ -75,7 +75,7 @@ import {
   WALLETCONNECT_PROJECT_ID, walletConnectConfigured, parseWcUri, describeWcProposal, buildWcNamespaces, planWcNamespaces,
   decodeWcRequest, wcSessionSummary, wcRequestWithinGrant, signWcMessage, signWcTypedData, executeWcTransaction, estimateWcTxFee, evmNetworkKeyForChainId,
   sortHomeFamilies, sortHomeRows, splitHomeRows, countUnpricedHoldings, mergeCgFallbackPrices,
-  heldScopes, withJumpedScopes, flattenHeldRows, pendingGateScopes,
+  heldScopes, withJumpedScopes, flattenHeldRows, pendingGateScopes, pagerScrollIsProgrammatic, chainRowsHavePositive, evmChainRereadOutcome, PAGER_PROGRAMMATIC_MS,
   evmChainFailureRows, mergeEvmChainRows, sumEvmChainsUsd,
   BALANCE_READ_ATTEMPT_MS, SCAN_ATTEMPT_TIMEOUT_MS, SCAN_DEADLINE_MS,
   BALANCE_CACHE_KEY, packBalanceCache, unpackBalanceCache, dropLegacyBalanceCache,
@@ -210,6 +210,10 @@ const fmt = (n, d = 6) => formatDisplayAmount(n, d);
 const fmtFixed = (n, d = 6) => formatDisplayFixed(n, d);
 
 let wallet = null, networkKey = "bsc", balances = [], prices = {}, btcAddr = null, btcBal = 0, btcTrAddr = null, btcTrBal = 0, pendingSend = null;
+// §166: the selected EVM network persists across reloads, like
+// viewKey — switching to Arbitrum must stick, not reset to the
+// default chain (or bounce to All) on the next open.
+try { const nk = localStorage.getItem("fluid_network_v1"); if (nk && NETWORKS[nk]) networkKey = nk; } catch { /* storage unavailable */ }
 // Cross-chain sheet guard (2026-11-26 defect D): the settle
 // record of the CURRENT render's EVM read — which chain it is
 // reading for, and a promise that resolves the moment that
@@ -456,6 +460,7 @@ async function staleBuildCheck(noteEl, loadFailed = true) {
 // While a transaction broadcasts, the sheet is NOT dismissible: the X,
 // the scrim and closeSheet() all refuse until the send settles.
 let sheetBusy = false;
+let sheetBusySince = 0; // §165: when the current broadcast lock began (escape bound)
 let sheetGen = 0; // guards the animated close against a same-tick reopen
 // Set by lockWallet when it dismisses a sheet (audit P1-14): the
 // next unlock explains the closed sheet once, via toast.
@@ -480,7 +485,7 @@ addEventListener("popstate", () => {
   if (sheetHistSwallow) { sheetHistSwallow = false; return; }
   if (sheetHistArmed) { sheetHistArmed = false; closeSheet(); }
 });
-function openSheet(html) { fireSheetCloseHook(); sheetBusy = false; txProgressHide(); sheetGen++; const r = $("sheetRoot"); const wasOpen = !!(r && !r.classList.contains("hidden")); if (r) { r.removeAttribute("data-busy"); r.classList.remove("closing"); } $("sheetBody").innerHTML = html; show("sheetRoot"); armSheetHistory(); if (!wasOpen) focusSheetPrimary(); }
+function openSheet(html) { fireSheetCloseHook(); sheetBusy = false; sheetBusySince = 0; txProgressHide(); sheetGen++; const r = $("sheetRoot"); const wasOpen = !!(r && !r.classList.contains("hidden")); if (r) { r.removeAttribute("data-busy"); r.classList.remove("closing"); } $("sheetBody").innerHTML = html; show("sheetRoot"); armSheetHistory(); if (!wasOpen) focusSheetPrimary(); }
 /** P2-4: when a sheet opens, the cursor lands in its primary field —
  *  the field the sheet's markup marks data-autofocus (the recipient
  *  field on sends, the amount on Swap, the paste field on Lightning /
@@ -494,7 +499,12 @@ function focusSheetPrimary() {
   try { el.focus({ preventScroll: true }); } catch { try { el.focus(); } catch { /* field already gone — sheet replaced */ } }
 }
 function closeSheet(force = false) {
-  if (sheetBusy && !force) return;
+  // §165 non-locking: a young broadcast keeps its sheet; past
+  // the escape bound the user's close wins and the work
+  // continues in the background (its record/Activity entry
+  // carries the outcome) — a hung step can never trap him.
+  if (sheetBusy && !force && !sheetBusyEscapeDue(sheetBusySince)) return;
+  if (sheetBusy && !force) { sheetBusy = false; sheetBusySince = 0; try { toast("Still working in the background — check Activity before sending this again."); } catch { /* toast is a nicety */ } }
   txProgressHide();
   fireSheetCloseHook();
   disarmSheetHistory();
@@ -548,6 +558,7 @@ function setSendBusy(btn, on) {
   if (on) txProgressShow(); else txProgressHide();
   if (!btn) return;
   sheetBusy = !!on;
+  sheetBusySince = on ? (sheetBusySince || Date.now()) : 0;
   const root = $("sheetRoot"); if (root) { if (on) root.setAttribute("data-busy", "1"); else root.removeAttribute("data-busy"); }
   if (on) {
     if (btn.dataset.label == null) btn.dataset.label = btn.innerHTML;
@@ -1851,9 +1862,15 @@ function persistBalanceCache() {
     // travel in the evm slot above, never duplicated here.
     const evmChainsSnap = { ...(prev && prev.evmChains ? prev.evmChains : {}) };
     for (const [k, st] of evmChainState) {
-      if (k === networkKey) { delete evmChainsSnap[k]; continue; }
+      if (k === networkKey) continue;
       if (evmChainOk.has(k) && st && st.status === "ok") evmChainsSnap[k] = st.rows.filter(b => !b.rifSmartWallet);
     }
+    // §166: the ACTIVE chain's proven rows persist in the
+    // per-chain snapshot too — switching away must not erase
+    // the chain from the All census (it used to be deleted
+    // here, so a native-only holding like Arbitrum ETH dust
+    // vanished from All until a lucky re-read).
+    if (liveOkFams.has("evm")) evmChainsSnap[networkKey] = balances.filter(b => !b.scanned && !b.custom && !b.rifSmartWallet);
     for (const k of Object.keys(evmChainsSnap)) if (!NETWORKS[k]) delete evmChainsSnap[k];
     const cosmosRowsSnap = liveOkFams.has("cosmos") ? cosmosRows
       : (prev && prev.fams && Array.isArray(prev.fams.cosmos) ? prev.fams.cosmos : null);
@@ -1922,7 +1939,17 @@ async function renderMain() {
   // pending set BEFORE any family settle can paint — so the
   // header's "Updating…" covers the chain reads from the first
   // paint, not just from when they happen to land.
+  // §166: a chain that loaded this session must not vanish on
+  // the next render while its re-read runs or fails — carry its
+  // last-known rows across the reset (cache hydration may
+  // overwrite with its own snapshot; the live read then
+  // replaces or stale-marks them, never silently drops them).
+  const prevEvmChainState = evmChainState;
   evmChainState = new Map();
+  for (const [k, st] of prevEvmChainState) {
+    if (k !== networkKey && st && chainRowsHavePositive(st.rows))
+      evmChainState.set(k, { status: "cached", rows: st.rows });
+  }
   evmChainOk = new Set();
   evmChainsPending.clear();
   rifSwLive = null;
@@ -3000,7 +3027,8 @@ function familyHeldEvidence(famKey, rowsArr) {
     // (a native-only chain like Ethereum mainnet has none, and
     // its failed read rendered nowhere — build-6/7 walks).
     if (k === networkKey) return true;
-    return evmChainEvidence(k)
+    const st = evmChainState.get(k);
+    return evmChainEvidence(k) || chainRowsHavePositive(st && st.rows)
       || (k === "rootstock" && hasRifClaimEvidence());
   }
   return evidenceFams.has(famKey);
@@ -3064,7 +3092,12 @@ function familyAlertMap() {
     m.evm = "Token scan unavailable right now — showing known tokens.";
   // Per-network EVM reads (§147): a failed non-active chain gets
   // its own alert under its "evm:<key>" scope, like any family.
-  for (const [k, st] of evmChainState) if (st && st.status === "failed") m["evm:" + k] = `${NETWORKS[k].name} balances couldn't be loaded right now.`;
+  for (const [k, st] of evmChainState) {
+    if (st && st.status === "failed") m["evm:" + k] = `${NETWORKS[k].name} balances couldn't be loaded right now.`;
+    // §166: last-known rows kept after a failed re-read say so —
+    // stale is honest, vanishing is not.
+    else if (st && st.status === "stale") m["evm:" + k] = `${NETWORKS[k].name} couldn't refresh just now — showing your last known balances.`;
+  }
   if (famLoaded.has("cosmos") && cosmosRows.some(r => r.amount == null))
     m.cosmos = "Some Cosmos chains didn't answer just now — those balances couldn't load. Receiving still works on every chain.";
   return m;
@@ -3565,9 +3598,9 @@ function paintAssets() {
       // read, total from its rows — never the record-only
       // placeholder this loop used to hard-code.
       census.push({ key: "evm:" + k, name: NETWORKS[k].name,
-        held: (st.rows || []).some(b => Number(b && b.amount) > 0),
-        failed: st.status === "failed",
-        evidence: evmChainEvidence(k) || (k === "rootstock" && hasRifClaimEvidence()),
+        held: chainRowsHavePositive(st.rows),
+        failed: st.status === "failed" || st.status === "stale",
+        evidence: evmChainEvidence(k) || chainRowsHavePositive(st.rows) || (k === "rootstock" && hasRifClaimEvidence()),
         inFlight: inFlight.has("evm:" + k),
         totalUsd: evmTotals[k] != null ? evmTotals[k] : null });
     } else if (evidence || inFlight.has("evm:" + k)) census.push({ key: "evm:" + k, name: NETWORKS[k].name, held: evidence, failed: false, evidence: true, inFlight: inFlight.has("evm:" + k), totalUsd: null });
@@ -3651,6 +3684,13 @@ function paintAssets() {
         pagerEl.appendChild(sec);
       }
       pagerScrollRestore = keep;
+      // §166: restoring the chosen page is programmatic — its
+      // scroll events (and the rebuild's own scrollLeft reset)
+      // must never settle-commit "All networks" over the page
+      // the user selected. Restore synchronously, guard the
+      // settle window, and re-assert next frame.
+      pagerProgrammaticUntil = Date.now() + PAGER_PROGRAMMATIC_MS;
+      pagerGoTo(scopeIndexForView(homeScopes), true);
       requestAnimationFrame(() => pagerGoTo(scopeIndexForView(homeScopes), true));
     }
     const activeIdx = scopeIndexForView(scopes);
@@ -3702,6 +3742,7 @@ let homeScopes = [{ key: "all" }];
 let sessionJumpedScopes = new Set();
 let homeGroups = [];
 let pagerSig = "";
+let pagerProgrammaticUntil = 0; // §166: app-caused pager scrolls never commit a view
 let pagerScrollRestore = null;
 let homeSearchQuery = "";
 let tokenPageState = null; // { desc, rangeDays, returnTo }
@@ -3746,11 +3787,16 @@ function paintSwipeBar(activeIdx) {
   if (prev) prev.classList.toggle("dim", activeIdx <= 0);
   if (next) next.classList.toggle("dim", activeIdx >= homeScopes.length - 1);
 }
-function pagerGoTo(idx, instant = false) {
+function pagerGoTo(idx, instant = false, commitAfter = false) {
   const pagerEl = $("homePager"); if (!pagerEl) return;
   const w = pagerEl.clientWidth; if (!w) return;
   const clamped = Math.max(0, Math.min(homeScopes.length - 1, idx));
+  // §166: every app-caused scroll is programmatic; only a user
+  // swipe or an explicit commitAfter (the arrow buttons) may
+  // change the committed view.
+  pagerProgrammaticUntil = Date.now() + PAGER_PROGRAMMATIC_MS;
   pagerEl.scrollTo({ left: clamped * w, behavior: instant ? "auto" : "smooth" });
+  if (commitAfter) setTimeout(() => pagerCommit(clamped), 480);
 }
 /** Commit a settled pager page: the scope becomes the view (the
  * hero, the pill and every scoped surface follow viewKey), and a
@@ -3807,17 +3853,26 @@ function jumpToChainPage(key) {
   const pagerEl = $("homePager");
   if (pagerEl) {
     let settleTimer = null;
+    // §166: a real finger/pointer on the pager is user intent —
+    // it cancels the programmatic guard so the swipe commits.
+    for (const ev of ["touchstart", "pointerdown"]) pagerEl.addEventListener(ev, () => { pagerProgrammaticUntil = 0; }, { passive: true });
     pagerEl.addEventListener("scroll", () => {
       const w = pagerEl.clientWidth; if (!w) return;
       const idx = Math.round(pagerEl.scrollLeft / w);
       paintSwipeBar(Math.max(0, Math.min(homeScopes.length - 1, idx))); // the indicator follows the finger
       if (settleTimer) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => { if (idx !== scopeIndexForView(homeScopes)) pagerCommit(idx); }, 140);
+      // §166: rebuild/restore scrolls never commit — the
+      // selected network sticks until the USER swipes or taps.
+      if (pagerScrollIsProgrammatic(pagerProgrammaticUntil)) return;
+      settleTimer = setTimeout(() => {
+        if (pagerScrollIsProgrammatic(pagerProgrammaticUntil)) return;
+        if (idx !== scopeIndexForView(homeScopes)) pagerCommit(idx);
+      }, 140);
     }, { passive: true });
   }
   const prev = $("swPrev"), next = $("swNext");
-  if (prev) prev.onclick = () => { const w = $("homePager"); if (w && w.clientWidth) pagerGoTo(Math.round(w.scrollLeft / w.clientWidth) - 1); };
-  if (next) next.onclick = () => { const w = $("homePager"); if (w && w.clientWidth) pagerGoTo(Math.round(w.scrollLeft / w.clientWidth) + 1); };
+  if (prev) prev.onclick = () => { const w = $("homePager"); if (w && w.clientWidth) pagerGoTo(Math.round(w.scrollLeft / w.clientWidth) - 1, false, true); };
+  if (next) next.onclick = () => { const w = $("homePager"); if (w && w.clientWidth) pagerGoTo(Math.round(w.scrollLeft / w.clientWidth) + 1, false, true); };
 }
 
 /** Rendered-row references: a row's data-* value is a registry
@@ -3979,9 +4034,20 @@ function familyTokenDesc(key, b) {
  *  Bounded: the read itself races a 20 s timeout, so the
  *  settle record always resolves; the loop cap is a backstop. */
 async function awaitEvmSettled(key) {
+  // §165: bounded — the settle promise only resolves when a
+  // render reaches its EVM section; a render that died or
+  // hung before that left this wait (and the switching
+  // sheet) hanging forever. Past the bound the caller opens
+  // anyway: the sheet reads balances itself and shows the
+  // honest couldn't-load state if the chain never answered.
+  const deadline = Date.now() + EVM_SETTLE_WAIT_MS;
   for (let i = 0; i < 300; i++) {
     if (!wallet || networkKey !== key) return false;
-    if (evmSettleKey === key) { await evmSettlePromise; return !!wallet && networkKey === key; }
+    if (evmSettleKey === key) {
+      const settled = await raceDeadline(evmSettlePromise, Math.max(0, deadline - Date.now()), "settle-wait").then(() => true, () => false);
+      return settled && !!wallet && networkKey === key;
+    }
+    if (Date.now() >= deadline) return false;
     await new Promise(r => setTimeout(r, 100));
   }
   return false;
@@ -4012,7 +4078,10 @@ async function openAfterNetworkSwitch(key, open) {
   const gen = sheetGen;
   const ok = await awaitEvmSettled(key);
   txProgressHide();
-  if (!ok || sheetGen !== gen) return;
+  if (sheetGen !== gen) return; // the user closed/replaced the switching sheet — their close wins
+  if (!wallet || networkKey !== key) return;
+  // §165: a settle timeout opens the sheet anyway (ok=false)
+  // — Arbitrum hanging must never block the swap itself.
   open();
 }
 
@@ -4951,7 +5020,10 @@ async function hydrateEvmChains(w, myRenderSeq) {
     } catch {
       if (stale()) return;
       const net = NETWORKS[k];
-      evmChainState.set(k, { status: "failed", rows: evmChainFailureRows(k, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId)) });
+      // §166: failed re-read keeps last-known positive rows
+      // (stale-marked) instead of dropping the chain from All.
+      evmChainState.set(k, evmChainRereadOutcome(evmChainState.get(k),
+        evmChainFailureRows(k, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))));
     }
     evmChainsPending.delete(k);
     paintAssets();
@@ -5814,11 +5886,17 @@ async function selectNetwork(key) {
   if (d) {
     msg("netMsg", `Checking ${d.name}…`, true);
     if (!(await probeChain(d))) return msg("netMsg", "That network didn't answer correctly — not switching.");
-    networkKey = key; closeSheet(); renderMain();
-    ensureStableTokens(key);
-    return;
   }
-  networkKey = key; closeSheet(); renderMain();
+  // §166: switching networks LANDS on that network and sticks —
+  // the view commits to the EVM page (never bounces back to
+  // All), and the chain being left keeps its last-known rows
+  // in the census so All never drops it.
+  if (chainRowsHavePositive(balances))
+    evmChainState.set(networkKey, { status: "cached", rows: balances });
+  networkKey = key; viewKey = "evm"; saveViewKey();
+  try { localStorage.setItem("fluid_network_v1", key); } catch { /* best effort */ }
+  closeSheet(); renderMain();
+  if (d) ensureStableTokens(key);
 }
 $("netBtn").onclick = () => {
   // Search-first picker (home restructure, spec rev5 §10): the
@@ -10155,12 +10233,20 @@ function arkLoadChunk() {
 function arkEnsureSession() {
   if (arkSession) return Promise.resolve(arkSession);
   if (arkBootPromise) return arkBootPromise;
-  arkBootPromise = (async () => {
+  // §165: the Arkade boot is bounded. Wallet.create inside
+  // bootArkade has no deadline of its own; a hung boot used
+  // to hold the auto-driver (and any sheet awaiting it)
+  // forever. Past the bound the caller is freed with a plain
+  // reason and the next attempt boots fresh; a boot that
+  // lands late still sets the session for whoever asks next.
+  const boot = (async () => {
     const mod = await arkLoadChunk();
     const session = await mod.bootArkade({ phrase: wallet.mnemonic.phrase });
     arkSession = session;
     return session;
   })();
+  arkBootPromise = raceDeadline(boot, ARKADE_BOOT_TIMEOUT_MS,
+    "The Arkade wallet took too long to load — Fluid will keep trying in the background. Your money stays in your wallet; everything else in Fluid stays open.");
   arkBootPromise.catch(() => { arkBootPromise = null; });
   return arkBootPromise;
 }
@@ -13617,7 +13703,7 @@ $("actSwap").onclick = () => {
         // the legs' Arkade address — confirming the swap is
         // the user action that loads it.
         const dupPending = milestoneDuplicatePending(loadMilestoneRecords(localStorage), route.milestone?.legs || []);
-        if (dupPending) throw new Error(`This exact swap is already in progress (${pendingSwapStepText("milestone", dupPending) || "in progress"}) — Fluid will finish it by itself while the app is open. Sending it again would spend the same money twice, so nothing was sent.`);
+        if (dupPending) throw new Error(milestoneDuplicateMessage(pendingSwapStepText("milestone", dupPending)));
         if ((route.milestone?.legs || []).some(l => l.fromChainKey === "arkade" || l.toChainKey === "arkade")) {
           try { await arkEnsureSession(); } catch { /* the runner parks the Arkade leg with the reason */ }
         }
@@ -15077,8 +15163,8 @@ async function drivePendingSwaps() {
   pendingDriveBusy = true;
   let droveAny = false;
   try {
-    try { await advanceMilestoneRecords(localStorage, { arkadeClaimPayout: milestoneArkadeInjections().arkadeClaimPayout }); } catch { /* advancing never blocks driving */ }
-    try { await advanceGasFallbackRecords(localStorage); } catch { /* as above */ }
+    try { await raceDeadline(advanceMilestoneRecords(localStorage, { arkadeClaimPayout: milestoneArkadeInjections().arkadeClaimPayout }), PENDING_ADVANCE_TIMEOUT_MS, "advance-wait"); } catch { /* advancing never blocks driving (§165 bounded) */ }
+    try { await raceDeadline(advanceGasFallbackRecords(localStorage), PENDING_ADVANCE_TIMEOUT_MS, "advance-wait"); } catch { /* as above */ }
     // 1Click swaps (2026-11-14): poll-only — after the deposit
     // there is nothing to sign, so a pass just refreshes the
     // protocol statuses and mirrors them into Activity in
@@ -15245,6 +15331,14 @@ const homeMilestoneNotes = new Map();
  *  for a driver to sign). Called from renderMain, so reopen
  *  + unlock surfaces it; every paint also kicks the
  *  auto-driver. */
+try {
+  const dismissBtn = $("homeMilestoneDismiss");
+  if (dismissBtn) dismissBtn.onclick = () => {
+    try { sessionStorage.setItem("fluid_home_finishing_dismissed", "1"); } catch { /* hide for this paint regardless */ }
+    const card = $("homeMilestoneCard"); if (card) card.classList.add("hidden");
+    toast("Hidden for now — your swaps keep finishing in the background.");
+  };
+} catch { /* the card stays non-modal even without its dismiss wire */ }
 async function paintHomeMilestoneSwaps() {
   const card = $("homeMilestoneCard"); if (!card) return;
   if (!wallet) { card.classList.add("hidden"); return; }
@@ -15254,8 +15348,12 @@ async function paintHomeMilestoneSwaps() {
   // verification walk, 2026-11-14).
   if (homeMilestoneBusy) { card.classList.remove("hidden"); return; }
   const seq = ++homeMilestonePaintSeq;
-  try { await advanceMilestoneRecords(localStorage, { arkadeClaimPayout: milestoneArkadeInjections().arkadeClaimPayout }); } catch { /* surfacing never fails on the advancer */ }
-  try { await advanceGasFallbackRecords(localStorage); } catch { /* as above */ }
+  // §165: the card paints within a bound even when a credit
+  // read hangs — surfacing a pending swap must never hang
+  // the home screen behind it. The advance itself continues
+  // in the background; the driver re-checks on its pass.
+  try { await raceDeadline(advanceMilestoneRecords(localStorage, { arkadeClaimPayout: milestoneArkadeInjections().arkadeClaimPayout }), PENDING_ADVANCE_TIMEOUT_MS, "advance-wait"); } catch { /* surfacing never fails on the advancer */ }
+  try { await raceDeadline(advanceGasFallbackRecords(localStorage), PENDING_ADVANCE_TIMEOUT_MS, "advance-wait"); } catch { /* as above */ }
   if (seq !== homeMilestonePaintSeq || !wallet) return;
   const host = $("homeMilestoneList"); if (!host) return;
   const records = loadMilestoneRecords(localStorage).filter(r => r.state === "leg-due" || r.state === "awaiting-credit");
@@ -15267,6 +15365,12 @@ async function paintHomeMilestoneSwaps() {
   // there is nothing to sign — the protocol settles or refunds.
   const ocRecords = loadOneClickSwapRecords(localStorage).filter(r => !oneClickSwapPhase(r.status).terminal);
   if (!records.length && !gfRecords.length && !satRecords.length && !mayRecords.length && !ocRecords.length) { host.innerHTML = ""; card.classList.add("hidden"); kickPendingSwapDriver(); return; }
+  // §165: the finishing card is dismissible for the session
+  // and never modal — hiding it changes nothing about the
+  // swaps, which keep finishing in the background.
+  try {
+    if (sessionStorage.getItem("fluid_home_finishing_dismissed") === "1") { card.classList.add("hidden"); kickPendingSwapDriver(); return; }
+  } catch { /* session storage unavailable — the card simply shows */ }
   card.classList.remove("hidden");
   const totalFinishing = records.length + gfRecords.length + satRecords.length + mayRecords.length + ocRecords.length;
   const titleEl = $("homeMilestoneTitle");

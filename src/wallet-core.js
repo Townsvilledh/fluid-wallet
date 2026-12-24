@@ -29034,6 +29034,53 @@ export function milestoneDuplicatePending(records, legs) {
   }
   return null;
 }
+/** Non-locking law (2026-12-24, §165): a stuck or pending
+ *  composed swap must NEVER lock the wallet, navigation,
+ *  network switching, or unrelated swaps. The ONLY refusal a
+ *  pending record may cause is the identical-composition
+ *  duplicate above; every wait a pending record puts in
+ *  front of the user (Arkade boot, credit advance, network
+ *  settle, a busy sheet) is bounded by a deadline, after
+ *  which the user is free again and the record keeps
+ *  finishing in the background. raceDeadline is that bound:
+ *  it settles with the promise if it answers in time, and
+ *  rejects with the plain message if it does not — a late
+ *  settle of the underlying work is swallowed, never an
+ *  unhandled rejection, and never cancels the work itself
+ *  (a leg that lands late still lands; the advancer sees
+ *  it on its next pass). */
+export const ARKADE_BOOT_TIMEOUT_MS = 45000;
+export const PENDING_ADVANCE_TIMEOUT_MS = 20000;
+export const EVM_SETTLE_WAIT_MS = 25000;
+export const SHEET_BUSY_ESCAPE_MS = 60000;
+export function raceDeadline(promise, ms, message) {
+  const p = Promise.resolve(promise);
+  p.catch(() => {}); // a late rejection after the deadline is expected, never a crash
+  let timer = null;
+  return Promise.race([
+    p,
+    new Promise((_, reject) => {
+      // No unref: the deadline must fire even when nothing else
+      // keeps the loop alive (the §165 test's hung promise);
+      // .finally below clears it the moment work settles.
+      timer = setTimeout(() => reject(new Error(message || "That took too long — Fluid is still working on it in the background.")), ms);
+    }),
+  ]).finally(() => { if (timer) clearTimeout(timer); });
+}
+/** Whether a busy (broadcasting) sheet may be closed by the
+ *  user (§165): the sheet stays put while a broadcast is
+ *  young, but past the escape bound the user's close wins —
+ *  the work continues in the background and its record /
+ *  Activity entry carries the outcome. Pure. */
+export function sheetBusyEscapeDue(busySince, now = Date.now()) {
+  return Number(busySince) > 0 && now - Number(busySince) >= SHEET_BUSY_ESCAPE_MS;
+}
+/** The identical-composition refusal, with the way out
+ *  stated (§165): only THIS exact swap is refused; every
+ *  other swap, send and network stays open. Pure. */
+export function milestoneDuplicateMessage(stepText) {
+  return `This exact swap is already in progress (${stepText || "in progress"}) — Fluid will finish it by itself while the app is open. Sending it again would spend the same money twice, so nothing was sent. You can still make any other swap or send, on any network, right now.`;
+}
 /** One plain line per record for the swap sheet and the
  *  home pending-swap card. Fallback-clarity rule (incident
  *  I3, 2026-11-14): an incomplete composition NEVER reads
@@ -40640,6 +40687,33 @@ export function withJumpedScopes(earned, censusEntries, jumpedKeys) {
     have.add(e.key);
   }
   return out;
+}
+
+/* §166 (2026-12-24, owner's phone): the selected network must
+ * STICK and a loaded chain must not vanish. Two pure rules:
+ * (1) pager scroll events caused by the app's own page rebuild /
+ * restore are programmatic — they may move the indicator but
+ * must never COMMIT a view (the rebuild reset scrollLeft toward
+ * page 0 and the settle timer committed "All networks" over the
+ * Arbitrum page the user had just chosen). Only a genuine user
+ * swipe (or an explicit tap) commits. (2) A failed re-read of a
+ * chain that previously loaded positive rows keeps those
+ * last-known rows, marked stale — never a silent drop from the
+ * All census (Arbitrum loaded, then "went off", leaving only
+ * Polygon + BNB). A chain with no last-known positive rows
+ * keeps the honest couldn't-load failure shape. */
+export const PAGER_PROGRAMMATIC_MS = 900;
+export function pagerScrollIsProgrammatic(programmaticUntil, now = Date.now()) {
+  return Number(programmaticUntil) > 0 && now < Number(programmaticUntil);
+}
+export function chainRowsHavePositive(rows) {
+  return Array.isArray(rows) && rows.some(b => b && Number(b.amount) > 0);
+}
+export function evmChainRereadOutcome(prevState, failureRows) {
+  const prevRows = prevState && Array.isArray(prevState.rows) ? prevState.rows : null;
+  if (chainRowsHavePositive(prevRows))
+    return { status: "stale", rows: prevRows, stale: true };
+  return { status: "failed", rows: Array.isArray(failureRows) ? failureRows : [], stale: false };
 }
 
 export function heldScopes(entries) {

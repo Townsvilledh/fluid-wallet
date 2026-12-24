@@ -30,7 +30,7 @@ import { fetchPinnedAsset, LnAssetError, sha256Hex } from "../src/ln-download.js
 import { fetchTip as fetchLnTip, LN_ESPLORA_FALLBACKS } from "../src/lightning-node.js";
 import { MAYAN_SDK_VERSION, MAYAN_FORWARDER, MAYAN_REFERRER_SOLANA, MAYAN_REFERRER_EVM, MAYAN_SWAPS_STORAGE_KEY, mayanChainNameOf, mayanTokenOf, mayanSupportsPair, buildMayanQuoteBody, parseMayanQuote, getMayanSwapRoute, executeMayanSwapRoute, mayanSolanaSolOutlay, mayanSolanaFailureText, mayanReferrerFor, buildMayanEvmTxPayload, checkMayanEvmTxBounds, buildMayanSolanaInstructions, checkMayanSolanaSwapBounds, decodeMayanJupiterSwapArgs, mayanJupiterDestAccountIndex, computeMayanSwiftOrderHash, mayanProxyWrap, mayanProxyUnwrap, loadMayanSwapRecords, saveMayanSwapRecord, fetchMayanSwapStatus, mayanSwapPhase, mayanSwapHistoryLine, pollMayanSwapStatuses, formatMayanRefundNote, MAYAN_SUI_FAST_MCTP_STATE, MAYAN_SUI_USDC_CURRENCY_ID, MAYAN_SUI_CCTP_V2_TOKEN_PACKAGE, MAYAN_SUI_CCTP_V2_TOKEN_STATE, MAYAN_SUI_CCTP_V2_HANDLER_PACKAGE, MAYAN_SUI_CCTP_V2_HANDLER_STATE, MAYAN_SUI_CCTP_V2_CORE_STATE, MAYAN_SUI_USDC_TREASURY, MAYAN_SUI_DENY_LIST, mayanSuiUsdcCoinType, composeMayanSuiFastMctpTx, checkMayanSuiPtbSafety, MAYAN_SUI_SERVER_ROUTER_PACKAGE, MAYAN_SUI_SERVER_ROUTER_DATA_TYPE, MAYAN_SUI_SERVER_FEE_CONFIG_OBJECT, MAYAN_SUI_SERVER_TREASURY_OBJECT, MAYAN_SUI_SERVER_ROUTER_FIXED_U64, MAYAN_SUI_SERVER_CETUS_VENUES, MAYAN_SUI_SERVER_WRAPPER_VENUES, checkMayanSuiServerPtbSafety, composeMayanSuiServerSwapTx, fetchMayanSuiSwapSlice, mayanSuiOutCoinArgument, mayanFractionalAmount } from "../src/wallet-core.js";
 import { DEST_GAS_ENOUGH, destGasSpec, destGasPlanFromBalance, planDestGas, isDestNativeToken, destChainName, formatDestGasLine, relayTopupOriginRaw, mayanSupportsSuiGasDropPair, suiCoinTypeEq, GAS_FALLBACK_STORAGE_KEY, loadGasFallbackRecords, saveGasFallbackRecord, newGasFallbackRecord, gasFallbackLeg2AmountRaw, gasFallbackNeedsAction, gasFallbackHistoryLine, executeGasFallbackRoute, isNoQuoteSwapError, swapFloorProbeRungs, findSwapRouteFloor, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapFromTokenIsHubAsset, SWAP_FLOOR_PROBE_USD, milestoneShapes, milestoneLabelFor, searchMilestoneCompositions, MILESTONE_SWAPS_STORAGE_KEY, loadMilestoneRecords, saveMilestoneRecord, newMilestoneRecord, milestoneNeedsAction, milestoneHistoryLine, hubTokenForChain, milestoneAddressFor, swapAddressBookEntry, swapOwnAddressFor, familyRowsTotalUsd, ERC20_ABI, milestoneTwoCrossingShapes, milestoneAltAnchorFor, MILESTONE_TWO_CROSSING_MAX_LEG_QUOTES, MILESTONE_TWO_CROSSING_HUBS, executeMilestoneRoute, milestoneAnchoredShapes, MILESTONE_ANCHORED_MAX_LEG_QUOTES, MILESTONE_LEG_DOWN_THRESHOLD, milestoneLegVerification, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, familyRollupTotalUsd } from "../src/wallet-core.js";
-import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, milestoneTouchesArkade, milestoneDuplicatePending, milestoneStaleAwaitingVerdict, milestonePoolSiblingCount, homeFinishingTitle, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit, acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_TTL_MS, createIntentJournalEntry, loadIntentJournal, transitionIntentJournalEntry, claimIntentForSource, releaseIntentJournalLease, intentJournalSentence, unfinishedIntentJournalEntries, recordLeaseRefusal, reconcileIntentJournal, INTENT_JOURNAL_STORAGE_KEY } from "../src/wallet-core.js";
+import { swapDestinationDoors, ARKADE_SESSION_ADDRESS, LN_FIRST_RECEIVE_CHANNEL_SATS, applyLnFirstReceiveCost, arkadeOffboardSupportsPair, getArkadeOffboardRoute, executeArkadeOffboardRoute, resolveMilestoneArkadeAddresses, advanceMilestoneRecords, completeMilestoneSwap, milestoneTouchesArkade, milestoneDuplicatePending, milestoneStaleAwaitingVerdict, milestonePoolSiblingCount, homeFinishingTitle, raceDeadline, sheetBusyEscapeDue, milestoneDuplicateMessage, SHEET_BUSY_ESCAPE_MS, EVM_SETTLE_WAIT_MS, ARKADE_BOOT_TIMEOUT_MS, fetchArkadeOperatorProgram, resetArkadeOperatorProgramCache, getRelaySwapRoute, ARKADE_AUTO_EXIT_STORAGE_KEY, loadArkadeAutoExitRecords, saveArkadeAutoExitRecord, parseSatoraRouteLimitSats, arkadeAutoExitDustReason, arkadeAutoExitSentence, runArkadeAutoExit, acquireTabLease, heartbeatTabLease, releaseTabLease, tabLeaseStatus, tabLeaseSentence, TAB_LEASE_TTL_MS, createIntentJournalEntry, loadIntentJournal, transitionIntentJournalEntry, claimIntentForSource, releaseIntentJournalLease, intentJournalSentence, unfinishedIntentJournalEntries, recordLeaseRefusal, reconcileIntentJournal, INTENT_JOURNAL_STORAGE_KEY } from "../src/wallet-core.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { mnemonicToSeedSync, mnemonicToEntropy } from "@scure/bip39";
@@ -4191,9 +4191,9 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     appSrc.includes("function setBalanceAfter(")
     && (appSrc.match(/setBalanceAfter\(\$/g) || []).length >= 18
     && appSrc.includes("Balance after: "));
-  ok("ui-p0: broadcasting locks the sheet and failures land in a banner",
+  ok("ui-p0: broadcasting locks the sheet while young (§165 escape past the bound) and failures land in a banner",
     appSrc.includes("function setSendBusy(") && appSrc.includes('root.setAttribute("data-busy", "1")')
-    && appSrc.includes("function showSheetError(") && appSrc.includes("if (sheetBusy && !force) return;"));
+    && appSrc.includes("function showSheetError(") && appSrc.includes("if (sheetBusy && !force && !sheetBusyEscapeDue(sheetBusySince)) return;"));
   ok("ui-p0: history cap is the HISTORY_MAX constant at every write site",
     appSrc.includes("const HISTORY_MAX = 100")
     && !appSrc.includes("h.slice(0, 20)")
@@ -11955,9 +11955,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && (app.match(/openAfterNetworkSwitch\(netKey,/g) || []).length === 4 && app.includes('openAfterNetworkSwitch("rootstock",')
     && !app.includes("await selectNetwork(netKey); openEvmSendSheet") && !app.includes("await selectNetwork(netKey); pendingSwapFrom")
     && !app.includes('await selectNetwork("rootstock");'));
-  ok("defect D: the switch wait is visible — a switching sheet with the progress block, abandoned if the user closes it",
+  ok("defect D: the switch wait is visible — a switching sheet with the progress block, abandoned if the user closes it (§165: a settle timeout opens anyway, never hangs)",
     app.includes("Switching networks — loading this chain's balances first") && app.includes("txProgressSay(`Switching to ${NETWORKS[key].name}…`)")
-    && app.includes("if (!ok || sheetGen !== gen) return;"));
+    && app.includes("if (sheetGen !== gen) return;") && app.includes("a settle timeout opens the sheet anyway"));
   ok("WC tx sheet: a transaction request shows a live estimated-fee row filled from Fluid's own RPC estimate",
     app.includes('id="wcFeeVal"') && app.includes("estimateWcTxFee(decoded.networkKey, decoded.sign.tx, wallet.address)")
     && app.includes("couldn't estimate — the network sets the final fee when it sends")
@@ -23457,9 +23457,9 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     && !sl147("async function readEvmChainRows(", "async function hydrateEvmChains(").includes("cgTokensForChain"));
   ok("§147: a failed per-network read shapes its failure from the chain's held/custom records",
     sl147("async function hydrateEvmChains(").includes("evmChainFailureRows(k, loadHeldTokens(net.chainId), loadCustomTokens(net.chainId))"));
-  ok("§147: paintAssets builds one group per read chain and the census takes the chain's real state + total",
+  ok("§147: paintAssets builds one group per read chain and the census takes the chain's real state + total (§166: stale counts as failed-honest, rows kept)",
     app147.includes('grp("evm:" + k, "", [fi.html], fi.items);')
-    && app147.includes('failed: st.status === "failed",')
+    && app147.includes('failed: st.status === "failed" || st.status === "stale",')
     && app147.includes("totalUsd: evmTotals[k] != null ? evmTotals[k] : null"));
   ok("§147: heroTotal sums the per-network chains through core's rule",
     sl147("function heroTotal(").includes("sumEvmChainsUsd(evmChainsForTotal,"));
@@ -25118,9 +25118,9 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
       app157.includes("evidence: evidenceFams.has(key) || Number(cfg.bal) > 0")
       && app157.includes("evidence: evidenceFams.has(\"bitcoin\") || (Number(btcBal) + Number(btcTrBal)) > 0")
       && app157.includes("evidence: evidenceFams.has(r.key) || Number(r.amount) > 0"));
-    ok("§157: the census stamps evidence per scope (family scopes from the cache set, per-network EVM from its token records)",
+    ok("§157: the census stamps evidence per scope (family scopes from the cache set, per-network EVM from its token records; §166: last-known positive rows are evidence too)",
       app157.includes("evidence: groupKey === \"evm\" ? (evidenceFams.has(\"evm\") || evmChainEvidence(networkKey))")
-      && app157.includes("evidence: evmChainEvidence(k) || (k === \"rootstock\" && hasRifClaimEvidence())"));
+      && app157.includes("evidence: evmChainEvidence(k) || chainRowsHavePositive(st.rows) || (k === \"rootstock\" && hasRifClaimEvidence())"));
     ok("§157: Cosmos cache hydration records per-chain evidence keys, not only the family key",
       app157.includes("if (r && r.key && Number(r.amount) > 0) evidenceFams.add(r.key);"));
     ok("§157: the hero couldn't-load line is evidence-scoped in the All view (allViewUnloaded), scoped views untouched",
@@ -29976,5 +29976,118 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     && core164.includes("Stale Arkade-awaiting park (§164)"));
 }
 
+
+
+// ---------- §165 stuck composed swaps never lock the wallet (2026-12-24) ----------
+// Ethuram: Arbitrum hanging, two stuck WBTC->BTC records blocked
+// even an Arbitrum->Polygon swap, app took him back. The duplicate
+// guard was already narrow; the locks were unbounded waits (Arkade
+// boot, credit advance, network settle, busy sheet) and a
+// non-dismissible finishing card.
+{
+  const legs165 = [
+    { fromChainKey: "arbitrum", toChainKey: "polygon", fromTokenAddress: "0xWBTC", toTokenAddress: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", fromAmount: "10000", fromAddress: "0xE", toAddress: "0xE", fromSymbol: "WBTC", toSymbol: "USDC" },
+    { fromChainKey: "polygon", toChainKey: "arkade", fromTokenAddress: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", toTokenAddress: "btc", fromAmount: "4800000", fromAddress: "0xE", toAddress: "ark1x", fromSymbol: "USDC", toSymbol: "BTC" },
+    { fromChainKey: "arkade", toChainKey: "bitcoin", fromTokenAddress: "btc", toTokenAddress: "btc", fromAmount: "9000", fromAddress: "ark1x", toAddress: "bc1qdest", fromSymbol: "BTC", toSymbol: "BTC" },
+  ];
+  const stuck165 = [
+    { id: "s165a", state: "awaiting-credit", pendingLeg: 0, legs: legs165 },
+    { id: "s165b", state: "leg-due", currentLeg: 1, legs: legs165 },
+  ];
+  // His exact unrelated swap shape: Arbitrum -> Polygon for gas,
+  // a single leg, while both composed records sit pending.
+  const arbToPoly165 = [{ fromChainKey: "arbitrum", toChainKey: "polygon", fromTokenAddress: "0x0000000000000000000000000000000000000000", toTokenAddress: "0x0000000000000000000000000000000000001010", fromAmount: "20000000000000", fromAddress: "0xE", toAddress: "0xE", fromSymbol: "ETH", toSymbol: "POL" }];
+  ok("§165: unrelated Arbitrum->Polygon swap is NOT refused while two composed records are pending",
+    milestoneDuplicatePending(stuck165, arbToPoly165) === null);
+  ok("§165: a different-amount / different-pair composition is NOT refused either; only the identical one is",
+    milestoneDuplicatePending(stuck165, legs165.map((l, i) => i === 0 ? { ...l, fromAmount: "5000" } : l)) === null
+    && milestoneDuplicatePending(stuck165, legs165)?.id === "s165a");
+  ok("§165: duplicate refusal names the way out (every other swap/send/network stays open)",
+    /any other swap or send, on any network/.test(milestoneDuplicateMessage("step 2 of 3"))
+    && /step 2 of 3/.test(milestoneDuplicateMessage("step 2 of 3")));
+  ok("§165: raceDeadline settles fast work untouched and frees the caller from hung work",
+    (await raceDeadline(Promise.resolve(42), 1000, "hung")) === 42
+    && (await raceDeadline(new Promise(() => {}), 20, "hung-wait").then(() => "settled", (e) => e.message)) === "hung-wait"
+    && (await raceDeadline(Promise.reject(new Error("boom")), 1000, "hung").then(() => "settled", (e) => e.message)) === "boom");
+  ok("§165: busy-sheet escape is shut while young, open past the bound, shut when not busy",
+    sheetBusyEscapeDue(1000, 1000 + SHEET_BUSY_ESCAPE_MS - 1) === false
+    && sheetBusyEscapeDue(1000, 1000 + SHEET_BUSY_ESCAPE_MS) === true
+    && sheetBusyEscapeDue(0, Date.now()) === false);
+  ok("§165: every pending-record wait carries a finite bound",
+    [ARKADE_BOOT_TIMEOUT_MS, EVM_SETTLE_WAIT_MS, SHEET_BUSY_ESCAPE_MS].every((n) => Number.isFinite(n) && n > 0 && n <= 120000));
+  const app165 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const html165 = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  ok("§165 app: Arkade boot, credit advance and network settle are deadline-bounded; settle timeout opens the sheet anyway",
+    app165.includes("raceDeadline(boot, ARKADE_BOOT_TIMEOUT_MS")
+    && (app165.match(/raceDeadline\(advanceMilestoneRecords/g) || []).length >= 2
+    && app165.includes("raceDeadline(evmSettlePromise")
+    && app165.includes("a settle timeout opens the sheet anyway"));
+  ok("§165 app: busy sheet escapes past the bound; finishing card is dismissible and non-modal",
+    app165.includes("sheetBusyEscapeDue(sheetBusySince)")
+    && html165.includes('id="homeMilestoneDismiss"')
+    && app165.includes("fluid_home_finishing_dismissed")
+    && app165.includes("milestoneDuplicateMessage(pendingSwapStepText"));
+}
+
+// ---------- §166 selected network sticks; loaded chain never vanishes (2026-12-24) ----------
+// Ethuram: switching to Arbitrum carried him back to All; All
+// dropped Arbitrum (Polygon+BNB only); Arbitrum loaded then went
+// off repeatedly. Causes: pager rebuild scroll events settle-
+// committed All; failed re-reads replaced last-known rows and a
+// native-only chain had no evidence, so census+All dropped it;
+// the active chain was deleted from the per-chain cache snapshot.
+{
+  const { pagerScrollIsProgrammatic, chainRowsHavePositive, evmChainRereadOutcome, heldScopes: hs166, flattenHeldRows: fh166, PAGER_PROGRAMMATIC_MS } =
+    await import("../src/wallet-core.js");
+  ok("§166: programmatic pager scrolls are recognised inside the guard window only",
+    pagerScrollIsProgrammatic(10000, 10000 - 1) === true
+    && pagerScrollIsProgrammatic(10000, 10000) === false
+    && pagerScrollIsProgrammatic(0, 5000) === false
+    && PAGER_PROGRAMMATIC_MS > 0 && PAGER_PROGRAMMATIC_MS <= 2000);
+  const arbRows166 = [{ symbol: "ETH", amount: "0.000021838263978237", address: null }];
+  const stale166 = evmChainRereadOutcome({ status: "ok", rows: arbRows166 }, [{ symbol: "ETH", amount: null }]);
+  ok("§166: failed re-read keeps last-known positive rows, stale-marked (Arbitrum never silently drops)",
+    stale166.status === "stale" && stale166.stale === true && stale166.rows === arbRows166
+    && chainRowsHavePositive(arbRows166) === true
+    && chainRowsHavePositive([{ symbol: "ETH", amount: "0" }]) === false);
+  ok("§166: no last-known positive rows -> honest couldn't-load failure shape stands",
+    evmChainRereadOutcome({ status: "cached", rows: [{ symbol: "ETH", amount: "0" }] }, [{ symbol: "ETH", amount: null }]).status === "failed"
+    && evmChainRereadOutcome(null, [{ symbol: "ETH", amount: null }]).rows[0].amount === null);
+  // Multi-chain holder census fixture (AGENTS.md walk shape):
+  // Arbitrum stale + Polygon held + BNB held + Bitcoin held.
+  const census166 = [
+    { key: "evm:arbitrum", name: "Arbitrum", held: true, failed: true, evidence: true, inFlight: true, totalUsd: 0.07 },
+    { key: "evm:polygon", name: "Polygon", held: true, failed: false, evidence: true, inFlight: true, totalUsd: 9.55 },
+    { key: "evm:bsc", name: "BNB Chain", held: true, failed: false, evidence: true, inFlight: false, totalUsd: 1.2 },
+    { key: "bitcoin", name: "Bitcoin", held: true, failed: false, evidence: true, inFlight: true, totalUsd: 5 },
+  ];
+  ok("§166: All census keeps stale Arbitrum beside Polygon/BNB/Bitcoin (multi-chain holder)",
+    hs166(census166).map((x) => x.key).includes("evm:arbitrum")
+    && hs166(census166).length === 5);
+  ok("§166: All rows keep the stale Arbitrum ETH row beside Polygon USDC",
+    fh166([
+      { symbol: "ETH", amount: "0.000021838263978237", valueUsd: 0.07, evidence: true },
+      { symbol: "USDC", amount: "9.554872", valueUsd: 9.55, evidence: true },
+    ]).map((x) => x.symbol).join(",") === "USDC,ETH");
+  const app166 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  ok("§166 app: rebuild/restore scrolls never commit; user gesture clears the guard; arrows commit explicitly",
+    app166.includes("pagerScrollIsProgrammatic(pagerProgrammaticUntil)")
+    && app166.includes('for (const ev of ["touchstart", "pointerdown"])')
+    && app166.includes("pagerGoTo(Math.round(w.scrollLeft / w.clientWidth) - 1, false, true)")
+    && app166.includes("rebuild/restore scrolls never commit"));
+  ok("§166 app: network switch lands+sticks (view commit + persistence), leaving chain keeps census rows",
+    app166.includes('localStorage.setItem("fluid_network_v1", key)')
+    && app166.includes('localStorage.getItem("fluid_network_v1")')
+    && app166.includes("evmChainState.set(networkKey, { status: \"cached\", rows: balances })")
+    && app166.includes('networkKey = key; viewKey = "evm"; saveViewKey();'));
+  ok("§166 app: last-known rows survive render reset, failed re-read and cache persist",
+    app166.includes("const prevEvmChainState = evmChainState;")
+    && app166.includes("evmChainRereadOutcome(evmChainState.get(k)")
+    && app166.includes("evmChainsSnap[networkKey] = balances.filter")
+    && app166.includes("couldn't refresh just now — showing your last known balances"));
+  ok("§166: Arbitrum keeps >=4 RPC endpoints for failover racing",
+    (NETWORKS.arbitrum.rpcs || []).length >= 4
+    && NETWORKS.arbitrum.rpcs.includes("https://arb1.arbitrum.io/rpc"));
+}
 
 console.log(`\n${passed} checks passed`);
