@@ -9679,19 +9679,40 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
      "--brand-deep:#e85d04", "--on-brand:#1a1000", "--brand-tint:rgba(247,147,26,.12)",
      "--brand-line:rgba(247,147,26,.38)", "--sh-brand:0 8px 24px rgba(247,147,26,.28)",
      "--warn:#ffcf4d", "--good:#2fd08c", "--bad:#ff6b7a"].every(t => idxSrc.includes(t)));
-  ok("theme: gradient inventory is exactly the three spec recipes in index.html",
+  ok("theme: gradient inventory is exactly the spec + 2026-12-25 aurora-glass recipes in index.html",
     (() => { const g = [...idxSrc.matchAll(/(?:linear|radial)-gradient\([^;]*\)/g)].map(m => m[0]);
       const allowed = [
-        "--grad-brand:linear-gradient(180deg,#ffa726 0%,#f7931a 100%)",
-        ".btn:active{ transform:scale(.98); background:linear-gradient(180deg,#f7931a 0%,#e85d04 100%); }",
-        "--grad-drop:linear-gradient(160deg,#ffbe0b 0%,#f7931a 48%,#e85d04 100%)",
-        "--grad-hero-glow:radial-gradient(720px 420px at 50% -10%, rgba(247,147,26,.14), rgba(7,6,6,0) 62%)",
-        "background:linear-gradient(180deg,#262019,#171310)",
-        "linear-gradient(var(--surface-2),var(--surface-2)) padding-box, linear-gradient(135deg, var(--brand-line), rgba(247,147,26,.06)) border-box",
-        "background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.06) 50%,transparent 70%)",
-        "background:linear-gradient(180deg, rgba(14,13,12,0), var(--surface-1) 26%)",
-        "background:linear-gradient(180deg, rgba(14,13,12,0), var(--surface-1) 22%)"];
-      return g.length === 9 && g.every(x => allowed.some(a => a.includes(x))); })());
+        "linear-gradient(180deg,#ffa726 0%,#f7931a 100%)",
+        "linear-gradient(160deg,#ffbe0b 0%,#f7931a 48%,#e85d04 100%)",
+        "radial-gradient(720px 420px at 50% -10%, rgba(247,147,26,.14), rgba(7,6,6,0) 62%)",
+        "linear-gradient(180deg,#f7931a 0%,#e85d04 100%)",
+        "linear-gradient(var(--surface-2),var(--surface-2)) padding-box, linear-gradient(135deg, var(--brand-line), rgba(247,147,26,.06))",
+        "linear-gradient(180deg,#262019,#171310)",
+        "linear-gradient(100deg,transparent 30%,rgba(255,255,255,.06) 50%,transparent 70%)",
+        "linear-gradient(180deg, rgba(14,13,12,0), var(--surface-1) 26%)",
+        "linear-gradient(180deg, rgba(14,13,12,0), var(--surface-1) 22%)",
+        "radial-gradient(560px 380px at 16% 2%, rgba(247,147,26,.30), rgba(247,147,26,0) 62%),\n      radial-gradient(480px 340px at 90% 14%, rgba(255,190,11,.17), rgba(255,190,11,0) 60%),\n      radial-gradient(660px 470px at 50% 106%, rgba(232,93,4,.15), rgba(232,93,4,0) 62%),\n      radial-gradient(340px 260px at 78% 62%, rgba(247,147,26,.07), rgba(247,147,26,0) 65%)",
+        "radial-gradient(125% 92% at 50% 0%, rgba(0,0,0,0) 52%, rgba(0,0,0,.52) 100%)",
+        "linear-gradient(165deg, rgba(255,255,255,.06), rgba(255,255,255,0) 44%) padding-box,\n      linear-gradient(165deg, #1b1613, #100e0c 48%, #0c0a09) padding-box,\n      linear-gradient(150deg, rgba(255,190,11,.42), rgba(255,226,188,.10) 38%, rgba(232,93,4,.28) 78%, rgba(255,226,188,.07))",
+        "linear-gradient(165deg, rgba(255,255,255,.07), rgba(255,255,255,0) 44%) padding-box,\n      linear-gradient(165deg, rgba(27,22,19,.82), rgba(16,14,12,.86) 48%, rgba(12,10,9,.90)) padding-box,\n      linear-gradient(150deg, rgba(255,190,11,.48), rgba(255,226,188,.12) 38%, rgba(232,93,4,.32) 78%, rgba(255,226,188,.08))",
+        "linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,0) 30%) padding-box,\n      linear-gradient(180deg, #171310, #0e0d0c 55%) padding-box,\n      linear-gradient(160deg, rgba(255,190,11,.35), rgba(255,226,188,.08) 45%, rgba(232,93,4,.20))",
+        "linear-gradient(180deg, rgba(28,21,16,.78), rgba(8,6,5,.90))",
+        "linear-gradient(180deg, rgba(247,147,26,.26), rgba(247,147,26,.12))",
+        "linear-gradient(115deg, rgba(255,255,255,.38), rgba(255,255,255,0) 46%)",
+        "linear-gradient(100deg,#ffbe0b,#f7931a 34%,#ffd166 50%,#f7931a 66%,#e85d04)",
+        "linear-gradient(180deg,#ffb03a 0%,#f7931a 55%,#ef7d08 100%)",
+        "linear-gradient(105deg, rgba(255,255,255,0) 36%, rgba(255,255,255,.42) 50%, rgba(255,255,255,0) 64%)",
+        "linear-gradient(165deg, rgba(255,255,255,.055), rgba(255,255,255,.012) 55%), var(--surface-2)",
+        "linear-gradient(180deg, rgba(255,255,255,.032), rgba(0,0,0,.26)), var(--surface-input)",
+        "radial-gradient(50% 50% at 50% 50%, rgba(247,147,26,.20), rgba(247,147,26,0) 70%)",
+        "linear-gradient(180deg,#ffffff 8%,#ffe7cc 68%,#ffc98a 100%)",
+        "linear-gradient(rgba(30,24,19,.88),rgba(22,19,16,.88)) padding-box,\n      linear-gradient(135deg, rgba(255,190,11,.5), rgba(247,147,26,.08) 60%, rgba(232,93,4,.3))",
+        "radial-gradient(125% 125% at 30% 18%, #3d2e1f, #1d1712 56%, #120e0b)",
+        "linear-gradient(165deg, rgba(255,255,255,.06), rgba(255,255,255,.01) 55%), var(--surface-2)",
+        "linear-gradient(180deg, rgba(255,255,255,.04), rgba(0,0,0,.22)), var(--surface-2)",
+        "linear-gradient(90deg, rgba(247,147,26,.11), rgba(255,255,255,.02) 70%)",
+        "linear-gradient(140deg, rgba(255,255,255,.26), rgba(255,255,255,0) 46%)"];
+      return g.length === 30 && g.every(x => allowed.includes(x)); })());
   ok("theme: droplet sprite + success ring carry the orange ramp, check stays green",
     idxSrc.includes('<stop offset="0" stop-color="#ffbe0b"/><stop offset=".48" stop-color="#f7931a"/><stop offset="1" stop-color="#e85d04"/>')
     && appSrc.includes('<stop offset="0" stop-color="#ffbe0b"/><stop offset=".48" stop-color="#f7931a"/><stop offset="1" stop-color="#e85d04"/>')
