@@ -79,6 +79,14 @@ copyFileSync("public/_headers", "dist/_headers");
 // dead link looks like the wallet. Cloudflare Pages and GitHub
 // Pages both serve 404.html with a true 404 status.
 copyFileSync("public/404.html", "dist/404.html");
+// WalletConnect deep-link landing (2026-12-25, WalletGuide tester
+// failure): dApps/QR "Open" actions arrive at /wc?uri=<wc: URI>.
+// One source page published at both /wc.html (extensionless /wc on
+// Cloudflare/Netlify/GitHub Pages) and /wc/index.html (/wc/), each
+// handing the URI to the app as #wc= so pairing starts on unlock.
+copyFileSync("public/wc.html", "dist/wc.html");
+mkdirSync("dist/wc", { recursive: true });
+copyFileSync("public/wc.html", "dist/wc/index.html");
 // Agent manifest (agent kit, 2026-11-09): served at the root AND at the
 // well-known path — one source file, two published copies.
 mkdirSync("dist/.well-known", { recursive: true });

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Fluid — WalletConnect</title>
+<meta name="robots" content="noindex">
+<style>
+  body { font-family: system-ui, sans-serif; background: #070606; color: #f5f0e8; min-height: 100vh; margin: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; box-sizing: border-box; }
+  h1 { color: #f7931a; margin: 0 0 12px; }
+  a { color: #f7931a; }
+</style>
+<script>
+  // WalletConnect web-wallet deep link (WalletGuide tester route,
+  // 2026-12-25): dApps and QR "Open" actions land here as
+  // /wc?uri=<url-encoded wc: URI>. Hand the pairing URI to the app
+  // in the fragment (#wc=) — fragments are never sent to a server,
+  // and the app consumes it once the wallet is unlocked, opening
+  // the WalletConnect approval panel automatically. Without this
+  // page the static hosts served a 404 for /wc and the listing
+  // test failed.
+  (function () {
+    var root = /\/wc\/$/.test(location.pathname) ? "../" : "./";
+    var uri = "";
+    try { uri = new URLSearchParams(location.search).get("uri") || ""; } catch (e) { uri = ""; }
+    if (/^wc:[0-9a-fA-F]{64}@2\?/.test(uri)) {
+      location.replace(root + "#wc=" + encodeURIComponent(uri));
+    } else {
+      location.replace(root);
+    }
+  })();
+</script>
+</head>
+<body>
+<main>
+  <h1>Opening Fluid…</h1>
+  <p>Connecting you to the app that sent you here. If nothing happens, <a href="https://fluidwallet.dpdns.org/">open Fluid</a> and paste the WalletConnect code in More → WalletConnect.</p>
+</main>
+</body>
+</html>

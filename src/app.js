@@ -137,6 +137,22 @@ if (aliasHostWithVault && document.body) {
   bar.textContent = "Your wallet is stored on this address (" + location.hostname + "). Fluid's main address is " + FLUID_CANONICAL_HOST + " — a wallet stored here does not appear there, so do not create a second wallet there. To move, import this wallet's seed phrase at the main address.";
   document.body.prepend(bar);
 }
+// WalletConnect query deep link (2026-12-25, WalletGuide tester
+// route): some dApps/QR "Open" actions land on the app root as
+// /?uri=<wc: URI> instead of /wc?uri= or /#wc=. Rewrite a valid
+// pairing URI into the #wc= fragment immediately at boot — before
+// unlock — so the secret-bearing query leaves the address bar (and
+// history) at once and the existing fragment consumer fires the
+// moment the wallet unlocks. An invalid uri param is left alone.
+try {
+  const wcQueryUri = new URLSearchParams(location.search).get("uri");
+  if (wcQueryUri && parseWcUri(wcQueryUri) && !/^#wc=/.test(location.hash || "")) {
+    const rest = new URLSearchParams(location.search);
+    rest.delete("uri");
+    const qs = rest.toString();
+    history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + "#wc=" + encodeURIComponent(wcQueryUri));
+  }
+} catch { /* a malformed query never blocks the wallet */ }
 const NAME_CLAIM_KEY = "fluid_name_claim"; // the device-held signed name claim + its publish state
 const HISTORY_KEY = "fluid_history_v1";
 const BACKUP_STATE_KEY = "fluid_backup_state"; // "pending" | "confirmed" — the seed-backup quiz state (audit P1-1); wallet-scoped like fluid_name
@@ -11153,6 +11169,9 @@ async function wcRunScanner(gen, scanFailed) {
 }
 
 /** Deep-link pairing: fluidwallet.dpdns.org/#wc=<url-encoded wc: URI>
+ *  (also /wc?uri= via public/wc.html and /?uri= rewritten at boot —
+ *  the standard WalletConnect web-wallet routes dApps and QR "Open"
+ *  actions use; /wc used to 404 and failed the WalletGuide test)
  *  opens Fluid straight at the WalletConnect panel with the pairing
  *  already started — an agent holding the user's session (Lille
  *  first, Sign Where You Stand) hands over the link instead of

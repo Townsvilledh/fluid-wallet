@@ -11920,6 +11920,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // App/core wiring pins.
   const app = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   const core = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  const buildSrc = readFileSync(new URL("../scripts/build.mjs", import.meta.url), "utf8");
+  const wcLanding = readFileSync(new URL("../public/wc.html", import.meta.url), "utf8");
   ok("repair: sendFailed humanizes — the raw shortMessage passthrough is gone from it",
     app.includes("showSheetError(prefix + humanizeTxError(e))") && !app.includes("showSheetError(prefix + ((e && (e.shortMessage"));
   ok("repair: the EVM executors simulate before broadcasting (Relay; OpenOcean joined as the second call site in gap #5, 2026-11-15)",
@@ -11984,6 +11986,14 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && app.includes("if (!parseWcUri(uri)) return;") && app.includes("paintWcPanel(uri);") && app.includes("wcConnect();")
     && app.includes('window.addEventListener("hashchange", () => { consumeWcDeepLink(); })')
     && app.includes("if (wallet) consumeWcDeepLink();") && app.includes("function paintWcPanel(prefillUri)"));
+  ok("WC deep link routes: /wc?uri= landing page and /?uri= boot rewrite feed the #wc= consumer (WalletGuide tester 404 fix, 2026-12-25)",
+    app.includes('new URLSearchParams(location.search).get("uri")') && app.includes('rest.delete("uri")')
+    && app.includes('"#wc=" + encodeURIComponent(wcQueryUri)')
+    && buildSrc.includes('copyFileSync("public/wc.html", "dist/wc.html")')
+    && buildSrc.includes('copyFileSync("public/wc.html", "dist/wc/index.html")')
+    && wcLanding.includes('new URLSearchParams(location.search).get("uri")')
+    && wcLanding.includes('"#wc=" + encodeURIComponent(uri)')
+    && wcLanding.includes("/^wc:[0-9a-fA-F]{64}@2\\?/"));
   ok("WC QR scan: the panel leads with a Scan button, loads the qrscan chunk lazily, and the scan view carries video + cancel",
     app.includes('id="wcScanBtn"') && app.includes("Scan QR code") && app.includes('await import("./qrscan.chunk.js")')
     && app.includes('id="wcScanVideo"') && app.includes('id="wcScanCancel"') && app.includes('id="wcScanMsg"')
