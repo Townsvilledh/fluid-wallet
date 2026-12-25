@@ -393,5 +393,13 @@
     "sol": "99jY99kQNtFa9GQkHJEGf3cdKgi9MtAf7rb4gb4FEysN",
     "tron": "TNUbVtGxjGhoFZbwv5TvMorf2c7khmiXgf",
     "sui": "0xf440fd5378666fe1478479a27a90c84e82082ad333ff351aeac1f8177ebb11d5"
+  },
+  "marvwealth": {
+    "evm": "0x2ea3076EE0A02535257219534c4Dd98e3D6216f1",
+    "btc": "bc1q4zqt59dshy3zcqn90vz6aas229e0ua3z474frd",
+    "algo": "ZRYIQ2SO36JLXNJEXPHR2HN73ZI6ZQ45FFSXBQ6D7353CX7TLUQDYZT4QI",
+    "sol": "AQ9MB5xUpm2Yg6TRZLSGgBWc2ZwpN5ugSqAzZ2sFztPA",
+    "tron": "TEDoPLdF1Zq5tuaseWZ3VEwPHrft8vFMn6",
+    "sui": "0x5959e085a33cc555461958ac111af3675a8e1ba54f83b22f110cc0e5658d647a"
   }
 }
