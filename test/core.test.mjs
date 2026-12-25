@@ -9711,7 +9711,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
         "linear-gradient(165deg, rgba(255,255,255,.06), rgba(255,255,255,.01) 55%), var(--surface-2)",
         "linear-gradient(180deg, rgba(255,255,255,.04), rgba(0,0,0,.22)), var(--surface-2)",
         "linear-gradient(90deg, rgba(247,147,26,.11), rgba(255,255,255,.02) 70%)",
-        "linear-gradient(140deg, rgba(255,255,255,.26), rgba(255,255,255,0) 46%)"];
+        "linear-gradient(140deg, rgba(255,255,255,.14), rgba(255,255,255,0) 42%)"];
       return g.length === 30 && g.every(x => allowed.includes(x)); })());
   ok("theme: droplet sprite + success ring carry the orange ramp, check stays green",
     idxSrc.includes('<stop offset="0" stop-color="#ffbe0b"/><stop offset=".48" stop-color="#f7931a"/><stop offset="1" stop-color="#e85d04"/>')
