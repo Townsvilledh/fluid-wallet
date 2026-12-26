@@ -401,5 +401,13 @@
     "sol": "AQ9MB5xUpm2Yg6TRZLSGgBWc2ZwpN5ugSqAzZ2sFztPA",
     "tron": "TEDoPLdF1Zq5tuaseWZ3VEwPHrft8vFMn6",
     "sui": "0x5959e085a33cc555461958ac111af3675a8e1ba54f83b22f110cc0e5658d647a"
+  },
+  "drywalk261226a": {
+    "evm": "0x8c138AB287d450a34986AC2077510A327f03C8a1",
+    "btc": "bc1q5lwd5592ee3hchwl86nsmzpydas9pv4fz6demh",
+    "algo": "XIQQSBZVVX4LFYCT65X7VOPAXZ3WJ3MLUXXTPWPCQJOD45F5QGPIDJN46M",
+    "sol": "9MACH7gdcBqRj3GUi9wofKGi8RWhEkAxgNar1k1YWprm",
+    "tron": "TNjs1hh87vY5WPfMCu45Fq5hLoYpBLP7uw",
+    "sui": "0x909c86d1fbd3acea92a7e62b31d3df109f066f3833fb2a9893538462fa11a9f6"
   }
 }
