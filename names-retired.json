@@ -803,6 +803,42 @@
     "proctest99383d": {
       "at": "2026-12-17",
       "reason": "Processor test name created 2026-12-16 at the owner's order to verify the name-claims processor and new-user notification end to end (claim landed live, notification confirmed, then deleted at owner's order 2026-12-17). Throwaway test wallet; retired so it can never resolve again."
+    },
+    "drywalk261226a": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
+    },
+    "lntip1208a": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
+    },
+    "walk1209zz7": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
+    },
+    "walk748169": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
+    },
+    "walk889928": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
+    },
+    "walk892912": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
+    },
+    "tester4821": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
+    },
+    "testnetstriker": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
+    },
+    "ageybinwkkfrpjelxewp": {
+      "at": "2026-12-27",
+      "reason": "Test/QA name removed completely at the owner's order (2026-12-27: remove all test names). Retired by the registry operator so the claims processor strips it on every run and refuses any future claim for it."
     }
   }
 }

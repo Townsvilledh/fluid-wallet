@@ -208,23 +208,6 @@
     "tron": "TN5gA6cKeaTDSZ6iuwcmxwC5x9n76GTVTW",
     "sui": "0x473494964d83c719d6dcd4d82451ee6a9f670969c6f571164023de5b688e46c1"
   },
-  "testnetstriker": {
-    "evm": "0xDC5756d86ce66450780d760228dB74d8AdaD8F74",
-    "btc": "bc1qk3lp2qtkjdd5v2alytqp33turhjlahmhz8m4wq",
-    "ln": "testnetstriker@fluidwallet.dpdns.org",
-    "algo": "4RAZWBJ4VJBY4RB73D7HDZ7SVRUQ2G2IROCO2QV6XWTMOH24434EB5EIWA",
-    "sol": "49y5EtKE7aojVjraf6QCLJxNmG1bqXhJ2zoWETvfo82k",
-    "tron": "TW4GHhTtmpaQWdy1MSMzQeYF4hWxcLXoq1",
-    "sui": "0x11a613f376c89457794d3961e4caefed90ca31be9e0873b1a479c1639392a5cc"
-  },
-  "ageybinwkkfrpjelxewp": {
-    "evm": "0x73CeD73e272CD09742AeDaF00B82E6ab4dA7ad59",
-    "btc": "bc1q2ecg8kmwfs8m6uq26yvdh62r9rzmulyjnjmltx",
-    "algo": "CQGESEG4IRMVEIFRGLY5FZ5EEQXN2ZJKLQQYPVTU4BG6S23QZ7GND5JTZA",
-    "sol": "J8wf2TnYBEXr3STnFWnVnz8K9cKsERA7GNzqPZvQ5NVD",
-    "tron": "TLXYVfo5FPbg7Gdg4ZCqcxenud8RrXSxwC",
-    "sui": "0x55a2bccf71069c0f9968e01f12166d926345636635f695e8cd66caa950d42eb2"
-  },
   "thatguy01": {
     "evm": "0x6F17a2dc619716BbE672FD043dCA22D6A9156631",
     "btc": "bc1qwgq82pvmkzvfpmd29uk5k02axwxura54ck052e",
@@ -257,14 +240,6 @@
     "tron": "TSHoVJe86VUL3JaSKkE55fjSJ3NWSsEb8n",
     "sui": "0xc998006a938d82b052bbdaa65b4ebe374a0152b58ba24cb795c3473fae685d07"
   },
-  "tester4821": {
-    "evm": "0xEDc75A432522f45dD644bdd78Eb6dC8Ba118130B",
-    "btc": "bc1q37qgsthrwrs64uvg3x9r74mcyj8nk9rshypvyx",
-    "algo": "YF7PB6LHMXVA4LUR45C77B3HEZT7GACKVIY2FDOHZ2ZG2JL2XY65MONRGE",
-    "sol": "Hd3gPBuupwdG4a8S2msWxjSPDkHuxmrApVia2pHtJQYo",
-    "tron": "TXeTxnPZhdMc4AEP7ToWcRLdD7tMiHgQXX",
-    "sui": "0x75b4e7351274399acfc60918b206886c1ecab04a9e87a53c494100d0959e9645"
-  },
   "harkinzcopy4u": {
     "evm": "0xCEE4cCC97F68158450DB53B2e68263eFF0a77F1a",
     "btc": "bc1qkaz0zn666rq8r628qtrs5k3k46vkmhnm29a9y9",
@@ -272,14 +247,6 @@
     "sol": "BTJbfApJSG5rZ2J8kFVh5hGQAEs3DWPGcR4c8pPip8an",
     "tron": "TUqAHsie1PKEcQLFgeqPx68U8ToeYWo6Lx",
     "sui": "0xb480a31f027f37f1022393c5ac442037cb40e3f5d718a03852ac160ed2502c77"
-  },
-  "lntip1208a": {
-    "evm": "0x3161C43c3273d0d69aB6930B82F6E11489e74578",
-    "btc": "bc1qarwuq0kh9gjh4ftuftrxp92cvyzdpzavznuue8",
-    "algo": "ZYJRPWG7IKVOTCA4K6TZICJVYTCTMLG6S5WHTKXMHVVIOMY4K3E2FEAWUY",
-    "sol": "C4aRi7cdXrVNVqUe1Jehgji3UyMBgQywhxG7mb4cWsFz",
-    "tron": "TEUKEPzWdE1RiKffKRFPSnuKcmR7SJVsxG",
-    "sui": "0x634d99c9a43efa424239ce014a0db9bcba5014ad22bb4d085d586e690d0689a2"
   },
   "sirdeeeagle": {
     "evm": "0xc28CC64B48a0DCDc09e2f79c2D5734C597406348",
@@ -305,14 +272,6 @@
     "sol": "8T63bC58eS79b38s4iEavf56uUUAwfEHKAzecycpmLNV",
     "tron": "TPu1xjSvncZ1ATeMRunzyKaw1R36G1iGbp",
     "sui": "0x4de19fd2f4c47677bc20a7e4364487a3a6bd98473f0358fad7b434c25947e0a3"
-  },
-  "walk1209zz7": {
-    "evm": "0xcce466EEEEAe2d2b1bcbe5F30CA4f86559c0F020",
-    "btc": "bc1qyd7rp2j0j382nkjf9k4am497a3dtz03kwey48h",
-    "algo": "VT4JNZTEAWJZ7X5SESR5PNHQOSD7O6OWH3OUOZ5CRY3QMISDKIMYS37Y2E",
-    "sol": "7QDYAYxZnHEAkzfe5SohottczUrGxrhNH5Pwhmn22CCY",
-    "tron": "TUeaTr6oGRP6TgMKRt1u5KUstZ7Ve7qmm5",
-    "sui": "0xcb64b4c5c8fb3678843e0ec6219f5892368392e2a9f6909438093547373d7bf5"
   },
   "annpavel": {
     "evm": "0xAE25FA62c9308c3Ea64f771d18c651969Ee16AC4",
@@ -354,30 +313,6 @@
     "tron": "TGba7hrXvefLrnvTqpSdsHLrrwS4yxbJkC",
     "sui": "0x2279441efc6a2435b602f4ebef181ff91004e91fe62753e112cef755d66e0e82"
   },
-  "walk889928": {
-    "evm": "0xEE37893DC795C3cB27424e70f6bb3a4563414472",
-    "btc": "bc1q3hclwdx3w6yt96x9ztyu3345swfww7vm0zh0ra",
-    "algo": "QNYQFDBINEQGNWXODKRVHZK6WV5IJJUVLTCWPHQH4YN4BMK7CZ5AE646T4",
-    "sol": "5t1xRX1N9H6kb4DXp6pdgwNqfYizGkWzyMqW8aW7jRdL",
-    "tron": "TXgnMRvFrF1vfNigGTmpb7H4o2wWsrweYB",
-    "sui": "0x62992a6d1f80557ac7c99f6eaa4c8b5af868e2c08fd3d593178edfd72bf134b1"
-  },
-  "walk892912": {
-    "evm": "0xC8Ce82C5f2Dc4c8b7c620B72A923574634e61124",
-    "btc": "bc1qe2z3rv2mpc5e3yxwkuwq4w0e78qrzuvpjwjsh2",
-    "algo": "3OSBTB5HFL2VCRNM2DD25BA2N3PLRNXIGLTUXSWHUI3BWIEKITPMNC7O4A",
-    "sol": "9Ho7bSBGNDzjy94GtnGREtVHZvaTsqpR5ZmNH92Ek3tY",
-    "tron": "TUGyY3p7kLXuhPuQE8nQUikjDa1LK7CUF2",
-    "sui": "0x8b4e7eff5f98b3afaa12d66233c90c5f9d4da0b9194c9c1d8a1d9e5f13ca11ae"
-  },
-  "walk748169": {
-    "evm": "0x6AF7d105d210ED91479b2F16F3eEda3789a09af0",
-    "btc": "bc1qqzf5rthujm4l58k6p6t0pwvecdt9pzlhdduc4m",
-    "algo": "PGOH3POMTHRO2PPPADYNDFBZC5UMZ6TIYMXQEKZQTHULHO3ONYS6NZMWRQ",
-    "sol": "BNBsExzME4JYHvKerjUNjwYCEPVMVNHPRmjp4rMoZmta",
-    "tron": "TKioVz5foAKdtdB5pEfheiKSPy3G4PoZzX",
-    "sui": "0x75eb4e527d4953fe3daabea48be7d45178835c6a81fa22a3a6c89eb312fe7d38"
-  },
   "ramyy": {
     "evm": "0xA2CACEFa27e48a95deF7C4Cb95Ffd5D30C4D380d",
     "btc": "bc1q9s83hgcvrx2r0vmm58av8y943hhcc0larkw3d7",
@@ -393,5 +328,21 @@
     "sol": "99jY99kQNtFa9GQkHJEGf3cdKgi9MtAf7rb4gb4FEysN",
     "tron": "TNUbVtGxjGhoFZbwv5TvMorf2c7khmiXgf",
     "sui": "0xf440fd5378666fe1478479a27a90c84e82082ad333ff351aeac1f8177ebb11d5"
+  },
+  "marvwealth": {
+    "evm": "0x2ea3076EE0A02535257219534c4Dd98e3D6216f1",
+    "btc": "bc1q4zqt59dshy3zcqn90vz6aas229e0ua3z474frd",
+    "algo": "ZRYIQ2SO36JLXNJEXPHR2HN73ZI6ZQ45FFSXBQ6D7353CX7TLUQDYZT4QI",
+    "sol": "AQ9MB5xUpm2Yg6TRZLSGgBWc2ZwpN5ugSqAzZ2sFztPA",
+    "tron": "TEDoPLdF1Zq5tuaseWZ3VEwPHrft8vFMn6",
+    "sui": "0x5959e085a33cc555461958ac111af3675a8e1ba54f83b22f110cc0e5658d647a"
+  },
+  "operationtri": {
+    "evm": "0x85c8f7000b94cE7d8cf26DC178eE432cA8b69B59",
+    "btc": "bc1qn0s0mjm3pr9enqc5fn349q9lkf67zy43k6e4mj",
+    "algo": "ENBKOSRM5O6U4DMBCMIKGVQVJTT7TKZHNTYWW6SXQYDKOC5XDVOJDRZ3VI",
+    "sol": "ERCNn9jvV4fRBu1XUkaM3jKc9XHr11xJkvbSRPM2rp7i",
+    "tron": "TNAbcrXEAsrQXT4GdKE4AoDxY3D4JT4yTg",
+    "sui": "0x3afa4233fca20649a0b7662ceb5eac6958e0d8ba64ea39b47c0b763e66026a05"
   }
 }
