@@ -10011,7 +10011,7 @@ export async function fetchRampCapabilities(fetchImpl) {
   const f = fetchImpl || (typeof fetch !== "undefined" ? fetch : null);
   if (!f) { rampDiscovery = { state: "unavailable", at: Date.now(), source: null }; return false; }
   try {
-    const r = await f(RAMP_CAPABILITIES_URL, { signal: AbortSignal.timeout(4000) });
+    const r = await f(RAMP_CAPABILITIES_URL, { signal: AbortSignal.timeout(10000) });
     if (!r || !r.ok) throw new Error("http");
     const ok = applyRampCapabilities(await r.json());
     if (!ok) rampDiscovery = { state: "unavailable", at: Date.now(), source: null };
