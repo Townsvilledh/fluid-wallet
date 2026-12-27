@@ -344,5 +344,13 @@
     "sol": "ERCNn9jvV4fRBu1XUkaM3jKc9XHr11xJkvbSRPM2rp7i",
     "tron": "TNAbcrXEAsrQXT4GdKE4AoDxY3D4JT4yTg",
     "sui": "0x3afa4233fca20649a0b7662ceb5eac6958e0d8ba64ea39b47c0b763e66026a05"
+  },
+  "realtrizmalli": {
+    "evm": "0xB4e08448906B00baf372de45361e639589fD02bC",
+    "btc": "bc1qq5jv54l6g65dcrmy2drqgjk6pa595ususrvrg9",
+    "algo": "SRJBHECJI6AQKAPZEZ3WQIGBJYXDOU5PULAWBG5VBXDACLVMUXW4T3ZHTA",
+    "sol": "7T2eXXnGBLeeXtc2kQXEcE2NRE7Kh741GtK3wJbKTFez",
+    "tron": "TSTbbHTMNvUxGeycDXk6x8kd5QQNxpu2nu",
+    "sui": "0xb20ce61a9cf1c937931333a353b7944fd9de740f9e57db0dedd631f731d27236"
   }
 }
