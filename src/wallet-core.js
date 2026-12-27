@@ -9915,7 +9915,7 @@ export const RAMP_PROVIDER_SUPPORT = {
   Linq: {
     countries: ["NG"],
     networks: {
-      buy: { stellar: ["XLM", "USDC"] },
+      buy: { stellar: ["XLM", "USDC"], base: ["USDC"] },
       sell: {
         sui: ["USDC", "USDSUI"],
         stellar: ["USDC", "XLM"],
@@ -9929,13 +9929,103 @@ export const RAMP_PROVIDER_SUPPORT = {
     },
   },
 };
+
+/* DYNAMIC PROVIDER DISCOVERY (owner law 2026-12-27): Fluid
+ * supports whatever network a provider supports, automatically
+ * when they support it — no manual per-network app release.
+ * Linq exposes NO supported-coins/chains endpoint (probed live
+ * 2026-12-27: /b2b/coins, /chains, /networks, /supported,
+ * /capabilities, /assets, docs/openapi all 404; only rates are
+ * public). Discovery therefore reads Fluid's Worker
+ * (/ramp/capabilities), which holds the provider capability
+ * table server-side and probes the provider live; updating a
+ * provider's networks is a Worker config change, and every
+ * installed Fluid picks it up on next sheet open. The bundled
+ * table above is the last-known fallback only: if discovery
+ * fails the sheet labels the list as not refreshed, never
+ * stale-as-live. Cells carry claimed vs payout-proven: a
+ * provider-claimed cell (e.g. Linq Base buy, claimed
+ * 2026-12-27, funded proof pending) appears automatically but
+ * is labelled new/provider-confirmed, never promised settled
+ * — the false-completion trap (2026-11-27) is why the
+ * distinction exists in data, not just comments. */
+export const RAMP_CAPABILITIES_URL = "https://fluid-quote.kanugideontownsville.workers.dev/ramp/capabilities";
+let rampRuntimeSupport = JSON.parse(JSON.stringify(RAMP_PROVIDER_SUPPORT));
+let rampDiscovery = { state: "fallback", at: null, source: null };
+export function rampDiscoveryState() { return { ...rampDiscovery }; }
+export function rampSupport() { return rampRuntimeSupport; }
+const RAMP_CHAIN_RE = /^[a-z][a-z0-9-]{1,31}$/;
+const RAMP_ASSET_RE = /^[A-Z][A-Z0-9]{1,11}$/;
+/** Parse a hostile discovery payload into a support table, or
+ *  null. Only known providers, sane chain/asset keys, bounded. */
+export function parseRampCapabilities(json) {
+  if (!json || !Array.isArray(json.providers) || json.providers.length > 16) return null;
+  const out = {};
+  for (const prov of json.providers) {
+    if (!prov || typeof prov.name !== "string" || !(prov.name in RAMP_PROVIDER_SUPPORT)) continue;
+    const countries = Array.isArray(prov.countries) ? prov.countries.filter(c => /^[A-Z]{2}$/.test(c)).slice(0, 80) : [];
+    if (!countries.length) continue;
+    const networks = {};
+    for (const mode of ["buy", "sell"]) {
+      const cells = prov.networks && prov.networks[mode];
+      if (!cells || typeof cells !== "object") continue;
+      networks[mode] = {};
+      for (const [chain, cell] of Object.entries(cells).slice(0, 64)) {
+        if (!RAMP_CHAIN_RE.test(chain)) continue;
+        const assets = Array.isArray(cell) ? cell : (cell && cell.assets);
+        if (!Array.isArray(assets)) continue;
+        const clean = [...new Set(assets.filter(a => typeof a === "string" && RAMP_ASSET_RE.test(a)))].slice(0, 16);
+        if (clean.length) networks[mode][chain] = clean;
+      }
+    }
+    if (Object.keys(networks).length) out[prov.name] = { countries, networks };
+  }
+  return Object.keys(out).length ? out : null;
+}
+/** Cell proof state from the last discovery payload. */
+let rampCellProof = { "Linq:buy:base:USDC": false };
+export function rampCellProven(provider, mode, chain, asset) {
+  const k = `${provider}:${mode}:${chain}:${asset}`;
+  return rampCellProof[k] !== false;
+}
+export function applyRampCapabilities(json) {
+  const parsed = parseRampCapabilities(json);
+  if (!parsed) return false;
+  rampRuntimeSupport = { ...JSON.parse(JSON.stringify(RAMP_PROVIDER_SUPPORT)), ...parsed };
+  rampCellProof = {};
+  for (const prov of json.providers || []) {
+    for (const mode of ["buy", "sell"]) {
+      for (const [chain, cell] of Object.entries((prov.networks && prov.networks[mode]) || {})) {
+        if (cell && !Array.isArray(cell) && Array.isArray(cell.assets)) {
+          for (const a of cell.assets) rampCellProof[`${prov.name}:${mode}:${chain}:${a}`] = cell.proven !== false;
+        }
+      }
+    }
+  }
+  rampDiscovery = { state: "live", at: Date.now(), source: typeof json.source === "string" ? json.source.slice(0, 80) : "worker" };
+  return true;
+}
+/** Fetch + apply discovery. Never throws; failure leaves the
+ *  labelled fallback in place. */
+export async function fetchRampCapabilities(fetchImpl) {
+  const f = fetchImpl || (typeof fetch !== "undefined" ? fetch : null);
+  if (!f) { rampDiscovery = { state: "unavailable", at: Date.now(), source: null }; return false; }
+  try {
+    const r = await f(RAMP_CAPABILITIES_URL, { signal: AbortSignal.timeout(4000) });
+    if (!r || !r.ok) throw new Error("http");
+    const ok = applyRampCapabilities(await r.json());
+    if (!ok) rampDiscovery = { state: "unavailable", at: Date.now(), source: null };
+    return ok;
+  } catch { rampDiscovery = { state: "unavailable", at: Date.now(), source: null }; return false; }
+}
+
 // Linq's consumer app (linked as "Visit app" from the
 // provider's own homepage, uselinq.xyz): the user completes
 // the trade there with their Fluid address, the Mt Pelerin
 // link-out shape. The in-app API flow is the Lubrica provider
 // module's work, not this sheet's.
 export const LINQ_APP_URL = "https://app.uselinq.xyz";
-export const LINQ_BUY_NOTE = "Buy with naira through Linq — pay from your Nigerian bank and the crypto lands in your Fluid Stellar account · a first XLM buy also opens (activates) that account · you complete the purchase in Linq's app";
+export const LINQ_BUY_NOTE = "Buy with naira through Linq — pay from your Nigerian bank and the crypto lands in your Fluid account on the network you picked · you complete the purchase in Linq's app";
 export const LINQ_SELL_NOTE = "Cash out to any Nigerian bank account through Linq — no minimum order, and Linq pays the naira when your deposit lands · you complete the sale in Linq's app, sending the coin from your Fluid wallet";
 // The reuse gate's row note (owner decision 2026-12-05, refined
 // the same day): shown on the Linq sell row while the wallet
@@ -9946,7 +10036,7 @@ export const LINQ_SELL_NOTE = "Cash out to any Nigerian bank account through Lin
 export const LINQ_SELL_GATE_NOTE = "Needs a one-time identity check with Linq first — tap to verify. The check runs as a verification-only buy, cancelled before any payment, so no money moves. Your ID number goes straight to Linq; Fluid never stores it.";
 /** The coins Linq serves for one mode + network, or null. */
 export function rampLinqCoins(mode, networkKey) {
-  const byNet = RAMP_PROVIDER_SUPPORT.Linq.networks[mode];
+  const byNet = rampRuntimeSupport.Linq.networks[mode];
   return (byNet && byNet[networkKey]) || null;
 }
 /** Does a planned provider serve this (network, asset)? The
@@ -9954,7 +10044,7 @@ export function rampLinqCoins(mode, networkKey) {
  *  the same fiats). A provider with no per-chain data in
  *  RAMP_PROVIDER_SUPPORT stays corridor-wide, as before. */
 function rampProviderServesChain(name, country, networkKey, asset) {
-  const sup = RAMP_PROVIDER_SUPPORT[name];
+  const sup = rampRuntimeSupport[name];
   if (!sup || !sup.networks) return true;
   return (sup.networks[asset] || []).includes(networkKey);
 }
@@ -9970,15 +10060,15 @@ function rampServingProviders(country, mode) {
   for (const [name, opts] of (RAMP_COUNTRY_PLAN[country.code] || [])) {
     if (opts.unavailable) continue;
     if (Array.isArray(opts.modes) && !opts.modes.includes(mode)) continue;
-    const sup = RAMP_PROVIDER_SUPPORT[name];
+    const sup = rampRuntimeSupport[name];
     if (sup && sup.networks) out.push({ name, networks: sup.networks });
   }
-  if (RAMP_PROVIDER_SUPPORT.Linq.countries.includes(country.code)) {
+  if (rampRuntimeSupport.Linq.countries.includes(country.code)) {
     // Linq's table is recorded chain-first ({ chain: [coins] },
     // the provider's own shape); normalise to the uniform
     // { asset: [chains] } the derivations consume.
     const byAsset = {};
-    for (const [chain, coins] of Object.entries(RAMP_PROVIDER_SUPPORT.Linq.networks[mode] || {})) {
+    for (const [chain, coins] of Object.entries(rampRuntimeSupport.Linq.networks[mode] || {})) {
       for (const coin of coins) (byAsset[coin] = byAsset[coin] || []).push(chain);
     }
     out.push({ name: "Linq", networks: byAsset });
@@ -10119,13 +10209,14 @@ export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", ass
   // links to Linq's own app (the user completes the trade with
   // the provider, pasting their Fluid address); the in-app API
   // flow is the Lubrica provider module's work.
-  if (RAMP_PROVIDER_SUPPORT.Linq.countries.includes(c.code)) {
+  if (rampRuntimeSupport.Linq.countries.includes(c.code)) {
     const coins = rampLinqCoins(mode, networkKey);
     if (coins && coins.includes(asset)) {
       routes.push({
         name: "Linq",
         url: LINQ_APP_URL,
-        note: mode === "sell" ? LINQ_SELL_NOTE : LINQ_BUY_NOTE,
+        note: (mode === "sell" ? LINQ_SELL_NOTE : LINQ_BUY_NOTE) + (rampCellProven("Linq", mode, networkKey, asset) ? "" : " · New route — confirmed by Linq, first orders are settling now"),
+        proven: rampCellProven("Linq", mode, networkKey, asset),
         badge: false,
         external: false,
         unavailable: false,

@@ -2,7 +2,7 @@
 import assert from "node:assert";
 import { readFileSync, statSync, readdirSync } from "node:fs";
 import { FetchRequest, FetchResponse } from "ethers";
-import { createVault, importVault, unlockVault, classifyKeyExposure, parseEsploraExposure, parseBlockcypherExposure, getBitcoinExposure, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, canonicalHostAction, fluidNamePreviewHint, buildNameEntry, findNameForAddresses, historyNameForAddress, annotateHistoryNames, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
+import { createVault, importVault, unlockVault, classifyKeyExposure, parseEsploraExposure, parseBlockcypherExposure, getBitcoinExposure, formatSendIntent, dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd, NETWORKS, bitcoinAddress, rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, rampLinqCoins, parseRampCapabilities, applyRampCapabilities, fetchRampCapabilities, rampDiscoveryState, rampCellProven, RAMP_PROVIDER_SUPPORT, LINQ_APP_URL, RAMP_COUNTRY_PLAN, RAMP_STATIC_LINKS, RAMP_COUNTRIES, RAMP_ADDRESS_ENTRY, PAYCREST_NGN_USDT_RATE_URL, parsePaycrestNgnBuyRate, fetchPaycrestNgnBuyRate, validateFluidName, normalizeFluidName, canonicalHostAction, fluidNamePreviewHint, buildNameEntry, findNameForAddresses, historyNameForAddress, annotateHistoryNames, buildNameClaimMessage, verifyNameClaim, buildSignedNameClaim, verifyNostrEventSignature, nameClaimNostrKeys, nameClaimState, NAME_STATE_COPY, NAME_CLAIM_RELAYS, splitFee, FEE_SPLIT, PLATFORM_FEE_BPS, PLATFORM_FEE_FRACTION, PLATFORM_FEE_COLLECTION_ENABLED, platformFeeOn, platformFeeApplies, platformFeePercentText, feeLegTargets, feePotReport, BITCOIN_SWAP_CHAIN_ID, rankRoutes, GAME_FEE_SPLIT, splitGameFee, AGENT_POLICY_DEFAULTS, agentAddresses, buildAgentDescriptor, checkAgentPolicy, FEE_SETTLEMENT, feeSettlementDue, rankSwapRoutes, formatSwapIntent, swapRouteExecutable, swapAmountToRaw, swapRawToAmount, NATIVE_TOKEN_ADDRESS, looksLikePoison, gateChains, registerNetworks, providerFor, providerForFallback, getBalances, evmRpcUrls, evmRpcOrder, evmRpcFetchJson, withEvmProvider, resetEvmRpcHealth, EVM_RPC_COOLDOWN_MS, tronAddressFromKey, tronAddressFromPhrase, tronAddressToHex, tronAddressFromHex, isValidTronAddress, tronSunToTrx, tronTrxToSun, formatTronSendIntent, TRON_TOKENS, TRON_SWAP_CHAIN_ID, TRON_SWAP_NATIVE_TOKEN, swapChainOf, deriveSlip10Ed25519, solanaSeedFromSeed, solanaAddressFromSeed, solanaAddressFromPhrase, isValidSolanaAddress, solLamportsToSol, solSolToLamports, solanaAtaAddress, formatSolanaSendIntent, SOLANA_TOKENS, SOLANA_SWAP_CHAIN_ID, SOLANA_SWAP_NATIVE_TOKEN, SOLANA_RENT_EXEMPT_LAMPORTS, SOLANA_ATA_RENT_LAMPORTS, litecoinAddress, isValidLitecoinAddress, formatLitecoinSendIntent, dogecoinAddress, isValidDogeAddress, DOGE_MIN_OUTPUT, buildSignedDogeTx, formatDogeSendIntent, DOGE_DUST_KOINU, dogeTxSize, bitcoinCashAddress, bitcoinCashLegacyAddress, bchAddressToScript, bchSighashDigest, buildSignedBchTx, isValidBchAddress, RECEIVE_NETWORKS, receiveNetworkMatches, filterReceiveNetworks, escapeHtml, sanitizePersistedSymbol, historyTxUrl, formatHistoryEntry, formatApprovalRow, formatRevokePrompt, stacksAddressFromPhrase, stacksAddressDecode, stacksAddressEncode, isValidStacksAddress, isValidStacksContractAddress, stxMicroToStx, stxToMicro, stacksAmountToRaw, stacksRawToAmount, buildSignedStacksTx, formatStacksSendIntent, parseStacksCallReadValue, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_MAX_FEE_USTX, STACKS_MAX_FEE_RATE_USTX_PER_BYTE, getSwapRoutes, buildRelayQuoteRequest, relayChainOf, relaySupportsPair, parseRelayQuote, relayExecutableSteps, checkRelayStepBounds, RELAY_APPROVAL_PROXY, RELAY_ROUTER, relaySameChainTargetFor, RELAY_APP_FEE_RECIPIENT, RELAY_SOLANA_CHAIN_ID, RELAY_TRON_CHAIN_ID, PLATFORM_FEE_ROUTE_MULTIPLIER, PLATFORM_FEE_ROUTE_MULTIPLIER_EVM, PLATFORM_FEE_TOTAL_CEILINGS_USD, platformFeeEcosystemOf, platformFeeMultiplierFor, platformFeeCeilingFor, platformFeeUsdForRoute, platformFeeBpsForRoute, swapRouteCostLabel, fetchStableTokens, scanEvmTokenBalances, relayCurrencyFor, NATIVE_ASSET_PREDEPLOY, NATIVE_ASSET_PREDEPLOY_DECIMALS, scaleRawAmount, NATIVE_TOKEN_SENTINEL, isNativePredeploy, sanitizeNameEntry, lnurlPayRequestJson, lnurlPayMetadata, isLnurlName, LNURL_BRIDGE_BASE } from "../src/wallet-core.js";
 import { parseAcrossQuote, acrossSupportsPair, buildAcrossQuoteParams, checkAcrossDepositBounds, acrossExecutableSteps, acrossQuoteArgs, ACROSS_HANDLERS, ACROSS_MESSAGE_ADAPTERS, ACROSS_APP_FEE_RECIPIENT, ACROSS_CHAIN_IDS, ACROSS_SPOKE_POOLS } from "../src/wallet-core.js";
 import { checkCetusPtbSafety, composeCetusSwapTx, getCetusSwapRoute, parseCetusRoute, cetusCoinTypeOf, cetusSupportsPair, CETUS_AGGREGATOR_PACKAGE, CETUS_FEE_RECEIVER } from "../src/wallet-core.js";
 import { AGGREGATOR_V3_CONFIG as CETUS_SDK_CONFIG } from "@cetusprotocol/aggregator-sdk";
@@ -955,8 +955,12 @@ ok("ramp countries carry fiats", RAMP_COUNTRIES.every(c => typeof c.fiat === "st
   // Linq's onramp is Stellar-only (XLM or USDC on Stellar) —
   // the picker lists Stellar alone, XLM first (a first XLM
   // buy is also the account activation).
-  ok("picker: NG buy lists Stellar alone (Linq onramp is Stellar-only), XLM first",
-    JSON.stringify(rampNetworksFor("NG", "buy")) === JSON.stringify(["stellar"])
+  ok("picker: NG buy lists Stellar + Base (Linq claimed Base buy 2026-12-27, dynamic discovery), XLM first on Stellar",
+    JSON.stringify(rampNetworksFor("NG", "buy")) === JSON.stringify(["stellar", "base"])
+    && JSON.stringify(rampAssetsFor("NG", "buy", "base")) === JSON.stringify(["USDC"])
+    && JSON.stringify(avail("NG", "buy", "base", "USDC").map(r => r.name)) === JSON.stringify(["Linq"])
+    && avail("NG", "buy", "base", "USDC")[0].proven === false
+    && avail("NG", "buy", "base", "USDC")[0].note.includes("New route")
     && JSON.stringify(rampAssetsFor("NG", "buy", "stellar")) === JSON.stringify(["XLM", "USDC"])
     && JSON.stringify(avail("NG", "buy", "stellar", "XLM").map(r => r.name)) === JSON.stringify(["Linq"])
     && JSON.stringify(avail("NG", "buy", "stellar", "USDC").map(r => r.name)) === JSON.stringify(["Linq"])
@@ -1008,6 +1012,34 @@ ok("ramp countries carry fiats", RAMP_COUNTRIES.every(c => typeof c.fiat === "st
       NETS_P.every(net => ASSETS_P.every(asset =>
         (avail(c.code, mode, net, asset).length > 0)
           === (rampNetworksFor(c.code, mode).includes(net) && rampAssetsFor(c.code, mode, net).includes(asset)))))));
+}
+
+
+// 16c6. DYNAMIC PROVIDER DISCOVERY (owner law 2026-12-27):
+// provider networks appear automatically via Worker
+// capability table; hostile payloads refused; claimed vs
+// proven distinguished; failure = labelled fallback.
+{
+  ok("discovery: hostile payloads parse to null",
+    parseRampCapabilities(null) === null && parseRampCapabilities({}) === null
+    && parseRampCapabilities({ providers: [{ name: "Evil", countries: ["NG"], networks: { buy: { base: ["USDC"] } } }] }) === null
+    && parseRampCapabilities({ providers: [{ name: "Linq", countries: ["NG"], networks: { buy: { "bad chain!": ["USDC"], base: ["usdc", "USDC"] } } }] }).Linq.networks.buy.base.join() === "USDC");
+  const payload = { source: "test", providers: [{ name: "Linq", countries: ["NG"], networks: {
+    buy: { stellar: { assets: ["XLM", "USDC"], proven: true }, base: { assets: ["USDC"], proven: false }, linea: { assets: ["USDC"], proven: false } },
+    sell: { base: { assets: ["USDC"], proven: true } } } }] };
+  ok("discovery: a NEW provider network (linea) appears with no app change, claimed labelled",
+    applyRampCapabilities(payload) === true
+    && rampNetworksFor("NG", "buy").includes("linea")
+    && rampRoutesFor("NG", "buy", "linea", "USDC").routes[0].proven === false
+    && rampDiscoveryState().state === "live");
+  ok("discovery: fetch failure leaves labelled unavailable state, list intact",
+    await fetchRampCapabilities(async () => { throw new Error("down"); }) === false
+    && rampDiscoveryState().state === "unavailable"
+    && rampNetworksFor("NG", "buy").includes("base"));
+  // restore bundled fallback shape for later sections
+  applyRampCapabilities({ providers: [{ name: "Linq", countries: ["NG"], networks: {
+    buy: { stellar: { assets: ["XLM", "USDC"], proven: true }, base: { assets: ["USDC"], proven: false } },
+    sell: { sui: ["USDC", "USDSUI"], stellar: ["USDC", "XLM"], solana: ["USDC"], base: ["USDC"], bsc: ["USDC"], aptos: ["USDC"], avalanche: ["USDC", "USDT"], tron: ["USDT"] } } }] });
 }
 
 // 16c2. REMOVAL of the Settu + Sendra rows and the Jumper
@@ -1078,7 +1110,7 @@ ok("ramp countries carry fiats", RAMP_COUNTRIES.every(c => typeof c.fiat === "st
     RAMP_COUNTRIES.filter(c => c.code !== "NG").every(c =>
       JSON.stringify(rampNetworksFor(c.code, "buy")) === JSON.stringify([]) && JSON.stringify(rampNetworksFor(c.code, "sell")) === JSON.stringify([]))
     && RAMP_COUNTRIES.length === 61
-    && JSON.stringify(rampNetworksFor("NG", "buy")) === JSON.stringify(["stellar"])
+    && JSON.stringify(rampNetworksFor("NG", "buy")) === JSON.stringify(["stellar", "base"])
     && rampNetworksFor("NG", "sell").length === 8);
   ok("§16c5 cut: the cut providers hold no plan row, static link, caps entry or address-entry entry",
     CUT_NAMES.every(n => !(n in RAMP_STATIC_LINKS) && !(n in RAMP_PROVIDER_SUPPORT) && !(n in RAMP_ADDRESS_ENTRY)
@@ -9186,7 +9218,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     && RAMP_COUNTRIES.every(c => RAMP_COUNTRY_PLAN[c.code].every(([n]) => n !== "Noblocks")));
   ok("capture gate: NG buy carries no Fonbnk/BVN row on any network/asset (removed under the owner's no-KYC order, 2026-11-16; the only buy rows are the 2026-11-27 Settu + Sendra + batch-2 external rows)",
     JSON.stringify(rampRoutesFor("NG", "buy", "bsc", "BNB").routes.map(r => r.name)) === JSON.stringify([])
-    && JSON.stringify(rampRoutesFor("NG", "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify([]));
+    && JSON.stringify(rampRoutesFor("NG", "buy", "base", "USDC").routes.map(r => r.name)) === JSON.stringify(["Linq"])); // Base buy = Linq claimed 2026-12-27, still no Fonbnk
   ok("removal: the NG plan holds no LocalCoinSwap row (its sell row was itself removed under the size bar; the plan's rows are Settu + Sendra + the eighteen batch-2 rows, 2026-11-27)", RAMP_COUNTRY_PLAN.NG.length === 0);
 }
 

@@ -8,7 +8,7 @@ import {
   getBalances, estimateSend, executeSend, prepareEvmSend, formatSendIntent,
   humanizeTxError, amountVsBalance, amountExceedsBalance, swapBalanceGate, amountUsdLine, heldBalanceText, sheetBalanceLine,
   dustDisplayFloor, formatDisplayAmount, formatDisplayFixed, formatDisplayUsd,
-  rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, RAMP_COUNTRIES, LINQ_SELL_GATE_NOTE, fetchPaycrestNgnBuyRate, fetchPaycrestRate, getPrices,
+  rampRoutesFor, rampNetworksFor, rampAssetsFor, rampChainName, fetchRampCapabilities, rampDiscoveryState, RAMP_COUNTRIES, LINQ_SELL_GATE_NOTE, fetchPaycrestNgnBuyRate, fetchPaycrestRate, getPrices,
   bitcoinAddress, bitcoinTaprootAddress, getBitcoinBalance, planBitcoinSend, broadcastBitcoinTx, feeRateNote, payLightningInvoice,
   getBitcoinExposure, getLitecoinExposure, getDogecoinExposure, getBitcoinCashExposure, getZcashExposure, getDashExposure, classifyKeyExposure,
   getInscriptions, getRuneBalances, planRuneTransfer, formatInscriptionRow, formatRuneRow,
@@ -11437,6 +11437,7 @@ function rampSheet(mode) {
     <select id="rNet"></select>
     <label class="tag" id="rAssetLabel">Coin</label>
     <select id="rAsset"></select>
+    <p class="tag" id="rDiscovery" style="margin-top:6px">Checking provider networks…</p>
     <p class="tag" id="rBench" style="display:none;margin-top:10px"></p>
     <div id="rList"></div>`);
   // Live market benchmark: Paycrest's keyless MARKET fields
@@ -11530,7 +11531,7 @@ function rampSheet(mode) {
         // No inline onclick (the CSP forbids inline handlers): the URL
         // rides in a data attribute and is opened by the bound listener.
         // Name + badge on their own line, note beneath (stacked layout).
-        return `<button class="netitem rampitem" data-ramp-url="${esc(r.url)}" data-ramp-provider="${esc(r.name)}" data-ramp-mode="${esc(mode)}"><span class="rampname">${esc(r.name)}${gated ? ' <span class="pill soon">VERIFICATION NEEDED</span>' : ""}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(gated ? LINQ_SELL_GATE_NOTE : r.note)}</small></button>`;
+        return `<button class="netitem rampitem" data-ramp-url="${esc(r.url)}" data-ramp-provider="${esc(r.name)}" data-ramp-mode="${esc(mode)}"><span class="rampname">${esc(r.name)}${gated ? ' <span class="pill soon">VERIFICATION NEEDED</span>' : ""}${r.proven === false ? ' <span class="pill soon">NEW</span>' : ""}${r.badge ? ' <span class="pill">CHEAPEST</span>' : ""}</span><small class="rampnote">${esc(gated ? LINQ_SELL_GATE_NOTE : r.note)}</small></button>`;
       }).join("") +
       (routes.length === 0 ? `<p class="tag">No ${mode === "buy" ? "buy" : "cash-out"} route for ${esc(c.name)} passes Fluid's bar right now — a direct page that lets you paste your Fluid address, with no WalletConnect step. We're working on it.</p>` : "") +
       // Nigeria sell (form-route full removal, 2026-11-16):
@@ -11558,6 +11559,18 @@ function rampSheet(mode) {
     kickBench(code);
   };
   $("rCountry").onchange = paint; $("rAsset").onchange = paint; $("rNet").onchange = paint; paint();
+  // Dynamic provider discovery (owner law 2026-12-27): refresh
+  // provider networks live on every sheet open; new provider
+  // networks appear without an app release. Failure keeps the
+  // last-known list, labelled as not refreshed.
+  fetchRampCapabilities().then(() => {
+    const el = $("rDiscovery");
+    if (!el || !el.isConnected) return;
+    el.textContent = rampDiscoveryState().state === "live"
+      ? "Networks updated live from the provider."
+      : "Couldn't refresh the network list — showing last known networks.";
+    paint();
+  });
 }
 $("actBuy").onclick = () => rampSheet("buy");
 $("actCash").onclick = () => rampSheet("sell");
