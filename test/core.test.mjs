@@ -23450,9 +23450,10 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
      { address: USDC_ARB, symbol: "USDC", decimals: 6 }],
     [{ address: "0x1111111111111111111111111111111111111111", symbol: "CSTM", name: "Custom Token", decimals: 18 }]);
   ok("§147: a chain's failure shape is native + curated + held/custom records, every row unknown (amount null)",
-    failRows.length === 6 && failRows.every(r => r.amount === null)
+    failRows.length === 7 && failRows.every(r => r.amount === null)
     && failRows[0].symbol === "ETH" && failRows[0].address === null
-    && failRows.some(r => r.symbol === "USDT"));
+    && failRows.some(r => r.symbol === "USDT")
+    && failRows.some(r => r.symbol === "WBTC"));
   ok("§147: the failure shape carries the non-curated HELD token (the LADYS hole) and the custom record, curated duplicates collapsed",
     failRows.filter(r => (r.address || "").toLowerCase() === USDC_ARB.toLowerCase()).length === 1
     && failRows.some(r => (r.address || "") === LADYS_ARB && r.symbol === "LADYS")
@@ -25802,9 +25803,23 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     && pegSymbolForToken(8453, "0xcbB7C0000aB88B473b1f5aFd9ef808440E774") === null
     && pegSymbolForToken(8453, null) === null
     && pegSymbolForToken(8453, "cbBTC") === null);
-  ok("stale-price: exactly one pegged contract is registered today (cbBTC on Base)",
-    Object.keys(WRAPPED_PEG_BY_CONTRACT).length === 1
-    && WRAPPED_PEG_BY_CONTRACT["8453:0xcbb7c0000ab88b473b1f5afd9ef808440e773"] === "BTC");
+  ok("stale-price: exactly two pegged contracts are registered today (cbBTC on Base, WBTC on Arbitrum)",
+    Object.keys(WRAPPED_PEG_BY_CONTRACT).length === 2
+    && WRAPPED_PEG_BY_CONTRACT["8453:0xcbb7c0000ab88b473b1f5afd9ef808440e773"] === "BTC"
+    && WRAPPED_PEG_BY_CONTRACT["42161:0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"] === "BTC");
+  // 2026-12-28 P0: composed BTC→Polygon USDC→Arbitrum WBTC
+  // landed invisible — WBTC was in no curated list and
+  // discovery never merged. It must ride the Arbitrum quick
+  // read and price at the BTC peg.
+  ok("wbtc-invisible: pegSymbolForToken resolves WBTC-on-Arbitrum to BTC, never on the wrong chain",
+    pegSymbolForToken(42161, "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f") === "BTC"
+    && pegSymbolForToken(1, "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f") === null);
+  {
+    const { NETWORKS } = await import("../src/wallet-core.js");
+    const wbtc = (NETWORKS.arbitrum.tokens || []).find(t => t.symbol === "WBTC");
+    ok("wbtc-invisible: Arbitrum curated tokens carry canonical WBTC (8 dp) for the quick read",
+      !!wbtc && wbtc.address === "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f" && wbtc.decimals === 8);
+  }
   // --- the display table prices cbBTC at live BTC ---
   {
     const realFetchSP = globalThis.fetch;

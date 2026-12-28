@@ -421,6 +421,52 @@ function saveHeldTokens(chainId, entries) {
   all[chainId] = [...byAddress.values()].slice(-500);
   try { localStorage.setItem(HELD_TOKENS_KEY, JSON.stringify(all)); } catch { /* best effort */ }
 }
+/* Swap-destination held records (2026-12-28 P0, owner's
+ * funds): a composed BTC→Polygon USDC→Arbitrum WBTC swap
+ * landed WBTC that stayed invisible — the destination token
+ * was in no curated list and account-driven discovery
+ * (Blockscout Cloudflare-walled, log scan fragile) never
+ * merged, and swap completion never persisted the destination
+ * identity. Every persisted swap record (milestone legs,
+ * gas-fallback, 1Click) already names its EVM destination
+ * token; persist those identities as held records so the
+ * quick read paints them from chain on every open, discovery
+ * or not. Decimals resolve from the record, then the curated
+ * list, then the cached CoinGecko list; unresolved decimals
+ * skip (a held record without decimals cannot paint anyway).
+ * Best-effort and idempotent; called from
+ * rescanAfterActivity, which every swap completion path
+ * already runs. */
+function persistSwapDestinationHeldTokens() {
+  try {
+    const legs = [];
+    for (const r of loadMilestoneRecords(localStorage)) for (const l of r.legs || []) legs.push(l);
+    for (const r of loadGasFallbackRecords(localStorage)) legs.push(r);
+    for (const r of loadOneClickSwapRecords(localStorage)) legs.push(r);
+    const byChain = new Map();
+    for (const l of legs) {
+      const net = l && NETWORKS[l.toChainKey];
+      const address = l && (l.toTokenAddress || l.toToken?.address);
+      if (!net || !net.chainId || typeof address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(address)) continue;
+      let decimals = Number.isInteger(l.toDecimals) ? l.toDecimals
+        : Number.isInteger(l.toToken?.decimals) ? l.toToken.decimals : null;
+      let symbol = l.toSymbol || l.toToken?.symbol || null;
+      if (decimals == null || !symbol) {
+        const curated = (net.tokens || []).find(t => t.address.toLowerCase() === address.toLowerCase());
+        if (curated) { decimals = decimals ?? curated.decimals; symbol = symbol || curated.symbol; }
+      }
+      if (decimals == null || !symbol) {
+        const cached = cgCacheGet(net.chainId);
+        const hit = cached && cached.find(t => String(t.address || "").toLowerCase() === address.toLowerCase());
+        if (hit) { decimals = decimals ?? hit.decimals; symbol = symbol || hit.symbol; }
+      }
+      if (!Number.isInteger(decimals) || !symbol) continue;
+      if (!byChain.has(net.chainId)) byChain.set(net.chainId, []);
+      byChain.get(net.chainId).push({ symbol, name: symbol, address, decimals });
+    }
+    for (const [chainId, entries] of byChain) saveHeldTokens(chainId, entries);
+  } catch { /* held-record persistence must never break a swap flow */ }
+}
 /* CoinGecko token-list cache — PER CHAIN (2026-11-13 performance
  * repair): this used to be a single slot holding only the most
  * recent chain's list, so every chain switch evicted the
@@ -621,6 +667,7 @@ function showSheetError(text) {
 let postActivityRescanQueued = false;
 function rescanAfterActivity() {
   if (!wallet) return;
+  persistSwapDestinationHeldTokens();
   /* 2026-11-26 blackout-gap repair (defect C): the rescan is a
    * FULL home re-render. Running it synchronously in the same
    * task as the terminal sheet swap meant the browser could not

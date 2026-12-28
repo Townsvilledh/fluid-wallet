@@ -226,7 +226,17 @@ export const NETWORKS = {
       // bridge below — the token is held here (account-driven
       // discovery already surfaces it) and the bridge's source
       // side must name it in the picker without a list fetch.
-      { symbol: "NODE", address: "0x2F714d7b9A035d4ce24af8d9b6091c07E37f43Fb", decimals: 18 }],
+      { symbol: "NODE", address: "0x2F714d7b9A035d4ce24af8d9b6091c07E37f43Fb", decimals: 18 },
+      // WBTC: curated 2026-12-28 (P0, owner's funds) — a
+      // composed BTC→Polygon USDC→Arbitrum WBTC swap landed
+      // 0.00011463 WBTC that was invisible: WBTC was in no
+      // curated list, Arbitrum Blockscout discovery is
+      // Cloudflare-walled, and the log-scan fallback did not
+      // merge on his phone. A canonical wrapped-BTC destination
+      // must paint from the quick read, never depend on
+      // discovery. Decimals/symbol verified on-chain
+      // 2026-12-28 (decimals()=8, symbol()="WBTC").
+      { symbol: "WBTC", address: "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f", decimals: 8 }],
   },
   optimism: {
     name: "OP Mainnet", chainId: 10, symbol: "ETH", priceSym: "ETH",
@@ -35853,6 +35863,10 @@ const CG_PLATFORM_IDS = { 1: "ethereum", 56: "binance-smart-chain", 8453: "base"
  *  from the issuer's own documentation, never by symbol. */
 export const WRAPPED_PEG_BY_CONTRACT = {
   "8453:0xcbb7c0000ab88b473b1f5afd9ef808440e773": "BTC",
+  // Arbitrum WBTC (canonical WBTC DAO bridge token), added
+  // 2026-12-28 with the curated-token P0 above so the row
+  // prices at the BTC peg instead of sitting unpriced.
+  "42161:0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f": "BTC",
 };
 export function pegSymbolForToken(chainId, address) {
   if (chainId == null || !address) return null;
