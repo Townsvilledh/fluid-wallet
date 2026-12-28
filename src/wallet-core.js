@@ -138,7 +138,11 @@ export const NETWORKS = {
       "https://eth-mainnet.public.blastapi.io",
     ],
     rpcFallback: "https://eth.drpc.org",
-    tokens: [USDC("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"), USDT("0xdAC17F958D2ee523a2206206994597C13D831ec7")],
+    tokens: [USDC("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"), USDT("0xdAC17F958D2ee523a2206206994597C13D831ec7"),
+      // WBTC curated 2026-12-28 wrapped-BTC audit (see Arbitrum):
+      // canonical wrapped BTC paints from the quick read on every
+      // chain Fluid delivers it to. Verified on-chain 2026-12-28.
+      { symbol: "WBTC", address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", decimals: 8 }],
   },
   bsc: {
     name: "BNB Chain", chainId: 56, symbol: "BNB", priceSym: "BNB",
@@ -202,7 +206,12 @@ export const NETWORKS = {
       "https://base-mainnet.public.blastapi.io",
     ],
     rpcFallback: "https://mainnet.base.org",
-    tokens: [USDC("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"), USDT("0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2")],
+    tokens: [USDC("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"), USDT("0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2"),
+      // cbBTC curated 2026-12-28 wrapped-BTC audit: it was in no
+      // curated list (discovery-dependent visibility) and its peg
+      // key was a truncated address that never matched. Verified
+      // on-chain 2026-12-28 (decimals()=8, symbol()="cbBTC").
+      { symbol: "cbBTC", address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", decimals: 8 }],
   },
   arbitrum: {
     name: "Arbitrum", chainId: 42161, symbol: "ETH", priceSym: "ETH",
@@ -262,7 +271,10 @@ export const NETWORKS = {
       "https://polygon-mainnet.public.blastapi.io",
     ],
     rpcFallback: "https://polygon-rpc.com",
-    tokens: [USDC("0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"), USDT("0xc2132D05D31c914a87C6611C10748AEb04B58e8F")],
+    tokens: [USDC("0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"), USDT("0xc2132D05D31c914a87C6611C10748AEb04B58e8F"),
+      // WBTC curated 2026-12-28 wrapped-BTC audit (see Arbitrum).
+      // Verified on-chain 2026-12-28 (decimals()=8, symbol()="WBTC").
+      { symbol: "WBTC", address: "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6", decimals: 8 }],
   },
   avalanche: {
     name: "Avalanche", chainId: 43114, symbol: "AVAX", priceSym: "AVAX",
@@ -35862,7 +35874,11 @@ const CG_PLATFORM_IDS = { 1: "ethereum", 56: "binance-smart-chain", 8453: "base"
  *  Add entries only for assets whose 1:1 backing is proven
  *  from the issuer's own documentation, never by symbol. */
 export const WRAPPED_PEG_BY_CONTRACT = {
-  "8453:0xcbb7c0000ab88b473b1f5afd9ef808440e773": "BTC",
+  // cbBTC key corrected 2026-12-28: the old key was a truncated
+  // 37-hex address that could never match the real contract.
+  "8453:0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf": "BTC",
+  "1:0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": "BTC",
+  "137:0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6": "BTC",
   // Arbitrum WBTC (canonical WBTC DAO bridge token), added
   // 2026-12-28 with the curated-token P0 above so the row
   // prices at the BTC peg instead of sitting unpriced.

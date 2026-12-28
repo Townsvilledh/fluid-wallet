@@ -25792,7 +25792,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     BALANCE_CACHE_PRICE_MAX_AGE_MS, balanceCachePricesFresh, stripCachedRowPrices,
     packBalanceCache, unpackBalanceCache, getPrices, resetPricesCache,
   } = await import("../src/wallet-core.js");
-  const CBBTC = "0xcbB7C0000aB88B473b1f5aFd9ef808440E773";
+  const CBBTC = "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf";
   // --- the peg resolves by contract, never by symbol ---
   ok("stale-price: pegSymbolForToken resolves cbBTC-on-Base to BTC",
     pegSymbolForToken(8453, CBBTC) === "BTC"
@@ -25800,13 +25800,15 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     && pegSymbolForToken("8453", CBBTC) === "BTC");
   ok("stale-price: the peg does NOT resolve for the wrong chain, a lookalike address, or a bare symbol",
     pegSymbolForToken(1, CBBTC) === null
-    && pegSymbolForToken(8453, "0xcbB7C0000aB88B473b1f5aFd9ef808440E774") === null
+    && pegSymbolForToken(8453, "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Be") === null
     && pegSymbolForToken(8453, null) === null
     && pegSymbolForToken(8453, "cbBTC") === null);
-  ok("stale-price: exactly two pegged contracts are registered today (cbBTC on Base, WBTC on Arbitrum)",
-    Object.keys(WRAPPED_PEG_BY_CONTRACT).length === 2
-    && WRAPPED_PEG_BY_CONTRACT["8453:0xcbb7c0000ab88b473b1f5afd9ef808440e773"] === "BTC"
-    && WRAPPED_PEG_BY_CONTRACT["42161:0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"] === "BTC");
+  ok("stale-price: exactly four pegged contracts are registered today (cbBTC Base, WBTC Ethereum/Polygon/Arbitrum)",
+    Object.keys(WRAPPED_PEG_BY_CONTRACT).length === 4
+    && WRAPPED_PEG_BY_CONTRACT["8453:0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"] === "BTC"
+    && WRAPPED_PEG_BY_CONTRACT["42161:0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"] === "BTC"
+    && WRAPPED_PEG_BY_CONTRACT["1:0x2260fac5e5542a773aa44fbcfeDf7c193bc2c599".toLowerCase()] === "BTC"
+    && WRAPPED_PEG_BY_CONTRACT["137:0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6"] === "BTC");
   // 2026-12-28 P0: composed BTC→Polygon USDC→Arbitrum WBTC
   // landed invisible — WBTC was in no curated list and
   // discovery never merged. It must ride the Arbitrum quick
@@ -25819,6 +25821,11 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     const wbtc = (NETWORKS.arbitrum.tokens || []).find(t => t.symbol === "WBTC");
     ok("wbtc-invisible: Arbitrum curated tokens carry canonical WBTC (8 dp) for the quick read",
       !!wbtc && wbtc.address === "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f" && wbtc.decimals === 8);
+    const wrapped = [["ethereum", "WBTC", "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599"],
+      ["base", "cbBTC", "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf"],
+      ["polygon", "WBTC", "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6"]];
+    ok("wbtc-invisible: wrapped-BTC audit — Ethereum/Base/Polygon curated sets carry their canonical wrapped BTC (8 dp)",
+      wrapped.every(([k, sym, addr]) => (NETWORKS[k].tokens || []).some(t => t.symbol === sym && t.address === addr && t.decimals === 8)));
   }
   // --- the display table prices cbBTC at live BTC ---
   {

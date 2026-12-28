@@ -304,6 +304,7 @@ const evmChainsPending = new Set();
 // untouched chain per session is the bound — a hit promotes the
 // chain into the pending set with real held records.
 const evmDiscoveryProbed = new Set();
+const evmDiscoveryFailed = new Set(); // chains where account-driven discovery failed WITH holdings evidence (2026-12-28 honesty)
 // The ACTIVE chain's RIF smart-wallet read (§154, Rootstock
 // only): { status: "ok"|"failed", row } once the live read
 // settles this render — the row the Rootstock view adds beside
@@ -3136,6 +3137,7 @@ function familyAlertMap() {
   // its own alert under its "evm:<key>" scope, like any family.
   for (const [k, st] of evmChainState) {
     if (st && st.status === "failed") m["evm:" + k] = `${NETWORKS[k].name} balances couldn't be loaded right now.`;
+    else if (evmDiscoveryFailed.has(k)) m["evm:" + k] = `Some ${NETWORKS[k].name} token balances couldn't load right now — known tokens are shown; a held token outside the known lists may be missing.`;
     // §166: last-known rows kept after a failed re-read say so —
     // stale is honest, vanishing is not.
   }
@@ -5010,7 +5012,16 @@ async function mergeEvmChainDiscovery(w, k, myRenderSeq) {
   const net = NETWORKS[k], chainId = net.chainId;
   let disc;
   try { disc = await discoverEvmAccountHoldings(k, w.address); }
-  catch { return; /* nothing measured is contradicted — see readEvmChainRows */ }
+  catch {
+    // 2026-12-28 honesty: discovery failure on a chain with
+    // holdings evidence (held/custom records, in-flight or
+    // proven) must surface as couldn't-load, never silent
+    // absence — a delivered token outside the known lists
+    // would otherwise vanish without a word.
+    if (evmChainEvidence(k) && !stale()) { evmDiscoveryFailed.add(k); paintAssets(); }
+    return;
+  }
+  evmDiscoveryFailed.delete(k);
   if (stale()) return;
   if (disc.holdings.length) saveHeldTokens(chainId, disc.holdings);
   const st = evmChainState.get(k);
