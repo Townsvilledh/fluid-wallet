@@ -28770,6 +28770,22 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     ok("kyc: not-verified verdict is a rejection with the plain message, and holds no number",
       r.status === "rejected" && r.message === KYC_COPY.rejected && !("record" in r) && !JSON.stringify(r).includes(CURP));
   }
+  // One ID, one Fluid account (2026-12-29): username rides in the
+  // body so the Worker can bind/check; a duplicate verdict is its
+  // own status with the honest message and NO record to persist.
+  {
+    const fDup = fetchReturning({ verdict: "duplicate" });
+    const r = await verifyIdNumber({ verifier: "linq", country: "NG", idNumber: "12345678901", customerRef: "bob", username: "Bob", fetchImpl: fDup, now: NOW });
+    const body = fDup.calls.length === 1 ? JSON.parse(fDup.calls[0].opts.body) : {};
+    ok("kyc: duplicate verdict → status duplicate, honest copy, no record, username sent lowercased",
+      r.status === "duplicate" && r.message === KYC_COPY.duplicate && !("record" in r)
+      && body.username === "bob" && !JSON.stringify(r).includes("12345678901"));
+    const fOk = fetchReturning({ verdict: "verified" });
+    const r2 = await verifyIdNumber({ verifier: "linq", country: "NG", idNumber: "12345678901", customerRef: "alice", username: "alice", fetchImpl: fOk, now: NOW });
+    ok("kyc: verified still records, username in body and snapshot",
+      r2.status === "verified" && JSON.parse(fOk.calls[0].opts.body).username === "alice"
+      && r2.record.username === "alice");
+  }
   // Service error / unreachable: NEVER a pass — status unreachable,
   // no record, the honest message.
   {

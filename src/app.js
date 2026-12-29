@@ -1647,7 +1647,11 @@ $("kycVerifyBtn").onclick = async () => {
       closeVerification(true);
       return;
     }
-    if (res.status === "unreachable") {
+    if (res.status === "duplicate") {
+      // One ID, one Fluid account: honest message, NO verified
+      // record written, route does not proceed.
+      msg("kycMsg", res.message);
+    } else if (res.status === "unreachable") {
       let other = null;
       try { other = identityBadgeChips(localStorage.getItem(VAULT_KEY)).find(c => c.provider.toLowerCase() !== String(kycGateCtx.provider).toLowerCase()); } catch { other = null; }
       if (other) {

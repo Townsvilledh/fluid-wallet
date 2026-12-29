@@ -1343,6 +1343,7 @@ export const KYC_COPY = Object.freeze({
   title: "One quick identity check",
   intro: "This route needs to verify you once before you can use it. Enter your government ID number — it goes straight to the provider that requires the check. Fluid never stores it; Fluid keeps only the fact that you were verified.",
   rejected: "That number couldn't be verified. Check it carefully and try again.",
+  duplicate: "This ID is already verified on another Fluid account. One ID can verify only one Fluid account — sign in to that account to use this route.",
   shape: "That doesn't look like the right format for this ID. Check the number and try again.",
   unreachable: "The verification service couldn't be reached, so this route is unavailable right now. The rest of your wallet works as normal — try this route again later.",
   unavailable: "Verification isn't available in your country yet, so this route can't be used from your country for now. The rest of your wallet works as normal.",
@@ -1605,7 +1606,7 @@ export async function verifyIdNumber({ country, idNumber, verifier = KYC_VERIFIE
     res = await doFetch(url || KYC_VERIFY_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ verifier: v, country: entry.code, idNumber: normalized, ...(customerRef ? { customerRef: String(customerRef) } : {}) }),
+      body: JSON.stringify({ verifier: v, country: entry.code, idNumber: normalized, ...(customerRef ? { customerRef: String(customerRef) } : {}), ...(username ? { username: String(username).trim().toLowerCase() } : {}) }),
     });
     body = await res.json().catch(() => null);
   } catch {
@@ -1620,6 +1621,13 @@ export async function verifyIdNumber({ country, idNumber, verifier = KYC_VERIFIE
   }
   if (res && res.ok && verdict === "not_verified") {
     return { status: "rejected", message: KYC_COPY.rejected };
+  }
+  // One ID, one Fluid account (2026-12-29): the Worker binds a
+  // salted hash of the ID to the first username it verifies; a
+  // different username presenting the same ID is a duplicate —
+  // no record is written, the route does not proceed.
+  if (res && res.ok && verdict === "duplicate") {
+    return { status: "duplicate", message: KYC_COPY.duplicate };
   }
   if (res && res.ok && verdict === "unsupported") {
     return { status: "unsupported", message: KYC_COPY.unavailable };
