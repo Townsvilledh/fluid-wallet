@@ -43,7 +43,7 @@ import {
   lnErrorText, parseSisPathsInput, lnReceiveTransition, lnReceiveView, lnReceivePlan, lnLsps2OpeningFeeMsat, waitForLnPeerConnected,
   lnNodeStatus, lnLightningAddressState,
   AGENT_POLICY_DEFAULTS, agentAddresses, agentEvmWallet, buildAgentDescriptor, checkAgentPolicy, sendFromAgent,
-  NATIVE_TOKEN_ADDRESS, getSwapRoutes, rankSwapRoutes, swapRouteExecutable, swapRouteCostLabel, swapOwnAddressFor, familyRowsTotalUsd, familyRollupTotalUsd, injectiveCountedOnEvmSide, executeRelaySwapRoute, prepareRelaySwapExecution, prepareJupiterSwapExecution, executeRelayTronSwapRoute, executeRelayTonSwapRoute, TON_SWAP_NATIVE_TOKEN, executeAcrossSwapRoute, executeJupiterSwapRoute, executeCetusSwapRoute, executeSunswapSwapRoute, executeChainflipSwapRoute, executeOneClickSwapRoute, executeWrapSwapRoute, executeNodeBridgeSwapRoute, loadOneClickSwapRecords, pollOneClickSwapStatuses, oneClickSwapHistoryLine, oneClickSwapPhase, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, TRON_EXPLORER, formatSwapIntent, swapAmountToRaw, swapRawToAmount, isNoQuoteSwapError, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapInboundPaused, chainExitOnly, chainExitOnlyNote, exitOnlyChainKeys,
+  NATIVE_TOKEN_ADDRESS, getSwapRoutes, rankSwapRoutes, swapRouteExecutable, swapRouteCostLabel, swapOwnAddressFor, familyRowsTotalUsd, familyRollupTotalUsd, injectiveCountedOnEvmSide, executeRelaySwapRoute, prepareRelaySwapExecution, prepareJupiterSwapExecution, executeRelayTronSwapRoute, executeRelayTonSwapRoute, TON_SWAP_NATIVE_TOKEN, executeAcrossSwapRoute, executeJupiterSwapRoute, executeCetusSwapRoute, executeSunswapSwapRoute, executeChainflipSwapRoute, executeOneClickSwapRoute, executeWrapSwapRoute, executeNodeBridgeSwapRoute, loadOneClickSwapRecords, pollOneClickSwapStatuses, oneClickSwapHistoryLine, oneClickSwapPhase, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, TRON_EXPLORER, formatSwapIntent, swapAmountToRaw, swapRawToAmount, isNoQuoteSwapError, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapInboundPaused, chainExitOnly, chainExitOnlyNote, exitOnlyChainKeys, validateOgoLoginChallenge, ogoLoginReturnUrl, OGO_LOGIN_ORIGIN,
   fetchTokenTrust, fetchTokenTrustBatch, resolveTokenTrustSync, tokenTrustSwapCheck, assertSwapTokensNotScam, tokenTrustReasonLine, tokenTrustSourceLabel,
   formatSatoraSwapIntent, satoraRifDisclosureLines, formatSatoraArkadeSourceIntent, executeSatoraArkadeSourceRoute, claimSatoraArkadeEvmSwap, saveSatoraSwapRecord, checkSatoraLightningReceivability, classifySatoraLightningDestination, loadSatoraSwapRecords, pollSatoraSwapStatuses, satoraSwapHistoryLine, executeSatoraSwapRoute, resumeSatoraBridgedSwaps,
   rifSmartWalletAddress, rifSmartWalletBalanceRow, readRifSmartWalletState, estimateRifRelayCall, sendRifSmartWalletRbtc,
@@ -1429,6 +1429,9 @@ function refreshGate() {
   // a link that arrived while the wallet was locked fires the
   // moment the app unlocks. See consumeWcDeepLink in the WC section.
   if (wallet) consumeWcDeepLink();
+  // OGO ERA login proof (#ogo-login=<challenge>): same locked-
+  // arrival rule — fires the moment the wallet unlocks.
+  if (wallet) consumeOgoLoginDeepLink();
 }
 
 // ---------- just-in-time verification (owner directive, 2026-12-03) ----------
@@ -11273,6 +11276,49 @@ async function consumeWcDeepLink() {
   } finally { wcDeepLinkBusy = false; }
 }
 window.addEventListener("hashchange", () => { consumeWcDeepLink(); });
+
+/** OGO ERA login proof (§170): the game redirects here with a
+ *  one-time challenge; Fluid constructs the canonical login
+ *  message itself (wallet-core validateOgoLoginChallenge — never
+ *  supplied text), the user reviews and signs (personal_sign:
+ *  gasless, moves no funds), and the signature returns only to
+ *  the fixed OGO origin. Locked arrivals wait for unlock. */
+let ogoLoginBusy = false;
+function consumeOgoLoginDeepLink() {
+  if (!wallet || ogoLoginBusy) return;
+  const m = /^#ogo-login=([A-Za-z0-9_-]+)$/.exec(location.hash || "");
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  const v = validateOgoLoginChallenge(m[1], wallet.address);
+  if (!v.ok) {
+    openSheet(`<h3>OGO ERA login</h3><p class="tag">${esc(v.reason)}</p>
+      <p class="tag">Nothing was signed.</p>
+      <div class="stickyfoot"><button class="btn" onclick="location.href='${OGO_LOGIN_ORIGIN}/'">Back to OGO ERA</button></div>`);
+    return;
+  }
+  const c = v.challenge;
+  ogoLoginBusy = true;
+  openSheet(`<div id="ogoLogin"><h3>OGO ERA login</h3>
+    <p class="tag">OGO ERA is asking you to prove this Fluid wallet is yours${c.name ? ` — username <b>${esc(c.name)}</b>` : ""}, address <span class="mono">${esc(c.addr)}</span>.</p>
+    <p class="seed" style="white-space:pre-wrap">${esc(v.message)}</p>
+    <p class="tag">Signing is free: it costs no gas and moves no funds. Only approve if you just tapped login in OGO ERA. The proof expires in a few minutes and works once.</p>
+    <div class="stickyfoot"><button class="btn" id="ogoSignBtn">Sign and return to OGO</button>
+    <button class="btn danger" id="ogoRejectBtn">Reject</button></div>
+    <p class="msg err" id="ogoMsg"></p></div>`);
+  $("ogoRejectBtn").onclick = () => { ogoLoginBusy = false; toast("OGO login rejected — nothing was signed"); location.href = OGO_LOGIN_ORIGIN + "/"; };
+  $("ogoSignBtn").onclick = async () => {
+    const btn = $("ogoSignBtn"); btn.disabled = true;
+    try {
+      if (!wallet) throw new Error("Fluid locked itself — unlock it, then tap login in OGO ERA again.");
+      const sig = await wallet.signMessage(v.message);
+      location.href = ogoLoginReturnUrl({ name: c.name, addr: c.addr, nonce: c.nonce, sig });
+    } catch (e) {
+      ogoLoginBusy = false; btn.disabled = false;
+      msg("ogoMsg", "Couldn't sign: " + ((e && (e.shortMessage || e.message)) || e));
+    }
+  };
+}
+window.addEventListener("hashchange", () => { consumeOgoLoginDeepLink(); });
 
 async function wcConnect() {
   const uri = $("wcUri").value.trim();

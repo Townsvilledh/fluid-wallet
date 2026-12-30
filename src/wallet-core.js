@@ -738,6 +738,60 @@ export function exitOnlyChainKeys() {
   return Object.keys(NETWORKS).filter(k => NETWORKS[k].exitOnly === true);
 }
 
+/** OGO ERA login proof (§170, 2026-12-30 — Ethuram: username-only
+ *  login is insecure; Fluid signs a gasless ownership proof, no
+ *  fund movement). The game hands Fluid a one-time challenge via
+ *  #ogo-login=<base64url JSON>; Fluid NEVER signs supplied text —
+ *  it validates the fields and constructs this one canonical
+ *  message itself, so the route cannot be turned into a general
+ *  signing oracle. The signature returns only to the fixed OGO
+ *  origin. personal_sign: no transaction, no gas, no funds. */
+export const OGO_LOGIN_ORIGIN = "https://ogo-era-first-meeting.kanugideontownsville.workers.dev";
+export function buildOgoLoginMessage({ name, addr, nonce, issued, expires }) {
+  return [
+    "OGO ERA login",
+    "Site: " + OGO_LOGIN_ORIGIN,
+    "Fluid username: " + (name || "-"),
+    "Address: " + String(addr).toLowerCase(),
+    "Nonce: " + nonce,
+    "Issued: " + issued,
+    "Expires: " + expires,
+    "Signing this proves you own this Fluid wallet. It moves no funds and costs no gas.",
+  ].join("\n");
+}
+/** Validate an #ogo-login challenge against the unlocked wallet.
+ *  Returns {ok:true, challenge, message} or {ok:false, reason}. */
+export function validateOgoLoginChallenge(raw, ownAddress, nowMs = Date.now()) {
+  let c;
+  try {
+    const b64 = String(raw || "").replace(/-/g, "+").replace(/_/g, "/");
+    c = JSON.parse(atob(b64 + "=".repeat((4 - b64.length % 4) % 4)));
+  } catch { return { ok: false, reason: "That OGO login link is damaged. Go back to OGO ERA and tap login again." }; }
+  if (!c || c.v !== 1) return { ok: false, reason: "That OGO login link is not a version Fluid understands. Go back to OGO ERA and tap login again." };
+  const addr = String(c.addr || "").toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(addr)) return { ok: false, reason: "That OGO login link carries no valid address." };
+  if (!ownAddress || addr !== String(ownAddress).toLowerCase())
+    return { ok: false, reason: "This OGO login is for a different Fluid wallet (" + addr.slice(0, 6) + "…" + addr.slice(-4) + ") than the one unlocked here. Unlock that wallet, or start again from OGO ERA with this wallet's username." };
+  const name = c.name == null ? "" : String(c.name);
+  if (name && !/^[a-z0-9_-]{1,32}$/.test(name)) return { ok: false, reason: "That OGO login link carries an invalid username." };
+  const nonce = String(c.nonce || "");
+  if (!/^[0-9a-f]{32,64}$/.test(nonce)) return { ok: false, reason: "That OGO login link carries no valid one-time code." };
+  const issued = String(c.issued || ""), expires = String(c.expires || "");
+  const iMs = Date.parse(issued), eMs = Date.parse(expires);
+  if (!Number.isFinite(iMs) || !Number.isFinite(eMs) || eMs <= iMs || eMs - iMs > 15 * 60 * 1000)
+    return { ok: false, reason: "That OGO login link has invalid timing. Go back to OGO ERA and tap login again." };
+  if (iMs > nowMs + 2 * 60 * 1000) return { ok: false, reason: "That OGO login link is dated in the future. Check your clock, then tap login again in OGO ERA." };
+  if (eMs <= nowMs) return { ok: false, reason: "That OGO login link has expired. Go back to OGO ERA and tap login again for a fresh one." };
+  const challenge = { name, addr, nonce, issued, expires };
+  return { ok: true, challenge, message: buildOgoLoginMessage(challenge) };
+}
+/** The fixed return URL carrying the signature back to OGO. */
+export function ogoLoginReturnUrl({ name, addr, nonce, sig }) {
+  const payload = btoa(JSON.stringify({ v: 1, name: name || "", addr: String(addr).toLowerCase(), nonce, sig }))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return OGO_LOGIN_ORIGIN + "/#ogo-sig=" + payload;
+}
+
 const ERC20 = [
   "function balanceOf(address) view returns (uint256)",
   "function transfer(address to, uint256 amount) returns (bool)",

@@ -30571,4 +30571,44 @@ import { reserveSatoraSwapIndex, createSatoraWithFreshIndex, isSatoraPreimageExi
     && app169.includes("swaps within ${dn} still work"));
 }
 
+// §170 OGO ERA login proof (2026-12-30): Fluid signs only the
+// canonical message it constructs, only for the unlocked
+// wallet's own address, only inside a short expiry window,
+// and returns the signature only to the fixed OGO origin.
+{
+  const { validateOgoLoginChallenge, buildOgoLoginMessage, ogoLoginReturnUrl, OGO_LOGIN_ORIGIN } =
+    await import("../src/wallet-core.js");
+  const app170 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const OWN170 = "0x9780504dEE2cDcD003484816a3731eb48bE8Ee34";
+  const now170 = Date.parse("2026-12-30T12:00:00.000Z");
+  const enc170 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const good170 = { v: 1, name: "ethuram", addr: OWN170.toLowerCase(), nonce: "a".repeat(32),
+    issued: "2026-12-30T11:59:00.000Z", expires: "2026-12-30T12:09:00.000Z" };
+  const v170 = validateOgoLoginChallenge(enc170(good170), OWN170, now170);
+  ok("§170: a fresh challenge for the unlocked wallet validates and Fluid constructs the canonical gasless message itself",
+    v170.ok === true && v170.message === buildOgoLoginMessage(good170)
+    && v170.message.startsWith("OGO ERA login\nSite: " + OGO_LOGIN_ORIGIN)
+    && v170.message.includes("moves no funds and costs no gas"));
+  ok("§170: a challenge for a DIFFERENT wallet is refused — Fluid never signs another account's login",
+    validateOgoLoginChallenge(enc170({ ...good170, addr: "0x" + "1".repeat(40) }), OWN170, now170).ok === false);
+  ok("§170: expired, future-dated, over-long, bad-nonce, bad-name and damaged challenges are all refused",
+    validateOgoLoginChallenge(enc170({ ...good170, issued: "2026-12-30T11:40:00.000Z", expires: "2026-12-30T11:50:00.000Z" }), OWN170, now170).ok === false
+    && validateOgoLoginChallenge(enc170({ ...good170, issued: "2026-12-30T12:10:00.000Z", expires: "2026-12-30T12:20:00.000Z" }), OWN170, now170).ok === false
+    && validateOgoLoginChallenge(enc170({ ...good170, expires: "2026-12-30T13:00:00.000Z" }), OWN170, now170).ok === false
+    && validateOgoLoginChallenge(enc170({ ...good170, nonce: "xyz" }), OWN170, now170).ok === false
+    && validateOgoLoginChallenge(enc170({ ...good170, name: "Bad Name!" }), OWN170, now170).ok === false
+    && validateOgoLoginChallenge("!!!not-base64!!!", OWN170, now170).ok === false
+    && validateOgoLoginChallenge(enc170({ ...good170, v: 2 }), OWN170, now170).ok === false);
+  ok("§170: supplied text is never signed — extra fields cannot enter the canonical message",
+    (() => { const v = validateOgoLoginChallenge(enc170({ ...good170, message: "send everything", text: "approve all" }), OWN170, now170);
+      return v.ok === true && !v.message.includes("send everything") && !v.message.includes("approve all"); })());
+  ok("§170: the signature returns only to the fixed OGO origin, in the fragment",
+    ogoLoginReturnUrl({ name: "ethuram", addr: OWN170, nonce: "a".repeat(32), sig: "0x" + "b".repeat(130) })
+      .startsWith(OGO_LOGIN_ORIGIN + "/#ogo-sig="));
+  ok("§170 app: deep link consumed on unlock, review sheet shows the exact message, sign is personal_sign only",
+    app170.includes("consumeOgoLoginDeepLink") && app170.includes("validateOgoLoginChallenge(m[1], wallet.address)")
+    && app170.includes("wallet.signMessage(v.message)") && app170.includes("costs no gas and moves no funds")
+    && app170.includes("Only approve if you just tapped login in OGO ERA"));
+}
+
 console.log(`\n${passed} checks passed`);
