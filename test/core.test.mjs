@@ -30567,7 +30567,8 @@ import { reserveSatoraSwapIndex, createSatoraWithFreshIndex, isSatoraPreimageExi
     app169.includes("chainExitOnlyNote(k)") && app169.includes("Exit-only — shutting down")
     && app169.includes("Don't receive on") && app169.includes("chainExitOnly(netSel.to)")
     && app169.includes("chainExitOnly(netSel.from)") && app169.includes("chainExitOnly(pk)")
-    && app169.includes("(exit-only)"));
+    && app169.includes("(exit-only)")
+    && app169.includes("swaps within ${dn} still work"));
 }
 
 console.log(`\n${passed} checks passed`);

@@ -12567,14 +12567,16 @@ $("actSwap").onclick = () => {
   // The destination stays fully usable for hold/send/receive.
   function syncOneWayWarn() {
     const el = $("wOneWayWarn"); if (!el) return;
-    if (chainExitOnly(netSel.to)) {
+    if (chainExitOnly(netSel.to) && netSel.from !== netSel.to) {
       // Exit-only destination (§169): blocked into, open out.
       const dn = swapChainName(netSel.to);
       el.textContent = `⚠ ${dn} is exit-only in Fluid: ${dn} is shutting down and routes out are closing (bridge-out deadline 31 Dec), so swaps into ${dn} are blocked. You can still swap and send out of ${dn} — move anything you hold there out soon.`;
       el.classList.remove("hidden");
     } else if (chainExitOnly(netSel.from)) {
       const dn = swapChainName(netSel.from);
-      el.textContent = `⚠ ${dn} is shutting down and routes out are closing (bridge-out deadline 31 Dec) — this swap moves value out of ${dn}, which is the right direction. Don't move new funds into ${dn}.`;
+      el.textContent = netSel.from === netSel.to
+        ? `⚠ ${dn} is shutting down and routes out are closing (bridge-out deadline 31 Dec) — swaps within ${dn} still work, but move anything you hold there out soon. Don't move new funds into ${dn}.`
+        : `⚠ ${dn} is shutting down and routes out are closing (bridge-out deadline 31 Dec) — this swap moves value out of ${dn}, which is the right direction. Don't move new funds into ${dn}.`;
       el.classList.remove("hidden");
     } else if (swapInboundPaused(netSel.to)) {
       const dn = swapChainName(netSel.to);
