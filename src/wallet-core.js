@@ -313,8 +313,20 @@ export const NETWORKS = {
     rpcFallback: "https://rpc.linea.build",
     tokens: [USDC("0x176211869cA2b568f2A7D4EE941E073a821EE1ff"), USDT("0xA219439258ca9da29E9Cc4cE5596924745e12B93")],
   },
+  // EXIT-ONLY (§169, 2026-12-30): Scroll is sunsetting —
+  // Binance suspended Scroll deposits/withdrawals 30 Dec
+  // 02:00 UTC, 1Click pulled Scroll liquidity the same day,
+  // Axelar bridge-out deadline 31 Dec, DeFi close 1 Jan,
+  // permissioned upgrade 6 Jan (composability logs 29–30
+  // Dec). Balances, sends and swaps OUT stay fully live;
+  // swaps/buys INTO Scroll are blocked by the inbound gate
+  // below and every surface labels the chain exit-only.
+  // The chain is never removed while users may hold funds
+  // on it — invisible own money is the bug.
   scroll: {
     name: "Scroll", chainId: 534352, symbol: "ETH", priceSym: "ETH",
+    exitOnly: true,
+    exitOnlyNote: "Scroll is shutting down. Fluid treats Scroll as exit-only: you can still see your balance and send or swap assets out, but don't move new funds in — routes out are closing (bridge-out deadline 31 Dec). Move anything you hold on Scroll out soon.",
     rpc: "https://scroll-rpc.publicnode.com", explorer: "https://scrollscan.com",
     rpcs: [
       "https://scroll-rpc.publicnode.com",
@@ -704,6 +716,26 @@ export const NETWORKS = {
 const BUILTIN_NETWORKS_SNAPSHOT = Object.values(NETWORKS);
 export function builtinNetworkForChainId(chainId) {
   return BUILTIN_NETWORKS_SNAPSHOT.find(n => n.chainId === Number(chainId)) || null;
+}
+
+/** EXIT-ONLY chains (§169, 2026-12-30 — Scroll sunset): a
+ *  chain Fluid still reads, sends from and swaps OUT of,
+ *  but never presents as a normal destination. The flag
+ *  lives on the NETWORKS entry (exitOnly + exitOnlyNote);
+ *  every surface renders from these helpers so the label,
+ *  the warning and the inbound block can never drift
+ *  apart. Balances are never hidden: exit-only is about
+ *  stopping new money going in, not about the money
+ *  already there. */
+export function chainExitOnly(chainKey) {
+  return !!(chainKey && NETWORKS[chainKey] && NETWORKS[chainKey].exitOnly === true);
+}
+export function chainExitOnlyNote(chainKey) {
+  return chainExitOnly(chainKey) ? (NETWORKS[chainKey].exitOnlyNote || null) : null;
+}
+/** Every exit-only chain key in the built-in registry. */
+export function exitOnlyChainKeys() {
+  return Object.keys(NETWORKS).filter(k => NETWORKS[k].exitOnly === true);
 }
 
 const ERC20 = [
@@ -10113,7 +10145,10 @@ function rampServingProviders(country, mode) {
 export function rampNetworksFor(countryCode, mode = "buy") {
   const c = RAMP_COUNTRIES.find(x => x.code === countryCode) || RAMP_COUNTRIES[0];
   const out = [];
-  const push = k => { if (k && !out.includes(k)) out.push(k); };
+  // Exit-only chains (§169) are never buy destinations —
+  // selling OUT of one stays offered, buying INTO one does
+  // not, whatever a provider still claims to serve.
+  const push = k => { if (k && !out.includes(k) && !(mode === "buy" && chainExitOnly(k))) out.push(k); };
   for (const p of rampServingProviders(c, mode)) {
     for (const list of Object.values(p.networks)) for (const k of list) push(k);
   }
@@ -10123,6 +10158,7 @@ export function rampNetworksFor(countryCode, mode = "buy") {
  *  what the serving providers actually sell/pay on that
  *  chain, in provider order. */
 export function rampAssetsFor(countryCode, mode = "buy", networkKey) {
+  if (mode === "buy" && chainExitOnly(networkKey)) return []; // §169 exit-only: nothing to buy into
   const c = RAMP_COUNTRIES.find(x => x.code === countryCode) || RAMP_COUNTRIES[0];
   const out = [];
   const push = a => { if (a && !out.includes(a)) out.push(a); };
@@ -10170,6 +10206,7 @@ export function rampChainName(networkKey) {
  *  array and the sheet renders its honest empty state. */
 export function rampRoutesFor(countryCode, mode = "buy", networkKey = "bsc", asset = "USDC") {
   const c = RAMP_COUNTRIES.find(x => x.code === countryCode) || RAMP_COUNTRIES[0];
+  if (mode === "buy" && chainExitOnly(networkKey)) return { country: c, routes: [] }; // §169 exit-only: no buy route into a sunsetting chain
   const plan = RAMP_COUNTRY_PLAN[c.code] || [];
   const routes = [];
   for (const [name, opts] of plan) {
@@ -32359,6 +32396,12 @@ export function swapInboundClosedFamilies() {
 export function swapInboundGate(args) {
   if (!args || !args.toChainKey || !args.fromChainKey) return null;
   if (args.fromChainKey === args.toChainKey) return null;
+  // Exit-only destination (§169): the chain HAS an exit
+  // today — that is exactly why value must stop going in
+  // while the exit still exists. Cross-chain swaps into
+  // it are blocked; swaps out of it and swaps within it
+  // (from === to, above) stay open.
+  if (chainExitOnly(args.toChainKey)) return { destChainKey: args.toChainKey, reason: "exit-only" };
   if (swapFamilyHasExecutableExit(args.toChainKey)) return null;
   return { destChainKey: args.toChainKey, reason: "no-executable-exit" };
 }
@@ -33690,7 +33733,9 @@ export async function diagnoseNoRouteSwap(args, { fromDecimals = null, fromPrice
   // market probe below must not speak for a paused pair:
   // they would mislabel it unconnected, and burn rail quota
   // proving a verdict the gate already holds.
-  if (swapInboundGate(args) && swapPairServedExecutable(args)) return { kind: "inbound-paused", floor: null, market: null, destChainKey: args.toChainKey };
+  const inboundGate = swapInboundGate(args);
+  if (inboundGate && inboundGate.reason === "exit-only") return { kind: "exit-only", floor: null, market: null, destChainKey: args.toChainKey };
+  if (inboundGate && swapPairServedExecutable(args)) return { kind: "inbound-paused", floor: null, market: null, destChainKey: args.toChainKey };
   const floor = await findSwapRouteFloor(args, { fromDecimals, fromPriceUsd, search: run });
   if (floor.found) return { kind: "below-minimum", floor, market: null };
   let market = null, marketBlind = false;
@@ -33770,7 +33815,14 @@ function probedCeilingText(v) {
 export function formatSwapNoRouteMessage({ fromSymbol = "this token", toSymbol = "the other token", amountText = "", verdict = null, floorText = "", nativeSymbol = "", destNote = "", destName = "" } = {}) {
   const amt = amountText ? ` at ${amountText}` : "";
   let s;
-  if (verdict?.kind === "inbound-paused") {
+  if (verdict?.kind === "exit-only") {
+    // Exit-only destination (§169): blocked by rule because
+    // the chain is shutting down — the sentence says what
+    // still works (out, within, hold/send) and urges the
+    // exit while routes remain.
+    const dn = destName || toSymbol;
+    s = `Swaps into ${dn} are blocked in Fluid: ${dn} is shutting down and routes out are closing (bridge-out deadline 31 Dec), so Fluid treats ${dn} as exit-only. You can still swap and send out of ${dn}, and swap within it — move anything you hold there out soon.`;
+  } else if (verdict?.kind === "inbound-paused") {
     // One-way trap gate (§149, 2026-11-17): the destination
     // is paused BY RULE, not unconnected — the sentence says
     // so plainly, names what still works (hold / send /

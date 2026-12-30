@@ -30505,4 +30505,69 @@ import { reserveSatoraSwapIndex, createSatoraWithFreshIndex, isSatoraPreimageExi
   }
 }
 
+
+// §169 — SCROLL EXIT-ONLY (2026-12-30). Scroll sunset
+// executed: Binance suspended Scroll deposits/withdrawals
+// 30 Dec 02:00 UTC, 1Click pulled Scroll liquidity the
+// same day, Axelar bridge-out deadline 31 Dec
+// (composability logs 29–30 Dec). Fluid flags Scroll
+// exit-only: balances stay visible, sends and swaps OUT
+// (and within Scroll) stay live, swaps/buys INTO Scroll
+// are blocked by the inbound gate with their own reason,
+// and every surface labels the chain. The chain is never
+// removed while users may hold funds on it.
+{
+  const { NETWORKS, chainExitOnly, chainExitOnlyNote, exitOnlyChainKeys,
+    swapInboundGate, swapInboundPaused, swapFamilyHasExecutableExit,
+    getSwapRoutes, diagnoseNoRouteSwap, formatSwapNoRouteMessage,
+    rampNetworksFor, rampAssetsFor, rampRoutesFor, RAMP_COUNTRIES } = await import("../src/wallet-core.js");
+  const app169 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const EVM169 = "0x9780504dEE2cDcD003484816a3731eb48bE8Ee34";
+  const BASE_USDC169 = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const NATIVE169 = "0x0000000000000000000000000000000000000000";
+
+  ok("§169: Scroll alone carries the exit-only flag, with its sunset note on the registry entry",
+    JSON.stringify(exitOnlyChainKeys()) === JSON.stringify(["scroll"])
+    && chainExitOnly("scroll") === true && chainExitOnly("base") === false && chainExitOnly(null) === false
+    && /shutting down/.test(chainExitOnlyNote("scroll")) && /exit-only/.test(chainExitOnlyNote("scroll"))
+    && /31 Dec/.test(chainExitOnlyNote("scroll")) && chainExitOnlyNote("base") === null);
+  ok("§169: Scroll support itself is untouched — chain id, read endpoints and native asset stand, so balances paint and sends out work exactly as before",
+    NETWORKS.scroll.chainId === 534352 && NETWORKS.scroll.symbol === "ETH"
+    && Array.isArray(NETWORKS.scroll.rpcs) && NETWORKS.scroll.rpcs.length >= 3);
+  ok("§169: Scroll still HAS an executable swap exit today — exit-only is a sunset rule, not the §149 no-exit pause, and the two never merge",
+    swapFamilyHasExecutableExit("scroll") === true && swapInboundPaused("scroll") === false);
+  ok("§169 gate: cross-chain swaps INTO Scroll are blocked with the exit-only reason; swaps OUT of Scroll, within Scroll, and between healthy chains are untouched",
+    swapInboundGate({ fromChainKey: "base", toChainKey: "scroll" })?.reason === "exit-only"
+    && swapInboundGate({ fromChainKey: "base", toChainKey: "scroll" })?.destChainKey === "scroll"
+    && swapInboundGate({ fromChainKey: "scroll", toChainKey: "base" }) === null
+    && swapInboundGate({ fromChainKey: "scroll", toChainKey: "scroll" }) === null
+    && swapInboundGate({ fromChainKey: "base", toChainKey: "arbitrum" }) === null);
+  const realFetch169 = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => { throw new Error("no network in the §169 gate pin"); };
+    const intoScroll = await getSwapRoutes({ fromChainKey: "base", toChainKey: "scroll", fromTokenAddress: BASE_USDC169, toTokenAddress: NATIVE169, fromAmount: "5000000", fromAddress: EVM169, toAddress: EVM169 });
+    ok("§169: a production swap search into Scroll returns the honest empty — no route into a sunsetting chain is ever offered",
+      Array.isArray(intoScroll) && intoScroll.length === 0);
+  } finally { globalThis.fetch = realFetch169; }
+  let probeCalls169 = 0;
+  const vScroll = await diagnoseNoRouteSwap(
+    { fromChainKey: "base", toChainKey: "scroll", fromTokenAddress: BASE_USDC169, toTokenAddress: NATIVE169, fromAmount: "5000000", fromAddress: EVM169, toAddress: EVM169 },
+    { fromDecimals: 6, fromPriceUsd: 1, search: async () => { probeCalls169++; return []; } });
+  const msg169 = formatSwapNoRouteMessage({ fromSymbol: "USDC", toSymbol: "ETH", verdict: vScroll, destName: "Scroll" });
+  ok("§169: the no-route diagnosis names exit-only without burning rail probes, and the copy says what still works",
+    vScroll.kind === "exit-only" && probeCalls169 === 0
+    && msg169.startsWith("Swaps into Scroll are blocked in Fluid")
+    && msg169.includes("shutting down") && msg169.includes("swap and send out of Scroll")
+    && !msg169.includes("isn't connected yet"));
+  ok("§169 ramp: Scroll is never a buy destination in any country — no buy network, asset or route into it — while the sell side is not filtered by the flag",
+    RAMP_COUNTRIES.every(c => !rampNetworksFor(c.code, "buy").includes("scroll"))
+    && rampAssetsFor("NG", "buy", "scroll").length === 0
+    && rampRoutesFor("NG", "buy", "scroll", "USDC").routes.length === 0);
+  ok("§169 app: chain page banner, Explore/search labels, receive warning, send-sheet note, swap warning and token page all render from the one flag",
+    app169.includes("chainExitOnlyNote(k)") && app169.includes("Exit-only — shutting down")
+    && app169.includes("Don't receive on") && app169.includes("chainExitOnly(netSel.to)")
+    && app169.includes("chainExitOnly(netSel.from)") && app169.includes("chainExitOnly(pk)")
+    && app169.includes("(exit-only)"));
+}
+
 console.log(`\n${passed} checks passed`);

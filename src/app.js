@@ -43,7 +43,7 @@ import {
   lnErrorText, parseSisPathsInput, lnReceiveTransition, lnReceiveView, lnReceivePlan, lnLsps2OpeningFeeMsat, waitForLnPeerConnected,
   lnNodeStatus, lnLightningAddressState,
   AGENT_POLICY_DEFAULTS, agentAddresses, agentEvmWallet, buildAgentDescriptor, checkAgentPolicy, sendFromAgent,
-  NATIVE_TOKEN_ADDRESS, getSwapRoutes, rankSwapRoutes, swapRouteExecutable, swapRouteCostLabel, swapOwnAddressFor, familyRowsTotalUsd, familyRollupTotalUsd, injectiveCountedOnEvmSide, executeRelaySwapRoute, prepareRelaySwapExecution, prepareJupiterSwapExecution, executeRelayTronSwapRoute, executeRelayTonSwapRoute, TON_SWAP_NATIVE_TOKEN, executeAcrossSwapRoute, executeJupiterSwapRoute, executeCetusSwapRoute, executeSunswapSwapRoute, executeChainflipSwapRoute, executeOneClickSwapRoute, executeWrapSwapRoute, executeNodeBridgeSwapRoute, loadOneClickSwapRecords, pollOneClickSwapStatuses, oneClickSwapHistoryLine, oneClickSwapPhase, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, TRON_EXPLORER, formatSwapIntent, swapAmountToRaw, swapRawToAmount, isNoQuoteSwapError, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapInboundPaused,
+  NATIVE_TOKEN_ADDRESS, getSwapRoutes, rankSwapRoutes, swapRouteExecutable, swapRouteCostLabel, swapOwnAddressFor, familyRowsTotalUsd, familyRollupTotalUsd, injectiveCountedOnEvmSide, executeRelaySwapRoute, prepareRelaySwapExecution, prepareJupiterSwapExecution, executeRelayTronSwapRoute, executeRelayTonSwapRoute, TON_SWAP_NATIVE_TOKEN, executeAcrossSwapRoute, executeJupiterSwapRoute, executeCetusSwapRoute, executeSunswapSwapRoute, executeChainflipSwapRoute, executeOneClickSwapRoute, executeWrapSwapRoute, executeNodeBridgeSwapRoute, loadOneClickSwapRecords, pollOneClickSwapStatuses, oneClickSwapHistoryLine, oneClickSwapPhase, NEAR_SWAP_NATIVE_TOKEN, XRPL_SWAP_NATIVE_TOKEN, LITECOIN_SWAP_NATIVE_TOKEN, DOGECOIN_SWAP_NATIVE_TOKEN, BITCOINCASH_SWAP_NATIVE_TOKEN, APTOS_SWAP_NATIVE_TOKEN, TRON_EXPLORER, formatSwapIntent, swapAmountToRaw, swapRawToAmount, isNoQuoteSwapError, diagnoseNoRouteSwap, formatSwapNoRouteMessage, swapInboundPaused, chainExitOnly, chainExitOnlyNote, exitOnlyChainKeys,
   fetchTokenTrust, fetchTokenTrustBatch, resolveTokenTrustSync, tokenTrustSwapCheck, assertSwapTokensNotScam, tokenTrustReasonLine, tokenTrustSourceLabel,
   formatSatoraSwapIntent, satoraRifDisclosureLines, formatSatoraArkadeSourceIntent, executeSatoraArkadeSourceRoute, claimSatoraArkadeEvmSwap, saveSatoraSwapRecord, checkSatoraLightningReceivability, classifySatoraLightningDestination, loadSatoraSwapRecords, pollSatoraSwapStatuses, satoraSwapHistoryLine, executeSatoraSwapRoute, resumeSatoraBridgedSwaps,
   rifSmartWalletAddress, rifSmartWalletBalanceRow, readRifSmartWalletState, estimateRifRelayCall, sendRifSmartWalletRbtc,
@@ -3708,7 +3708,13 @@ function paintAssets() {
         const totalTxt = cardTotalHtml(k === networkKey ? "evm" : scope.key, k === networkKey ? totals.evm : evmTotals[k]);
         const alertK = k === networkKey ? "evm" : scope.key;
         const chip = alerts[alertK] ? ` <button class="falert" data-famalert="${alertK}" aria-label="Network note">${icon("alert", "ic ic-sm")}</button>` : "";
-        inner = `<div class="pagetotal">${totalTxt}${chip}</div>` + g.html;
+        // Exit-only banner (§169): the chain page itself says
+        // the chain is shutting down — balances below stay
+        // visible and send/swap-out stay live.
+        const exitNote = chainExitOnlyNote(k);
+        inner = `<div class="pagetotal">${totalTxt}${chip}</div>`
+          + (exitNote ? `<p class="tag" style="color:var(--warn);margin:6px 0">⚠ ${esc(exitNote)}</p>` : "")
+          + g.html;
       } else {
         inner = skeletonRowsHtml(2) + `<p class="tag" style="text-align:center;margin:8px 0 2px">Loading ${esc(scope.name || scope.key)}…</p>`;
       }
@@ -4319,7 +4325,7 @@ function renderTokenPage() {
     : `<p class="tag" style="margin-top:12px">This is the network's native asset — it has no contract address.</p>`}
     <div id="tdTrust"></div>
     <div id="tdMoves"></div>
-    ${(() => { const pk = d.family === "evm" ? String(d.scopeKey || "").replace(/^evm:/, "") : d.family; return swapInboundPaused(pk) ? `<p class="tag" style="color:var(--warn);margin-top:12px">Swaps into ${esc(d.chainLabel)} are paused in Fluid: Fluid can't swap back out of ${esc(d.chainLabel)} yet, so value swapped in could only leave again by a plain send. Holding, sending and receiving work as normal.</p>` : ""; })()}
+    ${(() => { const pk = d.family === "evm" ? (String(d.scopeKey || "").replace(/^evm:/, "") || networkKey) : d.family; return chainExitOnly(pk) ? `<p class="tag" style="color:var(--warn);margin-top:12px">⚠ ${esc(chainExitOnlyNote(pk))}</p>` : swapInboundPaused(pk) ? `<p class="tag" style="color:var(--warn);margin-top:12px">Swaps into ${esc(d.chainLabel)} are paused in Fluid: Fluid can't swap back out of ${esc(d.chainLabel)} yet, so value swapped in could only leave again by a plain send. Holding, sending and receiving work as normal.</p>` : ""; })()}
     ${d.note ? `<p class="tag" style="margin-top:12px">${esc(d.note)}</p>` : ""}
     <div style="margin-top:16px">
       ${d.swap ? `<button class="btn" id="tdSwap" style="width:100%">Swap</button>` : ""}
@@ -4425,7 +4431,7 @@ function paintHomeSearch() {
   for (const s of chainHits) {
     html += `<div class="row" data-chainjump="${esc(s.key)}">
       <span class="logowrap"><span class="coin" style="background:#3b4a7a">${esc(String(s.name || s.key).slice(0, 1).toUpperCase())}</span></span>
-      <span class="grow"><b class="rname">${esc(s.name || s.key)}</b><small>Chain — tap to open its page</small></span>
+      <span class="grow"><b class="rname">${esc(s.name || s.key)}</b><small>${String(s.key).startsWith("evm:") && chainExitOnly(String(s.key).slice(4)) ? "Exit-only — shutting down · tap to open its page" : "Chain — tap to open its page"}</small></span>
       <span>›</span></div>`;
   }
   // Held tokens (from the last paint's groups), badged + wired
@@ -4564,7 +4570,7 @@ function renderExplore() {
   const rest = chains.filter(c => !c.held).sort(byName);
   const rowFor = (c) => `<div class="row" data-xchain="${esc(c.key)}">
       <span class="logowrap"><span class="coin" style="background:#3b4a7a">${esc(c.name.slice(0, 1).toUpperCase())}</span></span>
-      <span class="grow"><b class="rname">${esc(c.name)}</b><small>${c.held ? "Held" : "Not held"}</small></span>
+      <span class="grow"><b class="rname">${esc(c.name)}</b><small>${c.netKey && chainExitOnly(c.netKey) ? "Exit-only — shutting down" : c.held ? "Held" : "Not held"}</small></span>
       <span>›</span></div>`;
   host.innerHTML = `
     <div class="xhead"><button class="xback" id="xBack" aria-label="Back">‹</button><b class="t-title">Explore</b></div>
@@ -4595,7 +4601,8 @@ function renderExploreChain(key) {
     if (!heldToks.length && !(net.tokens || []).length) rowsHtml = `<p class="tag" style="padding:10px 0">No curated tokens listed for this chain yet.</p>`;
     jumpKey = c.scopeKey;
     host.innerHTML = `
-      <div class="xhead"><button class="xback" id="xBack2" aria-label="Back">‹</button><b class="t-title">${esc(net.name)}</b></div>
+      <div class="xhead"><button class="xback" id="xBack2" aria-label="Back">‹</button><b class="t-title">${esc(net.name)}${chainExitOnly(c.netKey) ? " (exit-only)" : ""}</b></div>
+      ${chainExitOnlyNote(c.netKey) ? `<p class="tag" style="color:var(--warn)">⚠ ${esc(chainExitOnlyNote(c.netKey))}</p>` : ""}
       ${rowsHtml}
       ${jumpKey ? `<button class="btn ghost" id="xJump" style="width:100%;margin-top:10px">Open the ${esc(net.name)} page</button>` : ""}`;
     $("xBack2").onclick = () => renderExplore();
@@ -6170,7 +6177,7 @@ $("netBtn").onclick = () => {
       if (k === networkKey || homeScopes.some(s => s.key === "evm:" + k)) continue;
       const n = NETWORKS[k]; if (!n) continue;
       if (!n.name.toLowerCase().includes(q) && String(n.symbol || "").toLowerCase() !== q) continue;
-      html += `<button class="netitem" data-net="${k}"><span>${esc(n.name)}${n.symbol ? ` <small style="color:var(--dim)">${esc(n.symbol)}</small>` : ""}</span><span class="vtotal">—</span></button>`;
+      html += `<button class="netitem" data-net="${k}"><span>${esc(n.name)}${chainExitOnly(k) ? ` <small style="color:var(--warn)">exit-only — shutting down</small>` : n.symbol ? ` <small style="color:var(--dim)">${esc(n.symbol)}</small>` : ""}</span><span class="vtotal">—</span></button>`;
     }
     // Families: jump when paged, else land on the chain page
     // via the §158 jump (data-xplore carries the family id).
@@ -6224,6 +6231,7 @@ $("actReceive").onclick = () => {
   // search behaviour is unit-tested.
   const panels = {
     evm: `<p class="tag">EVM address — the same on every EVM network:</p>
+      ${exitOnlyChainKeys().map(k => `<p class="tag" style="color:var(--warn)">⚠ Don't receive on ${esc(NETWORKS[k].name)}: ${esc(NETWORKS[k].name)} is shutting down and Fluid treats it as exit-only. Ask senders to use another network — anything already on ${esc(NETWORKS[k].name)} should be sent or swapped out soon.</p>`).join("")}
       <img class="qr" id="qrEvm"><p class="mono">${wallet.address}</p>
       <button class="btn ghost" id="cpEvm">Copy EVM address</button>`,
     bitcoin: `<p class="tag">Bitcoin — Native SegWit address (bc1q…):</p>
@@ -6853,7 +6861,8 @@ function openEvmSendSheet(prefer = null) {
   // home rows show, never a fresh unaccounted read (2026-11-26
   // defect A).
   const pxOf = (b) => evmRowPriceUsd(b, prices[NETWORKS[networkKey].priceSym]);
-  openSheet(`<h3>Send on ${NETWORKS[networkKey].name}</h3>
+  openSheet(`<h3>Send on ${NETWORKS[networkKey].name}${chainExitOnly(networkKey) ? " (exit-only)" : ""}</h3>
+    ${chainExitOnlyNote(networkKey) ? `<p class="tag" style="color:var(--warn)">⚠ ${esc(chainExitOnlyNote(networkKey))}</p>` : ""}
     <div id="sRampOrder"></div>
     ${!balances.length ? `<p class="tag" id="sLoadNote">${evmLoadFailed ? "Balances couldn't load right now — tap More → Refresh and try again." : "Balances are still loading — wait a moment and try again."}</p>` : ""}
     <select id="sToken">${balances.map((b, i) => `<option value="${i}"${b.rifSmartWallet ? " disabled" : ""}>${b.verified === false ? "⚠ " : ""}${esc(b.symbol)} — ${esc(heldBalanceText(b.amount, b.symbol, pxOf(b)))}${b.rifSmartWallet ? " (in your smart wallet — send it from its own page)" : ""}</option>`).join("")}</select>
@@ -12285,14 +12294,14 @@ $("actSwap").onclick = () => {
   // to the EVM address and the direct DOT route reached the
   // core gate with a destination it must refuse.
   const addrOf = (k) => swapOwnAddressFor(k, { evm: wallet.address, tron: tronAddr, solana: solAddr, sui: suiAddr, bitcoin: btcAddr, polkadot: dotAddr, ton: tonAddr, near: nearAddr, xrpl: xrpAddr, litecoin: ltcAddr, dogecoin: dogeAddr, bitcoincash: bchAddr, cardano: adaAddr, zcash: zecAddr, dash: dashAddr, stellar: stellarAddr, aptos: aptosAddr, stacks: stacksAddr, algorand: algoAddr, tezos: tezAddr, hedera: hbaAddr, arkade: arkSession && arkSession.address ? arkSession.address : null, cosmoshub: cosmosAddrs.cosmoshub, osmosis: cosmosAddrs.osmosis, noble: cosmosAddrs.noble, celestia: cosmosAddrs.celestia, injective: cosmosAddrs.injective, dydx: cosmosAddrs.dydx });
-  function updateNetBtn(side) { $(P[side].netBtn).textContent = swapChainName(netSel[side]) + " ▾"; }
+  function updateNetBtn(side) { $(P[side].netBtn).textContent = swapChainName(netSel[side]) + (chainExitOnly(netSel[side]) ? " (exit-only)" : "") + " ▾"; }
   function setNetValue(side, key) { netSel[side] = key; updateNetBtn(side); }
   function renderNetList(side) {
     const q = $(P[side].netSearch).value.trim().toLowerCase();
     const keys = (side === "to" ? swapDestNets : swapNets)
       .filter(k => !q || swapChainName(k).toLowerCase().includes(q) || k.toLowerCase().includes(q));
     $(P[side].netList).innerHTML = keys.length
-      ? keys.map(k => `<button class="netitem" data-netpick="${side}" data-key="${esc(k)}"><span>${esc(swapChainName(k))}${k === netSel[side] ? " ✓" : ""}</span></button>`).join("")
+      ? keys.map(k => `<button class="netitem" data-netpick="${side}" data-key="${esc(k)}"><span>${esc(swapChainName(k))}${chainExitOnly(k) ? ` <small style="color:var(--warn)">exit-only — shutting down</small>` : ""}${k === netSel[side] ? " ✓" : ""}</span></button>`).join("")
       : `<p class="tag">No networks match.</p>`;
     document.querySelectorAll(`[data-netpick="${side}"]`).forEach(b => b.onclick = async () => {
       show(P[side].netPanel, false);
@@ -12558,7 +12567,16 @@ $("actSwap").onclick = () => {
   // The destination stays fully usable for hold/send/receive.
   function syncOneWayWarn() {
     const el = $("wOneWayWarn"); if (!el) return;
-    if (swapInboundPaused(netSel.to)) {
+    if (chainExitOnly(netSel.to)) {
+      // Exit-only destination (§169): blocked into, open out.
+      const dn = swapChainName(netSel.to);
+      el.textContent = `⚠ ${dn} is exit-only in Fluid: ${dn} is shutting down and routes out are closing (bridge-out deadline 31 Dec), so swaps into ${dn} are blocked. You can still swap and send out of ${dn} — move anything you hold there out soon.`;
+      el.classList.remove("hidden");
+    } else if (chainExitOnly(netSel.from)) {
+      const dn = swapChainName(netSel.from);
+      el.textContent = `⚠ ${dn} is shutting down and routes out are closing (bridge-out deadline 31 Dec) — this swap moves value out of ${dn}, which is the right direction. Don't move new funds into ${dn}.`;
+      el.classList.remove("hidden");
+    } else if (swapInboundPaused(netSel.to)) {
       const dn = swapChainName(netSel.to);
       el.textContent = `⚠ Swaps into ${dn} are paused in Fluid: Fluid can't swap back out of ${dn} yet, so value swapped in could only leave again by a plain send to another wallet. You can still hold, send and receive on ${dn} as normal.`;
       el.classList.remove("hidden");
@@ -13224,6 +13242,7 @@ $("actSwap").onclick = () => {
   }
   setPick("from", defaultTok("from", fromKey0));
   setPick("to", defaultTok("to", toKey0));
+  updateNetBtn("from"); updateNetBtn("to"); // §169 exit-only suffix on a preselected chain too
   syncDestRow();
   syncArkadeWarn();
   syncOneWayWarn();
