@@ -30704,6 +30704,8 @@ import { reserveSatoraSwapIndex, createSatoraWithFreshIndex, isSatoraPreimageExi
   ok("§172 UI: matrix rain identity kept; compact pending rows with ✕ targets",
     html172.includes("#gameRain{ opacity:.38; }") && html172.includes(".pending-x")
     && app172.includes("gameRain"));
+  ok("§172: Arkade-destination stale records clear on drained source (claim never materialised)",
+    readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8").includes('dstBal == null && sleg.toChainKey === "arkade"'));
   ok("§172 copy: awaiting line cut hard, one-move promise kept",
     core172.milestoneHistoryLine(rec172).includes("Fluid finishes the swap by itself while the app is open")
     && core172.milestoneHistoryLine(rec172).length < 230);

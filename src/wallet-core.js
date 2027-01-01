@@ -30721,7 +30721,16 @@ export async function advanceMilestoneRecords(storage, { arkadeClaimPayout = nul
         const srcDec = milestoneLegTokenDecimals(r, legIdx, "from");
         const dstDec = milestoneLegTokenDecimals(r, legIdx, "to");
         const srcBal = await readSwapTokenRaw(sleg.fromChainKey, sleg.fromTokenAddress, sleg.fromAddress, srcDec).catch(() => null);
-        const dstBal = await readSwapTokenRaw(sleg.toChainKey, sleg.toTokenAddress, sleg.toAddress, dstDec).catch(() => null);
+        let dstBal = await readSwapTokenRaw(sleg.toChainKey, sleg.toTokenAddress, sleg.toAddress, dstDec).catch(() => null);
+        // An Arkade destination has no readable balance — its
+        // credit is a VHTLC claim the advancer's claim check
+        // below already attempts. A week-old record whose
+        // source pool is drained and whose claim never
+        // materialised is terminal-stale, not in flight
+        // (Ethuram's two WBTC→BTC records, §172): judge the
+        // destination pool as empty for the verdict. The
+        // record is retained, never deleted.
+        if (dstBal == null && sleg.toChainKey === "arkade") dstBal = 0n;
         if (srcBal != null && dstBal != null) {
           const sibs = milestonePoolSiblingCount(loadMilestoneRecords(storage), sleg.fromChainKey, sleg.fromTokenAddress, sleg.fromAddress);
           if (milestoneStaleClearVerdict({ record: r, srcBalRaw: srcBal.toString(), dstBalRaw: dstBal.toString(), siblingCount: sibs })) {
