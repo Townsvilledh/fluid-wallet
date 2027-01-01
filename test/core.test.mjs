@@ -30641,13 +30641,14 @@ import { reserveSatoraSwapIndex, createSatoraWithFreshIndex, isSatoraPreimageExi
     }
     return { ok: false, status: 404, json: async () => ({}) };
   };
-  const prices171 = { ETH: 1614, cbBTC: 49000, BTC: 49000 };
+  const prices171 = { ETH: 1614, BTC: 49000 }; // no cbBTC key: alias must price as BTC
   const route171 = await core171.getVeloraSwapRoute(args171, { fetchImpl: mkVeloraStub("fee"), prices: prices171 });
   ok("§171: Velora quotes ETH → cbBTC with Relay down — net output, verified partner fee, executable",
     route171?.provider === "velora" && route171.toAmount === "392" && route171.platformFeeCollecting === true
     && route171.platformFeeBps === 50 && route171.velora.feeEcho.ok === true
     && core171.swapRouteExecutable(route171).ok === true
-    && core171.checkVeloraSwapBounds(route171, ACCT171).ok === true);
+    && core171.checkVeloraSwapBounds(route171, ACCT171).ok === true
+    && route171.toAmountUSD > 0.19 && route171.toAmountUSD < 0.20);
   ok("§171: fee echo binds recipient and bps verbatim; tampering fails closed",
     core171.veloraFeeEchoOk(feeData171, "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B", 50) === true
     && core171.veloraFeeEchoOk(feeData171, "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B", 25) === false

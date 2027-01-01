@@ -13852,6 +13852,9 @@ export async function getOpenOceanSwapRoute(args, { fetchImpl = null, prices: pr
     if (prices) {
       if (meta.native && Number(prices[netOo.priceSym]) > 0) return Number(prices[netOo.priceSym]);
       if (Number(prices[meta.symbol]) > 0) return Number(prices[meta.symbol]);
+    // Wrapped-BTC aliases price as BTC (walk 2027-01-01:
+    // cbBTC output read "You receive ≈ $0.00").
+    if (["cbbtc", "wbtc", "btcb", "tbtc"].includes(String(meta.symbol).toLowerCase()) && Number(prices.BTC) > 0) return Number(prices.BTC);
       if (meta.symbol === "W" + netOo.symbol && Number(prices[netOo.priceSym]) > 0) return Number(prices[netOo.priceSym]);
     }
     const a = Number(apiUsd);
@@ -14142,6 +14145,7 @@ export async function getVeloraSwapRoute(args, { fetchImpl = null, prices: price
     if (!prices) return null;
     if (meta.native && Number(prices[net.priceSym]) > 0) return Number(prices[net.priceSym]);
     if (Number(prices[meta.symbol]) > 0) return Number(prices[meta.symbol]);
+    if (["cbbtc", "wbtc", "btcb", "tbtc"].includes(String(meta.symbol).toLowerCase()) && Number(prices.BTC) > 0) return Number(prices.BTC);
     if (meta.symbol === "W" + net.symbol && Number(prices[net.priceSym]) > 0) return Number(prices[net.priceSym]);
     return null;
   };
