@@ -34928,7 +34928,11 @@ export function swapRouteCostLabel(route) {
  *  never gas alone). Pure; the sheet renders exactly these
  *  strings. */
 export function routeCardReceiveLine(route) {
-  return "You receive ≈ " + formatDisplayUsd(Number(route?.toAmountUSD) || 0);
+  // No price read = no dollar claim. "$0.00" on a real quote
+  // reads as receiving nothing (walk 2027-01-01, Velora
+  // cbBTC); the amount itself is on the card's left.
+  const usd = Number(route?.toAmountUSD);
+  return usd > 0 ? "You receive ≈ " + formatDisplayUsd(usd) : "You receive";
 }
 export function routeCardCostLine(route) {
   return "Cost ≈ " + formatDisplayUsd(swapRouteCostLabel(route).usd);

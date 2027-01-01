@@ -24935,7 +24935,8 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     usdLine155("30000000", null) === null && usdLine155("", 5) === null);
   // --- route-card labels (D4b) ---
   ok("§155: the route card's receive line names itself (the figure Ethuram read as gas)",
-    routeCardReceiveLine({ toAmountUSD: 0.147419 }) === "You receive ≈ $0.15");
+    routeCardReceiveLine({ toAmountUSD: 0.147419 }) === "You receive ≈ $0.15"
+    && routeCardReceiveLine({ toAmountUSD: null }) === "You receive");
   ok("§155: the route card's cost line names itself and carries the TOTAL cost (route + Fluid fee, never gas alone)",
     routeCardCostLine({ routeFeeUsd: 0.00244, platformFeeUsd: 0.00073, gasCostUSD: 0.0202 }) === "Cost ≈ <$0.01");
   ok("§155: the cost line falls back to the gas figure only when the route carries no routeFeeUsd (swapRouteCostLabel's contract)",
