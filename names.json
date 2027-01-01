@@ -400,5 +400,13 @@
     "sol": "AVgM1zR4U6hAx82KU19vKmGcwsdWLMT2yLfBZ2jqZV8x",
     "tron": "TTyUcszixVtc4GzL8Zw9CEQXmJbaUgFCLF",
     "sui": "0xd5fe0bbb374a4a445cd33b3e9f7029aac5098743b9856fd04848761844743f0f"
+  },
+  "lustyweb3": {
+    "evm": "0x838633CE85A7fC7783D053895BF51e67961DaFFd",
+    "btc": "bc1qqxpuyxyt3hk077e9kdzdqxnfn55xkhneaza8sg",
+    "algo": "RT5OSIVIZX7WEUCDAD2ANVQNGH6QAESMGUOMXPWQBSSUTATXGZN2K2YYNA",
+    "sol": "Ha9pCGLvDJvzVj5BJuhNjiuyevHX8b6aumjiELgNzXJE",
+    "tron": "TMxeHjTowpgGZS4nBCaSUqMA5hJdXWAMXE",
+    "sui": "0x28dbc35483c549793414b8e8d2a1b77a459c29f08f16de98cf3e82678108fe7b"
   }
 }
