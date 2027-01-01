@@ -392,5 +392,13 @@
     "sol": "EorXoQ9FEra4tMkepNdcGnzhbfAVGmLXuuABdVUEmWJ2",
     "tron": "TTgnkomt6Wv5vJk83UsZMTNhv7Arz6h6rd",
     "sui": "0x7e8b4d7c437400745d153012cdebcd44aafd8d52ad7ac8b14cb12e828fffc5c1"
+  },
+  "wamachoche": {
+    "evm": "0xC57F4d1022f539441eEB94De651746A48B48A3D0",
+    "btc": "bc1qtsr7jrzxjndfxcf7ju38detu7x7zjmx6gqtam9",
+    "algo": "QEE3CRA3XZIBS2RPMPSEYSWHCXC5EHRKQU637A5V6TOFTJSYOZBIF6DJ7A",
+    "sol": "AVgM1zR4U6hAx82KU19vKmGcwsdWLMT2yLfBZ2jqZV8x",
+    "tron": "TTyUcszixVtc4GzL8Zw9CEQXmJbaUgFCLF",
+    "sui": "0xd5fe0bbb374a4a445cd33b3e9f7029aac5098743b9856fd04848761844743f0f"
   }
 }
