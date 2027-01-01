@@ -408,5 +408,13 @@
     "sol": "Ha9pCGLvDJvzVj5BJuhNjiuyevHX8b6aumjiELgNzXJE",
     "tron": "TMxeHjTowpgGZS4nBCaSUqMA5hJdXWAMXE",
     "sui": "0x28dbc35483c549793414b8e8d2a1b77a459c29f08f16de98cf3e82678108fe7b"
+  },
+  "youngboss": {
+    "evm": "0x6FdC66e20b3728d397a5De89a4eeF19A264f2333",
+    "btc": "bc1qqmcm5pp73h8das7lcd6f72wjreke5g4w08ele6",
+    "algo": "C6WM6CGOLQJYMTW4FG6J2ZKMSBVR7GITVWB6PB7RZ2JEXXBZ3WAAEA5RBI",
+    "sol": "CRWQNRSYUE6tMoMkgcZyr88Z7wsWVknCF5tFpmLJJES7",
+    "tron": "TLAg39Hm2CsN7XwAYQYwgVjEdi9qM1cLLV",
+    "sui": "0x75e80759cc61fb04ca983b529b78ca991b235006e0b9fb95f6a70bc02cdc21c2"
   }
 }
