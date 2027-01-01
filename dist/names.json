@@ -368,5 +368,61 @@
     "sol": "3f2GC9CeV5aHtS3hZcC3AmFc8DKE9oZkDf8Dy1AwCXQn",
     "tron": "TX7EERX64EvkYJvCTDy6P9E7dTDyxfDxmj",
     "sui": "0xb52d4f73e21bc74c2cd2fd9b6f9e762fc8709a8f56f2df22171ef328b42aa371"
+  },
+  "qfire": {
+    "evm": "0x50E050f9d9E3aA21D0fb136F305B76e4ef9D29a6",
+    "btc": "bc1qlut3676svkr8mg9wmeazaattyzffhw8ct23yuy",
+    "algo": "6ALX2BLCOE7HNAR37BQ5WKWYGZTJLXNIMDQXSATRGPFKXOIEQAE2QOWHAE",
+    "sol": "9LsUGfvABrGiNtX3RSVCWWASN7kf94aUUeQcXtfyeSw7",
+    "tron": "THLqnBAWY6QNzNAxk3rtQjwTSm4EhewCaw",
+    "sui": "0x327d21625c614da8c65a8000d6bec9acc19779ad315adb6b9394b80ed98426ab"
+  },
+  "mohammad": {
+    "evm": "0xf3561EaB98148Ea08e134fc3f0cEB7c07Cdc3885",
+    "btc": "bc1q3dcr4klgg9y6n5cdwm0led6yxtfdp2k64puxx3",
+    "algo": "LQKWLUV6TFB2J2PMQWJVI3F4FSMF2P7OWQ32M4JHM6S7XN7CHUZS5MKYZQ",
+    "sol": "EskkyozAQkPYVoF7RdRbGFER6YSLgbi2YYy1VQDCi9xR",
+    "tron": "TY9rNP9zjkbAxLhvFyHYV7w5zeNVANkPHs",
+    "sui": "0x0eb4a40c2fb6585bb73653c4a2be3d459222a930ac30ebf7a2a370262d80822f"
+  },
+  "juggernaut_neo": {
+    "evm": "0xc2575e91C6DC957C265b416F6754D527a3f2C048",
+    "btc": "bc1qhzh8a8xkap8rcxnx5r329ftjm0dyr4k2rel43u",
+    "algo": "32WB3XRLMA5P7GZ4Z6HAKKU4ZNUG6N7MCRGPSMA2PAGW3B5V5RU6IDYXAM",
+    "sol": "EorXoQ9FEra4tMkepNdcGnzhbfAVGmLXuuABdVUEmWJ2",
+    "tron": "TTgnkomt6Wv5vJk83UsZMTNhv7Arz6h6rd",
+    "sui": "0x7e8b4d7c437400745d153012cdebcd44aafd8d52ad7ac8b14cb12e828fffc5c1"
+  },
+  "wamachoche": {
+    "evm": "0xC57F4d1022f539441eEB94De651746A48B48A3D0",
+    "btc": "bc1qtsr7jrzxjndfxcf7ju38detu7x7zjmx6gqtam9",
+    "algo": "QEE3CRA3XZIBS2RPMPSEYSWHCXC5EHRKQU637A5V6TOFTJSYOZBIF6DJ7A",
+    "sol": "AVgM1zR4U6hAx82KU19vKmGcwsdWLMT2yLfBZ2jqZV8x",
+    "tron": "TTyUcszixVtc4GzL8Zw9CEQXmJbaUgFCLF",
+    "sui": "0xd5fe0bbb374a4a445cd33b3e9f7029aac5098743b9856fd04848761844743f0f"
+  },
+  "lustyweb3": {
+    "evm": "0x838633CE85A7fC7783D053895BF51e67961DaFFd",
+    "btc": "bc1qqxpuyxyt3hk077e9kdzdqxnfn55xkhneaza8sg",
+    "algo": "RT5OSIVIZX7WEUCDAD2ANVQNGH6QAESMGUOMXPWQBSSUTATXGZN2K2YYNA",
+    "sol": "Ha9pCGLvDJvzVj5BJuhNjiuyevHX8b6aumjiELgNzXJE",
+    "tron": "TMxeHjTowpgGZS4nBCaSUqMA5hJdXWAMXE",
+    "sui": "0x28dbc35483c549793414b8e8d2a1b77a459c29f08f16de98cf3e82678108fe7b"
+  },
+  "youngboss": {
+    "evm": "0x6FdC66e20b3728d397a5De89a4eeF19A264f2333",
+    "btc": "bc1qqmcm5pp73h8das7lcd6f72wjreke5g4w08ele6",
+    "algo": "C6WM6CGOLQJYMTW4FG6J2ZKMSBVR7GITVWB6PB7RZ2JEXXBZ3WAAEA5RBI",
+    "sol": "CRWQNRSYUE6tMoMkgcZyr88Z7wsWVknCF5tFpmLJJES7",
+    "tron": "TLAg39Hm2CsN7XwAYQYwgVjEdi9qM1cLLV",
+    "sui": "0x75e80759cc61fb04ca983b529b78ca991b235006e0b9fb95f6a70bc02cdc21c2"
+  },
+  "falah": {
+    "evm": "0xdA55C77Fd2A4b87CbC95eB6C104354099b29Ca87",
+    "btc": "bc1q35sjm5gmfpmtytma4cddgw3ttp7585qz6p2m0h",
+    "algo": "22DINMBLQINLVR3HDN7U5KARSTWPOZA3ETQ3ATOSOTV5XHCHTKTEQY6SZE",
+    "sol": "4fGujwsXg9eHv7CtocvPtn6u1kwFAZ1migrCG16y65Bt",
+    "tron": "TVsf4vmdXDYPNHtTKL12CKWRdXboVVw6WR",
+    "sui": "0x54cb12fd7ab220d79304ec49bdd65504d7ec1371970d7e97f4f0074a919be20d"
   }
 }

@@ -425,6 +425,18 @@
   .skel{ background:#1d1a17; }
   .tabs{ backdrop-filter:blur(10px) saturate(120%); -webkit-backdrop-filter:blur(10px) saturate(120%); }
   #gameRain{ opacity:.38; }
+  /* §172 UI pass (2027-01-01): compact glossy surfaces around
+     the matrix-rain identity (rain untouched, opacity as
+     tuned for A12). Pending-swap rows: one tight line each
+     with a real ✕ target; cards get a gloss sheen. */
+  .card{ box-shadow:inset 0 1px 0 rgba(255,226,188,.07),var(--sh-card); }
+  #homeMilestoneCard{ border-color:rgba(247,147,26,.32); padding:13px 14px; }
+  #homeMilestoneList .tag, #wMilestone .tag{ position:relative; font-size:13px; line-height:1.4; margin:0; padding:7px 40px 7px 0; border-top:1px solid var(--hairline); }
+  #homeMilestoneList .tag:first-child, #wMilestone .tag:first-of-type{ border-top:0; }
+  .pending-x{ position:absolute; top:2px; right:-6px; width:40px; height:40px; border-radius:12px;
+    background:none; color:var(--dim); font-size:15px; line-height:1; }
+  .pending-x:active{ background:var(--brand-tint); color:var(--txt); }
+  #wMilestone h4{ margin:10px 0 2px; font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); }
   @media (max-width:360px){
     .phone{ padding-left:16px; padding-right:16px; }
     .act{ font-size:11px; min-width:52px; }
@@ -612,7 +624,7 @@
     #onboard>p.tag:last-of-type, .apphead, .hero, .actions{ animation:none; }
   }
 </style>
-<meta name="fluid-build" content="d149b985ae"></head>
+<meta name="fluid-build" content="7fd9d4aeb6"></head>
 <body>
 <svg width="0" height="0" style="display:none" aria-hidden="true">
   <defs>
@@ -1039,6 +1051,6 @@
   </section>
   </noscript>
 </div>
-<script src="app.bundle.js?v=d149b985ae"></script>
+<script src="app.bundle.js?v=7fd9d4aeb6"></script>
 </body>
 </html>

@@ -10818,6 +10818,30 @@ export function swapRawToAmount(raw, decimals) { return ethers.formatUnits(raw ?
 // (fees.app.amount is 0), and Fluid discloses the fee only when the
 // quote says it will actually be collected (platformFeeCollecting).
 const RELAY_API = "https://api.relay.link";
+/** Relay incident kill-switch (2027-01-01): Relay paused swaps
+ *  and bridges on ALL supported chains at 07:57 UTC after a
+ *  security incident (suspected ~$10.9M exploit flagged by
+ *  ZachXBT; Relay has not confirmed a figure), said "no user
+ *  funds are at risk", identified the source, began staged
+ *  restoration ~15:27 UTC, and warned: do not send funds to
+ *  existing Relay deposit addresses — a new one is needed
+ *  once they return (status.relay.link, read live
+ *  2027-01-01 ~17:00 UTC; Base still degraded, main incident
+ *  still "identified"). A live quote probe that evening
+ *  answered 400 CHAIN_DISABLED on Base — the direct cause of
+ *  a user's ETH → cbBTC "route services didn't answer".
+ *  While this is true Fluid does not quote Relay at all and
+ *  refuses to execute any Relay route quoted before the
+ *  pause (swapRouteExecutable): no user funds move toward
+ *  Relay deposit addresses or contracts until Relay's own
+ *  status page shows the incident resolved AND a fresh
+ *  quote + bounds check passes on the exact path — flipping
+ *  this back is a deliberate code change with that evidence,
+ *  never an automatic unpause. Fallback rails (Across,
+ *  Mayan, 1Click, Velora same-chain, OpenOcean, Jupiter,
+ *  Cetus, SunSwap, Satora) carry swaps meanwhile. */
+export const RELAY_PAUSED_INCIDENT = true;
+export const RELAY_PAUSED_MESSAGE = "Relay is paused after a security incident on 1 Jan 2027, so Fluid won't send funds through Relay right now — pick another route, or search again and Fluid's other routes will carry the swap.";
 /** Relay's chain id for Solana (the swap universe uses a different one). */
 export const RELAY_SOLANA_CHAIN_ID = 792703809;
 /** Relay's chain id for Tron — the same id the swap universe uses. */
@@ -13964,6 +13988,292 @@ export async function executeOpenOceanSwapRoute(wallet, route, onProgress = () =
   onProgress("Signing the OpenOcean swap…");
   const txReq = { to: oo.tx.to, data: oo.tx.data, value: BigInt(oo.tx.value || "0") };
   if (oo.estimatedGas) { try { txReq.gasLimit = (BigInt(oo.estimatedGas) * 13n) / 10n; } catch { /* let the node estimate */ } }
+  await simulateEvmStepOrThrow(fromKey, provider, txReq, wallet.address);
+  const swapTx = await broadcastEvmTxRotated(wallet, fromKey, txReq);
+  onProgress("Swap sent — waiting for it to mine…");
+  await settleBroadcastOrThrow(fromKey, swapTx.hash, (w) => onProgress(`Swap sent — waiting for it to mine… ${Math.round(w / 1000)}s`));
+  return [swapTx.hash, ...approvalHashes];
+}
+
+/* ---------- Velora / ParaSwap (same-chain EVM fallback, 2027-01-01) ----------
+ * Why this rail exists: the Relay incident of 2027-01-01
+ * exposed a single point of failure — for a SAME-CHAIN EVM
+ * swap on a major chain (the owner's 0.00012 ETH → cbBTC on
+ * Base), Relay was Fluid's ONLY rail. Across excludes
+ * same-chain and non-hub assets, Mayan excludes same-chain
+ * (monoChain off), 1Click's asset table carries no cbBTC,
+ * OpenOcean serves only its four long-tail chains, and
+ * LI.FI was never wired (and rate-limits keyless callers).
+ * Relay answered 400 CHAIN_DISABLED and the sheet could only
+ * say "route services didn't answer" for a $0.36 swap with
+ * deep Uniswap V3 liquidity. Ethuram's ruling: fallbacks
+ * must genuinely carry swaps when a server rail dies.
+ *
+ * Velora (ParaSwap) is a keyless REST aggregator: GET
+ * /prices returns a priceRoute, POST /transactions/{chain}
+ * returns the executable Augustus build ({from,to,value,
+ * data,chainId}) — quote artefact and build in the
+ * OpenOcean posture, bounds-checked before signing, never
+ * an uninspected payload. Live-probed 2027-01-01 from this
+ * VM: Base ETH→cbBTC 0.00012 → 394 raw cbBTC via Uniswap
+ * V3, build to the pinned Augustus below, value exact.
+ * Admission is per-chain build-verified: the eight chains
+ * below each answered a native→USDC price with the same
+ * pinned Augustus + tokenTransferProxy. Velora's own
+ * supported list that day: 1, 10, 56, 100, 130, 137, 146,
+ * 999, 4663, 8453, 42161, 43114 — 130/146/999/4663 are NOT
+ * admitted (no verified build here yet).
+ *
+ * FEES: partnerFeeBps + partnerAddress ride the build; the
+ * charge is encoded in the calldata's partnerAndFee word
+ * (recipient address, then a flag nibble and the bps —
+ * probed: …7fe638…35b 100000000000000000000032 at 50 bps).
+ * A collecting route ships ONLY when that encoding is
+ * present verbatim for the DripBot recipient at exactly the
+ * fee law's bps (veloraFeeEchoOk); otherwise the fee-free
+ * build ships with collecting=false — never an unverified
+ * charge. The fee comes out of the output, so the route's
+ * toAmount is the NET figure. */
+export const VELORA_API = "https://api.paraswap.io";
+/** Velora-served same-chain EVM networks admitted here:
+ *  chainId -> NETWORKS key (build-verified 2027-01-01). */
+export const VELORA_CHAINS = { 1: "ethereum", 10: "optimism", 56: "bsc", 100: "gnosis", 137: "polygon", 8453: "base", 42161: "arbitrum", 43114: "avalanche" };
+/** Augustus V6.2 — the ONLY contract a Velora build may pay
+ *  and the only approval spender, pinned from live builds
+ *  on every admitted chain (contractAddress and
+ *  tokenTransferProxy both read this address in every
+ *  probe). A build naming any other `to` is refused. */
+export const VELORA_AUGUSTUS = "0x6a000f20005980200259b80c5102003040001068";
+/** House slippage for Velora builds: 100 bps, folded into
+ *  the build's minimum output by the API. */
+export const VELORA_SLIPPAGE_BPS = 100;
+
+export function veloraSupportsPair(args) {
+  if (!args || args.fromChainKey !== args.toChainKey) return null;
+  const chainId = NETWORKS[args.fromChainKey]?.chainId;
+  if (!chainId || VELORA_CHAINS[chainId] !== args.fromChainKey) return null;
+  if (!args.fromTokenAddress || !args.toTokenAddress) return null;
+  if (String(args.fromTokenAddress).toLowerCase() === String(args.toTokenAddress).toLowerCase()) return null;
+  return { chainId, chainKey: args.fromChainKey };
+}
+
+/** The partner-fee echo, pure: the build calldata must carry
+ *  the partnerAndFee encoding for exactly this recipient at
+ *  exactly this bps — recipient hex immediately followed by
+ *  the 12-byte tail (flag nibble 1, zero padding, bps as the
+ *  final two bytes; probed live at 50 bps). Anything else —
+ *  absent, wrong recipient, wrong bps — is not a verified
+ *  charge. */
+export function veloraFeeEchoOk(data, recipient, bps) {
+  if (typeof data !== "string" || !recipient || !(Number(bps) > 0)) return false;
+  const hex = data.toLowerCase().replace(/^0x/, "");
+  const at = hex.indexOf(String(recipient).toLowerCase().replace(/^0x/, ""));
+  if (at < 0) return false;
+  const tail = hex.slice(at + 40, at + 40 + 24);
+  if (!/^1[0-9a-f]{23}$/.test(tail)) return false;
+  return parseInt(tail.slice(-4), 16) === Number(bps);
+}
+
+/** Validate one Velora build against the quote that asked
+ *  for it — pinned Augustus, this wallet as sender, exact
+ *  value (full amount native-in, zero otherwise), matching
+ *  chain. Pure; returns the normalised build or null. */
+export function parseVeloraBuild(data, { chainId, fromAmountRaw, nativeInput, account }) {
+  if (!data || typeof data !== "object") return null;
+  if (String(data.to || "").toLowerCase() !== VELORA_AUGUSTUS.toLowerCase()) return null;
+  if (String(data.from || "").toLowerCase() !== String(account || "").toLowerCase()) return null;
+  if (Number(data.chainId) !== Number(chainId)) return null;
+  if (typeof data.data !== "string" || !/^0x[0-9a-fA-F]{8,}$/.test(data.data)) return null;
+  const value = String(data.value ?? "0");
+  if (!/^\d+$/.test(value)) return null;
+  if (nativeInput ? value !== String(fromAmountRaw) : value !== "0") return null;
+  return { to: VELORA_AUGUSTUS, data: data.data, value };
+}
+
+/** Velora's route for a same-chain EVM swap, priced under
+ *  the fee law: /prices first (its shortfall prices the
+ *  target bps), then the Augustus build — with the partner
+ *  fee encoded and echo-verified, or fee-free when the echo
+ *  fails. Returns null when unsupported or unquotable.
+ *  `args.fromAmount` is RAW units (direct-search
+ *  convention). Token metadata resolves through the same
+ *  table-then-list resolver OpenOcean uses. */
+export async function getVeloraSwapRoute(args, { fetchImpl = null, prices: pricesOpt = undefined } = {}) {
+  const sup = veloraSupportsPair(args);
+  if (!sup) return null;
+  const { chainId, chainKey } = sup;
+  const impl = fetchImpl || fetch;
+  const fromAddress = typeof args.fromAddress === "string" && /^0x[0-9a-fA-F]{40}$/.test(args.fromAddress) ? args.fromAddress : null;
+  if (!fromAddress) return null;
+  const amountRaw = String(args.fromAmount || "");
+  if (!/^\d+$/.test(amountRaw) || BigInt(amountRaw) <= 0n) return null;
+  const fromMeta = await openOceanTokenMeta(chainKey, args.fromTokenAddress);
+  const toMeta = await openOceanTokenMeta(chainKey, args.toTokenAddress);
+  if (!fromMeta || !toMeta) return null;
+  // Velora names the native coin by ITS sentinel — a
+  // different address from Fluid's NATIVE_TOKEN_SENTINEL
+  // (probed: Fluid's sentinel answers 400 Invalid tokens).
+  const veloraAddr = (meta) => meta.native ? "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE" : meta.address;
+  const priceQs = new URLSearchParams({
+    srcToken: veloraAddr(fromMeta), srcDecimals: String(fromMeta.decimals),
+    destToken: veloraAddr(toMeta), destDecimals: String(toMeta.decimals),
+    amount: amountRaw, side: "SELL", network: String(chainId), userAddress: fromAddress,
+  });
+  let priceRoute = null;
+  try {
+    const res = await impl(`${VELORA_API}/prices?${priceQs.toString()}`, { signal: AbortSignal.timeout(20000) });
+    const body = await res.json().catch(() => null);
+    if (res.ok && body?.priceRoute) priceRoute = body.priceRoute;
+  } catch (e) { throw e; } // transport death must record blindness, not an answer (§171)
+  if (!priceRoute) return null;
+  // The price route must answer the trade that was asked:
+  // same tokens, same input, pinned contracts, real output.
+  if (String(priceRoute.srcToken || "").toLowerCase() !== veloraAddr(fromMeta).toLowerCase()) return null;
+  if (String(priceRoute.destToken || "").toLowerCase() !== veloraAddr(toMeta).toLowerCase()) return null;
+  if (String(priceRoute.srcAmount ?? "") !== amountRaw) return null;
+  if (String(priceRoute.contractAddress || "").toLowerCase() !== VELORA_AUGUSTUS.toLowerCase()) return null;
+  if (String(priceRoute.tokenTransferProxy || "").toLowerCase() !== VELORA_AUGUSTUS.toLowerCase()) return null;
+  let destRaw;
+  try { destRaw = BigInt(priceRoute.destAmount); } catch { return null; }
+  if (destRaw <= 0n) return null;
+  const prices = pricesOpt !== undefined ? pricesOpt : await getPrices().catch(() => null);
+  const net = NETWORKS[chainKey];
+  const unitOf = (meta) => {
+    if (!prices) return null;
+    if (meta.native && Number(prices[net.priceSym]) > 0) return Number(prices[net.priceSym]);
+    if (Number(prices[meta.symbol]) > 0) return Number(prices[meta.symbol]);
+    if (meta.symbol === "W" + net.symbol && Number(prices[net.priceSym]) > 0) return Number(prices[net.priceSym]);
+    return null;
+  };
+  const unitIn = unitOf(fromMeta), unitOut = unitOf(toMeta);
+  const usdOf = (raw, decimals, unit) => (Number.isFinite(unit) && unit > 0)
+    ? Number(ethers.formatUnits(BigInt(raw), decimals)) * unit : null;
+  const fromAmountUSD = usdOf(amountRaw, fromMeta.decimals, unitIn);
+  const grossOutUSD = usdOf(destRaw, toMeta.decimals, unitOut);
+  const gasCostUSD = Number(priceRoute.gasCostUSD) > 0 ? Number(priceRoute.gasCostUSD) : 0;
+  const routeFeeUsd = routeCostUsd(gasCostUSD || null,
+    (fromAmountUSD != null && grossOutUSD != null) ? fromAmountUSD - grossOutUSD : NaN);
+  const buildTx = async (feeBps) => {
+    const body = {
+      srcToken: veloraAddr(fromMeta), srcDecimals: fromMeta.decimals,
+      destToken: veloraAddr(toMeta), destDecimals: toMeta.decimals,
+      srcAmount: amountRaw, priceRoute, userAddress: fromAddress,
+      partner: "fluid-wallet", slippage: VELORA_SLIPPAGE_BPS,
+      ...(feeBps > 0 ? { partnerAddress: RELAY_APP_FEE_RECIPIENT, partnerFeeBps: feeBps } : {}),
+    };
+    try {
+      const res = await impl(`${VELORA_API}/transactions/${chainId}?ignoreChecks=true`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(20000), body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) return null;
+      return parseVeloraBuild(data, { chainId, fromAmountRaw: amountRaw, nativeInput: fromMeta.native, account: fromAddress });
+    } catch (e) { throw e; }
+  };
+  const target = PLATFORM_FEE_COLLECTION_ENABLED ? platformFeeBpsForRoute(routeFeeUsd, fromAmountUSD, chainKey) : 0;
+  let build = null, feeEcho = null, collecting = false;
+  if (target > 0) {
+    try { build = await buildTx(target); } catch { build = null; }
+    if (build && veloraFeeEchoOk(build.data, RELAY_APP_FEE_RECIPIENT, target)) {
+      collecting = true;
+      feeEcho = { ok: true, bps: target };
+    } else {
+      feeEcho = { ok: false, bps: target };
+      build = null;
+    }
+  }
+  if (!build) build = await buildTx(0);
+  if (!build) return null;
+  const feeRaw = collecting ? (destRaw * BigInt(target) + 9999n) / 10000n : 0n; // ceil: displayed net never overstates
+  const netRaw = destRaw - feeRaw;
+  const minRaw = (netRaw * BigInt(10000 - VELORA_SLIPPAGE_BPS)) / 10000n;
+  const feeUsd = collecting && grossOutUSD != null ? grossOutUSD * (target / 10000) : 0;
+  return {
+    provider: "velora",
+    id: `velora:${chainId}:${fromMeta.address}:${toMeta.address}:${amountRaw}`,
+    fromChainKey: chainKey, toChainKey: chainKey,
+    fromChainId: chainId, toChainId: chainId,
+    fromAmount: amountRaw,
+    fromToken: { address: fromMeta.address, symbol: fromMeta.symbol, name: fromMeta.name, decimals: fromMeta.decimals, chainId },
+    toToken: { address: toMeta.address, symbol: toMeta.symbol, name: toMeta.name, decimals: toMeta.decimals, chainId },
+    toAmount: netRaw.toString(), toAmountMin: minRaw.toString(),
+    toAmountUSD: usdOf(netRaw, toMeta.decimals, unitOut),
+    fromAmountUSD, gasCostUSD, routeFeeUsd,
+    executionDuration: 20,
+    platformFeeRaw: feeRaw.toString(),
+    platformFeeUsd: feeUsd,
+    platformFeeBps: collecting ? target : 0,
+    platformFeeCollecting: collecting,
+    steps: [],
+    velora: {
+      chainId, chainKey, augustus: build.to, account: fromAddress,
+      nativeInput: fromMeta.native,
+      tx: { to: build.to, data: build.data, value: build.value },
+      feeEcho,
+    },
+  };
+}
+
+/** Bounds check for a Velora route, run by the executor on
+ *  the QUOTED build before anything is signed: served
+ *  chain, same-chain, pinned Augustus, this wallet's build,
+ *  exact value, verified fee echo when collecting. Pure. */
+export function checkVeloraSwapBounds(route, owner) {
+  const refuse = (reason) => ({ ok: false, reason });
+  const F = "This Velora route can't be signed: ";
+  const v = route?.velora;
+  if (route?.provider !== "velora" || !v) return refuse(F + "this is not a Velora route. Pick another route.");
+  const chainId = Number(route.fromChainId);
+  if (!VELORA_CHAINS[chainId] || VELORA_CHAINS[chainId] !== route.fromChainKey) return refuse(F + "its chain is not one Velora serves here. Pick another route.");
+  if (Number(route.toChainId) !== chainId || route.toChainKey !== route.fromChainKey) return refuse(F + "it is not a same-chain route. Pick another route.");
+  if (!v.tx || String(v.tx.to || "").toLowerCase() !== VELORA_AUGUSTUS.toLowerCase())
+    return refuse(F + "its transaction does not pay Velora's pinned Augustus contract. Pick another route.");
+  if (typeof v.tx.data !== "string" || !/^0x[0-9a-fA-F]{8,}$/.test(v.tx.data)) return refuse(F + "its transaction carries no swap calldata. Pick another route.");
+  if (!owner || String(v.account || "").toLowerCase() !== String(owner).toLowerCase())
+    return refuse(F + "it was not quoted for this wallet. Search again.");
+  const value = String(v.tx.value ?? "");
+  if (!/^\d+$/.test(value)) return refuse(F + "its transaction value is unreadable. Pick another route.");
+  if (v.nativeInput === true ? value !== String(route.fromAmount) : value !== "0")
+    return refuse(F + "its transaction value does not match the quoted amount. Pick another route.");
+  if (route.platformFeeCollecting && v.feeEcho?.ok !== true)
+    return refuse(F + "its fee could not be verified against its quote. Pick another route.");
+  if (route.platformFeeCollecting && !veloraFeeEchoOk(v.tx.data, RELAY_APP_FEE_RECIPIENT, route.platformFeeBps))
+    return refuse(F + "its fee encoding does not match the disclosed fee. Pick another route.");
+  return { ok: true };
+}
+
+/** Execute a Velora route: the OpenOcean executor's shape —
+ *  gate, bounds, exact-amount approval to the pinned
+ *  Augustus when a token goes in, simulation exactly as
+ *  broadcast, then the swap, settled against the chain. */
+export async function executeVeloraSwapRoute(wallet, route, onProgress = () => {}, onApprove = () => {}) {
+  const fromKey = VELORA_CHAINS[Number(route?.fromChainId)];
+  if (!fromKey) throw new Error("Velora swap source chain is not a Fluid network.");
+  const { ok, reason } = swapRouteExecutable(route);
+  if (!ok) throw reasonError(reason);
+  const bounds = checkVeloraSwapBounds(route, wallet.address);
+  if (!bounds.ok) throw reasonError(bounds.reason);
+  const provider = providerFor(fromKey);
+  const signer = wallet.connect(provider);
+  const v = route.velora;
+  const approvalHashes = [];
+  if (v.nativeInput !== true) {
+    const need = BigInt(route.fromAmount);
+    const c = new ethers.Contract(route.fromToken.address, SWAP_ERC20, signer);
+    if ((await c.allowance(wallet.address, v.tx.to)) < need) {
+      onProgress(`Approving ${route.fromToken?.symbol || "token"} for the route (exact amount only)…`);
+      const approveData = new ethers.Interface(SWAP_ERC20).encodeFunctionData("approve", [v.tx.to, need]);
+      const atx = await broadcastEvmTxRotated(wallet, fromKey, { to: route.fromToken.address, data: approveData, value: 0n });
+      approvalHashes.push(atx.hash);
+      await settleApprovalOrThrow(fromKey, atx.hash, async () => (await c.allowance(wallet.address, v.tx.to)) >= need, (w) => onProgress(`Approval sent — waiting for it to mine… ${Math.round(w / 1000)}s`));
+      try {
+        onApprove({ chainKey: fromKey, token: route.fromToken.address, tokenSymbol: route.fromToken?.symbol || null, spender: v.tx.to, amount: need.toString(), decimals: route.fromToken?.decimals ?? null, at: Date.now() });
+      } catch { /* recording an approval must never break a swap */ }
+    }
+  }
+  onProgress("Signing the Velora swap…");
+  const txReq = { to: v.tx.to, data: v.tx.data, value: BigInt(v.tx.value || "0") };
   await simulateEvmStepOrThrow(fromKey, provider, txReq, wallet.address);
   const swapTx = await broadcastEvmTxRotated(wallet, fromKey, txReq);
   onProgress("Swap sent — waiting for it to mine…");
@@ -27718,6 +28028,7 @@ async function dispatchSwapExecution(wallet, route, progress, { onApprove = null
     return [out.hash];
   }
   if (route.provider === "openocean") return executeOpenOceanSwapRoute(wallet, route, progress, onApprove);
+  if (route.provider === "velora") return executeVeloraSwapRoute(wallet, route, progress, onApprove);
   if (route.provider === "wrap") return executeWrapSwapRoute(wallet, route, progress);
   if (route.provider === "nodebridge") return executeNodeBridgeSwapRoute(wallet, route, progress);
   if (route.provider === "soroswap") return executeSoroswapSwapRoute(wallet, route, progress);
@@ -29338,6 +29649,52 @@ export function milestoneNeedsAction(record) {
   return !!record && record.state === "leg-due";
 }
 
+/** Stuck-record clearing (§172, 2027-01-01, Ethuram): two
+ *  WBTC→BTC records from 24 Dec kept banner-ing every open
+ *  after their funds had long landed and moved on (proven
+ *  on-chain: Polygon pool spent to 72-raw dust, 18,717 sats
+ *  claimed). A record auto-clears ONLY when chain truth
+ *  shows its money is no longer where the record would
+ *  spend it NOR waiting where it would land: at least 7
+ *  days old, unfinished, and BOTH the current leg's source
+ *  pool share and destination pool share read under 10%
+ *  of the leg's amounts. Clearing is a state change, never
+ *  a delete — the record stays in storage as the recovery
+ *  key, hidden from banners and ignored by the driver.
+ *  Anything unprovable stays visible and dismissible. Pure. */
+export const MILESTONE_STALE_CLEAR_MS = 7 * 24 * 60 * 60 * 1000;
+export function milestoneStaleClearVerdict({ record, srcBalRaw, dstBalRaw, siblingCount = 1, now = Date.now() } = {}) {
+  if (!record || (record.state !== "awaiting-credit" && record.state !== "leg-due")) return false;
+  if (!(Number(record.at) > 0) || now - Number(record.at) < MILESTONE_STALE_CLEAR_MS) return false;
+  const legIdx = record.state === "awaiting-credit" ? record.pendingLeg : record.currentLeg;
+  const leg = record.legs?.[legIdx];
+  if (!leg) return false;
+  let srcBal, dstBal, srcWant, dstWant;
+  try {
+    srcBal = BigInt(srcBalRaw ?? "0"); dstBal = BigInt(dstBalRaw ?? "0");
+    srcWant = BigInt(leg.fromAmount || record.receivedRaw || "0");
+    dstWant = BigInt(record.pendingExpectedRaw || leg.expectedToAmount || "0");
+  } catch { return false; }
+  if (srcWant <= 0n || dstWant <= 0n) return false;
+  const sibs = BigInt(Math.max(1, Math.floor(Number(siblingCount) || 1)));
+  return (srcBal / sibs) * 10n < srcWant && (dstBal / sibs) * 10n < dstWant;
+}
+/** Dismiss a milestone record's banner (§172): persisted
+ *  state change, record retained. The driver and banners
+ *  ignore dismissed/stale-cleared records; nothing is
+ *  deleted, so recovery data survives a mistaken tap. */
+export function dismissMilestoneRecord(storage, id) {
+  const r = loadMilestoneRecords(storage).find(x => x.id === id);
+  if (!r || r.state === "done") return null;
+  r.state = "dismissed";
+  r.dismissedAt = Date.now();
+  saveMilestoneRecord(storage, r);
+  return r;
+}
+export function milestoneRecordHidden(record) {
+  return !!record && (record.state === "dismissed" || record.state === "stale-cleared");
+}
+
 /** Stale awaiting-credit repair (2026-12-24, §164): a record
  *  saved awaiting-credit before its leg dispatched had NO
  *  exit when the credit check could not prove landing —
@@ -29492,7 +29849,7 @@ export function milestoneDuplicateMessage(stepText) {
 export function milestoneHistoryLine(record) {
   const label = record?.label || "Multi-step swap";
   switch (record?.state) {
-    case "awaiting-credit": return `${label}: a step is on its way to your own wallet. Your money stays in your wallet between steps — closing Fluid loses nothing. When it lands, Fluid finishes the swap by itself while the app is open — reopening Fluid picks it up again.`;
+    case "awaiting-credit": return `${label}: finishing — Fluid finishes the swap by itself while the app is open. Your money stays in your own wallet between steps — closing Fluid loses nothing.`;
     case "leg-due": {
       const leg = record.legs?.[record.currentLeg];
       // A leg stamped with its own proven failure reason
@@ -30353,6 +30710,30 @@ export async function advanceMilestoneRecords(storage, { arkadeClaimPayout = nul
   if (!storage) return 0;
   let changed = 0;
   for (const r of loadMilestoneRecords(storage)) {
+    // §172 stale-clear: a week-old unfinished record whose
+    // leg pools both read empty (funds landed and moved on)
+    // clears itself — state change only, record retained.
+    if ((r.state === "awaiting-credit" || r.state === "leg-due")
+      && Number(r.at) > 0 && Date.now() - Number(r.at) >= MILESTONE_STALE_CLEAR_MS) {
+      const legIdx = r.state === "awaiting-credit" ? r.pendingLeg : r.currentLeg;
+      const sleg = r.legs?.[legIdx];
+      if (sleg) {
+        const srcDec = milestoneLegTokenDecimals(r, legIdx, "from");
+        const dstDec = milestoneLegTokenDecimals(r, legIdx, "to");
+        const srcBal = await readSwapTokenRaw(sleg.fromChainKey, sleg.fromTokenAddress, sleg.fromAddress, srcDec).catch(() => null);
+        const dstBal = await readSwapTokenRaw(sleg.toChainKey, sleg.toTokenAddress, sleg.toAddress, dstDec).catch(() => null);
+        if (srcBal != null && dstBal != null) {
+          const sibs = milestonePoolSiblingCount(loadMilestoneRecords(storage), sleg.fromChainKey, sleg.fromTokenAddress, sleg.fromAddress);
+          if (milestoneStaleClearVerdict({ record: r, srcBalRaw: srcBal.toString(), dstBalRaw: dstBal.toString(), siblingCount: sibs })) {
+            r.state = "stale-cleared";
+            r.clearedAt = Date.now();
+            saveMilestoneRecord(storage, r);
+            changed++;
+            continue;
+          }
+        }
+      }
+    }
     if (r.state !== "awaiting-credit" || r.pendingLeg == null) continue;
     const leg = r.legs[r.pendingLeg];
     if (!leg) continue;
@@ -31679,7 +32060,7 @@ async function getSwapRoutesCascade(args, { needGas = false, probe = null } = {}
       if (route) collect([route]);
     } catch (e) { noteErr(e); /* Across failed, throttled or refused the quote — Relay below */ }
   }
-  if (more() && relaySupportsPair(args.fromChainKey, args.toChainKey)) {
+  if (more() && !RELAY_PAUSED_INCIDENT && relaySupportsPair(args.fromChainKey, args.toChainKey)) {
     try {
       const route = await getRelaySwapRoute(args);
       noteOk();
@@ -33241,6 +33622,18 @@ export async function getSwapRoutesDirect(args) {
   if (openOceanSupportsPair(planArgs)) {
     try { const oo = await getOpenOceanSwapRoute(planArgs); if (oo) routes.push(oo); } catch { /* OpenOcean is a candidate, never a single point of failure */ }
   }
+  // Velora (2027-01-01, the Relay-incident fallback):
+  // same-chain EVM candidate on the major chains, beside
+  // OpenOcean in the same posture — before this rail a
+  // same-chain Base swap had Relay as its ONLY server, so
+  // Relay's pause left a liquid pair quoteless. Asked on
+  // every same-chain search on its chains, so it competes
+  // on merit when Relay returns and carries the swap when
+  // Relay is down.
+  if (veloraSupportsPair(planArgs)) {
+    const ve = await askRail(() => getVeloraSwapRoute(planArgs));
+    if (ve) routes.push(ve);
+  }
   // Soroswap (gap #9, 2026-11-15): the Stellar same-chain
   // candidate, beside OpenOcean in the same posture. With no
   // API key configured, soroswapSupportsPair is null and the
@@ -34655,7 +35048,7 @@ const SWAP_ERC20 = [
  *  gasfallback branch consults this set so it never blesses a
  *  composite whose first leg the executor would refuse at
  *  dispatch time. Keep the two in step. */
-const GAS_FALLBACK_LEG_PROVIDERS = new Set(["relay", "across", "mayan", "jupiter", "cetus", "sunswap", "oneclick", "openocean"]);
+const GAS_FALLBACK_LEG_PROVIDERS = new Set(["relay", "across", "mayan", "jupiter", "cetus", "sunswap", "oneclick", "openocean", "velora"]);
 
 export function swapRouteExecutable(route) {
   // Satora routes (Bitcoin / Lightning destinations): executable
@@ -34951,6 +35344,26 @@ export function swapRouteExecutable(route) {
       return { ok: false, reason: "This OpenOcean route's fee could not be verified against its quote — pick another route." };
     return { ok: true, openocean: true };
   }
+  // Velora routes (same-chain EVM fallback, 2027-01-01):
+  // executable when the route carries its quoted Augustus
+  // build for one of the rail's chains — the executor
+  // re-runs the full bounds check (checkVeloraSwapBounds:
+  // pinned Augustus, exact value, this wallet's build, the
+  // verified partner-fee encoding) before signing, so the
+  // gate is structural, exactly like the OpenOcean lane.
+  if (route?.provider === "velora") {
+    const v = route.velora;
+    const incomplete = "This Velora route is incomplete — pick another route.";
+    if (!v || !v.tx || !v.tx.data) return { ok: false, reason: incomplete };
+    if (!VELORA_CHAINS[Number(route.fromChainId)] || VELORA_CHAINS[Number(route.fromChainId)] !== route.fromChainKey)
+      return { ok: false, reason: incomplete };
+    if (Number(route.toChainId) !== Number(route.fromChainId) || route.toChainKey !== route.fromChainKey)
+      return { ok: false, reason: incomplete };
+    if (!route.fromAmount || !route.toAmount) return { ok: false, reason: incomplete };
+    if (route.platformFeeCollecting && v.feeEcho?.ok !== true)
+      return { ok: false, reason: "This Velora route's fee could not be verified against its quote — pick another route." };
+    return { ok: true, velora: true };
+  }
   // Soroswap routes (Stellar same-chain, audit gap #9,
   // 2026-11-15): executable when the route carries its full
   // verified quote — the executor re-runs the envelope bounds
@@ -35109,6 +35522,11 @@ export function swapRouteExecutable(route) {
   // never produced by getSwapRoutes (their step shapes are not
   // audited payloads) and are refused here as defence in depth.
   if (route?.provider === "relay") {
+    // Incident kill-switch (2027-01-01, see
+    // RELAY_PAUSED_INCIDENT): a route quoted before the pause
+    // must not execute into Relay's deposit addresses or
+    // contracts while Relay itself says don't send to them.
+    if (RELAY_PAUSED_INCIDENT) return { ok: false, reason: RELAY_PAUSED_MESSAGE };
     if (Number(route?.relay?.originChainId) === RELAY_TRON_CHAIN_ID) {
       const steps = relayTronExecutableSteps(route);
       return steps.length

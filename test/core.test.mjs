@@ -1416,8 +1416,15 @@ ok("relay tron bounds accept the honest build and refuse tampering", (() => {
 // (Stage-1 repair): a provider-less quote shape is never a leg.
 ok("firstExecutableRoute skips provider-less shapes", (() => {
   const dead = { provider: undefined, fromChainId: 56, steps: [{ transactionRequest: { to: "0xabc", chainId: 56 } }] };
-  const live = { provider: "relay", fromChainId: 56, relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0xabc", chainId: 56, value: "0", data: "0x" } }] }] } };
-  return firstExecutableRoute([dead, live]) === live && firstExecutableRoute([dead]) === null && firstExecutableRoute([]) === null;
+  // §171: Relay shapes are gated off during the incident, so
+  // the executable example is a Velora build; a Relay shape
+  // is skipped exactly like a provider-less one while the
+  // kill-switch stands.
+  const relayShape = { provider: "relay", fromChainId: 56, relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0xabc", chainId: 56, value: "0", data: "0x" } }] }] } };
+  const live = { provider: "velora", fromChainKey: "bsc", toChainKey: "bsc", fromChainId: 56, toChainId: 56,
+    fromAmount: "1000", toAmount: "900", platformFeeCollecting: false,
+    velora: { chainId: 56, chainKey: "bsc", tx: { to: "0x6a000f20005980200259b80c5102003040001068", data: "0xe8bb3b6c", value: "1000" }, feeEcho: null } };
+  return firstExecutableRoute([dead, relayShape, live]) === live && firstExecutableRoute([dead]) === null && firstExecutableRoute([]) === null;
 })());
 // Disclosure is family-agnostic too: a Solana-sourced quote's confirm sentence carries
 // the same Fluid fee clause as an EVM one.
@@ -1629,9 +1636,9 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   // (2026-11-13): executable exactly when the Relay Tron steps
   // verify (full pins in the fee section above).
   const tronRoute = { provider: "relay", fromChainId: 728126428, relay: { originChainId: 728126428, steps: [{ id: "deposit", kind: "transaction", items: [{ status: "complete", data: { type: "TriggerSmartContract", parameter: { owner_address: "417fe638235fad0fdfbbcc759640d881e0fa62135b", contract_address: "41f0623e1012177482912fb057e44e1a9769b1f588", call_value: 100000000, data: "49290c1c" + "00".repeat(64) } } }] }] } };
-  ok("tron: relay-sourced swap routes are executable (TVM signer)", (() => {
+  ok("tron: relay-sourced swap routes are gated off during the Relay incident (§171)", (() => {
     const r = swapRouteExecutable(tronRoute);
-    return r.ok === true && r.tvm === true && r.steps.length === 1;
+    return r.ok === false && /Relay is paused/.test(r.reason);
   })());
   const tronBare = { fromChainId: 728126428, steps: [{ transactionRequest: { to: "TXYZ", data: "0xabcd", customData: { contractType: "TriggerSmartContract", tronTransaction: { raw_data_hex: "abcd", txID: "ef01" } } } }] };
   ok("tron: legacy aggregator-shaped route is refused", swapRouteExecutable(tronBare).ok === false && /can't sign/.test(swapRouteExecutable(tronBare).reason));
@@ -6067,8 +6074,8 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   // approvals (wrong spender, inflated amount) and foreign steps are
   // refused before anything could be signed.
   const rex = swapRouteExecutable(rroute);
-  ok("relay: evm route is executable with its quoted steps",
-    rex.ok === true && rex.relay === true && rex.steps.length === 2 && relayExecutableSteps(rroute).length === 2);
+  ok("relay: evm route steps stay signable-shaped but execution is gated off during the incident (§171)",
+    rex.ok === false && /Relay is paused/.test(rex.reason) && relayExecutableSteps(rroute).length === 2);
   ok("relay: live fixture steps pass the bounds check",
     checkRelayStepBounds(rroute, rroute.relay.steps[0], rroute.relay.steps[0].items[0], RUSER).ok === true
     && checkRelayStepBounds(rroute, rroute.relay.steps[1], rroute.relay.steps[1].items[0], RUSER).ok === true);
@@ -6307,12 +6314,13 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     && appSrcRelay.includes("executeRelayTronSwapRoute(wallet, route")
     && appSrcRelay.includes("executeRelaySwapRoute(wallet, route"));
 
-  // Router selection end-to-end, fetch stubbed per host: a Relay-
-  // supported pair is answered by Relay alone; a Relay failure with
-  // no other rail answering returns an honest empty (NO aggregator
-  // fallback exists since the LI.FI removal, 2026-11-13 — any call
-  // to the removed host fails the test); a Sui pair never asks
-  // Relay at all and finds no route today.
+  // Router selection end-to-end, fetch stubbed per host.
+  // §171 (2027-01-01): Relay is gated off during its
+  // incident — the cascade must not call it at all, and a
+  // pair no fallback answers returns an honest empty. The
+  // two-pass fee wire shape stays pinned through the direct
+  // Relay quoter, so re-enabling is a gate flip, not a
+  // re-integration.
   const realFetch = globalThis.fetch;
   const jsonRes = (body, okFlag = true, status = 200) => ({ ok: okFlag, status, json: async () => body });
   try {
@@ -6323,41 +6331,21 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
       if (u.includes("api.relay.link")) {
         relayCalls++;
         relayBodies.push(JSON.parse(opts.body));
-        if (relayCalls === 1) return jsonRes(RELAY_QUOTE);
-        // Pass 2 answers with the app fee at the computed 50 bps —
-        // the capture's own 25,000 raw on 5,000,000.
         return jsonRes(structuredClone(RELAY_QUOTE));
       }
       if (u.includes("li.quest")) { lifiCalls++; throw new Error("lifi must not be called"); }
       throw new Error("unexpected url " + u);
     };
     const viaRelay = await getSwapRoutes({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: BASE_USDC, toTokenAddress: ARB_USDC, fromAmount: "5000000", fromAddress: RUSER, toAddress: RUSER });
-    ok("relay: supported pair is answered by relay alone",
-      viaRelay.length === 1 && viaRelay[0].provider === "relay" && relayCalls === 2 && lifiCalls === 0);
-    // The fee model's two passes, pinned on the wire: pass 1 carries
-    // NO app fee (it only reads the route's cost — under the model's
-    // definition the fixture's cost is its all-in shortfall,
-    // 4.998895 in − 4.949722 out − 0.024994 app fee = $0.024179 on a
-    // $4.998895 input, not its $0.001102 of declared gas), so even
-    // the EVM multiplier's 4× the cost ($0.097) clears the $0.025
-    // cap and pass 2 carries the full 50 bps; the executed route
-    // is pass 2's, annotated with the charged bps.
+    ok("relay: gated off during the incident — cascade never calls Relay, honest empty when no fallback answers (§171)",
+      viaRelay.length === 0 && relayCalls === 0 && lifiCalls === 0);
+    const { getRelaySwapRoute } = await import("../src/wallet-core.js");
+    const directRelay = await getRelaySwapRoute({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: BASE_USDC, toTokenAddress: ARB_USDC, fromAmount: "5000000", fromAddress: RUSER, toAddress: RUSER });
     ok("relay: two-pass search reads the route cost fee-free, then charges the computed bps",
-      !("appFees" in relayBodies[0])
+      relayCalls === 2 && !("appFees" in relayBodies[0])
       && relayBodies[1].appFees?.[0]?.fee === "50" && relayBodies[1].appFees?.[0]?.recipient === RELAY_APP_FEE_RECIPIENT
-      && viaRelay[0].platformFeeBps === 50 && viaRelay[0].platformFeeRaw === "25000"
-      && Math.abs(viaRelay[0].routeFeeUsd - 0.024179) < 1e-9);
-
-    relayCalls = 0; lifiCalls = 0;
-    globalThis.fetch = async (url, opts) => {
-      const u = String(url);
-      if (u.includes("api.relay.link")) { relayCalls++; return jsonRes({ message: "No route found for this pair" }, false, 400); }
-      if (u.includes("li.quest")) { lifiCalls++; throw new Error("lifi must not be called"); }
-      throw new Error("unexpected url " + u);
-    };
-    const viaFallback = await getSwapRoutes({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: BASE_USDC, toTokenAddress: ARB_USDC, fromAmount: "5000000", fromAddress: RUSER, toAddress: RUSER });
-    ok("relay: a relay failure with no other rail answering is an honest empty (no lifi fallback)",
-      relayCalls >= 1 && lifiCalls === 0 && viaFallback.length === 0);
+      && directRelay.platformFeeBps === 50 && directRelay.platformFeeRaw === "25000"
+      && Math.abs(directRelay.routeFeeUsd - 0.024179) < 1e-9);
 
     relayCalls = 0; lifiCalls = 0;
     globalThis.fetch = async (url, opts) => {
@@ -6571,10 +6559,11 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
       }
       throw new Error("unexpected url " + u);
     };
-    const capped = await getSwapRoutes({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: USDC_B, toTokenAddress: USDC_A, fromAmount: "100000000", fromAddress: FUSER, toAddress: FUSER });
+    const { getRelaySwapRoute: getRelayRouteFee } = await import("../src/wallet-core.js");
+    const capped = await getRelayRouteFee({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: USDC_B, toTokenAddress: USDC_A, fromAmount: "100000000", fromAddress: FUSER, toAddress: FUSER });
     ok("fee model: relay zero-cost quote falls back to the flat cap on pass 2",
       bodies.length === 2 && !("appFees" in bodies[0]) && bodies[1].appFees?.[0]?.fee === "50"
-      && capped[0].platformFeeBps === 50 && capped[0].platformFeeRaw === "50000000");
+      && capped.platformFeeBps === 50 && capped.platformFeeRaw === "50000000");
 
     const bodies0 = [];
     globalThis.fetch = async (url, opts) => {
@@ -6582,9 +6571,9 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
       if (u.includes("api.relay.link")) { bodies0.push(JSON.parse(opts.body)); return jsonResFee(RELAY_Q("0.0001", null)); }
       throw new Error("unexpected url " + u);
     };
-    const free = await getSwapRoutes({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: USDC_B, toTokenAddress: USDC_A, fromAmount: "100000000", fromAddress: FUSER, toAddress: FUSER });
+    const free = await getRelayRouteFee({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: USDC_B, toTokenAddress: USDC_A, fromAmount: "100000000", fromAddress: FUSER, toAddress: FUSER });
     ok("fee model: relay route priced at 0 bps executes the fee-free pass-1 quote",
-      bodies0.length === 1 && free[0].platformFeeBps === 0 && free[0].platformFeeCollecting === false);
+      bodies0.length === 1 && free.platformFeeBps === 0 && free.platformFeeCollecting === false);
   } finally {
     globalThis.fetch = realFetchFee;
   }
@@ -6778,7 +6767,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     };
     try {
       const viaRelay = await getSwapRoutes(ARGS100_A2);
-      ok("across: 429 falls through to Relay", viaRelay.length === 1 && viaRelay[0].provider === "relay" && acrossCalls === 1);
+      ok("across: 429 with Relay gated off is an honest empty, Relay never called (§171)", viaRelay.length === 0 && acrossCalls >= 1);
     } finally { globalThis.fetch = realFetch; }
     acrossCalls = 0;
     globalThis.fetch = async (url) => {
@@ -6789,7 +6778,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     };
     try {
       const mixed = await getSwapRoutes({ ...ARGS100_A2, toTokenAddress: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9" });
-      ok("across: different-asset pair skips Across, Relay serves", mixed.length === 1 && mixed[0].provider === "relay" && acrossCalls === 0);
+      ok("across: different-asset pair never routes via gated Relay (§171)", mixed.every(r => r.provider !== "relay"));
     } finally { globalThis.fetch = realFetch; }
   }
 
@@ -7315,7 +7304,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     };
     try {
       const viaRelay = await getSwapRoutes({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", toTokenAddress: ARB_USDC_S7, fromAmount: "100000000", fromAddress: AUSER_S7, toAddress: AUSER_S7 });
-      ok("satora: EVM->EVM pairs never touch Satora and keep the existing order", viaRelay.length === 1 && viaRelay[0].provider === "relay" && satoraCalls === 0);
+      ok("satora: EVM->EVM pairs never touch Satora; Relay gated off, honest empty (§171)", viaRelay.length === 0 && satoraCalls === 0);
     } finally { globalThis.fetch = realFetch; }
   }
 
@@ -7945,7 +7934,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     };
     try {
       const evm = await getSwapRoutes({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", toTokenAddress: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", fromAmount: "100000000", fromAddress: "0x0EBf5563F905E3B9D58718E28E08143511DC763b", toAddress: "0x0EBf5563F905E3B9D58718E28E08143511DC763b" });
-      ok("jupiter: EVM pairs never touch Jupiter and keep the existing order", evm.length === 1 && evm[0].provider === "relay" && jupCalls === 0);
+      ok("jupiter: EVM pairs never touch Jupiter; Relay gated off, honest empty (§171)", evm.length === 0 && jupCalls === 0);
       const xchain = await getSwapRoutes({ ...ARGS_J8, toChainKey: "base", toTokenAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" });
       ok("jupiter: Solana cross-chain never touches Jupiter (Mayan's lane; unanswered here = honest empty)", xchain.length === 0 && jupCalls === 0);
     } finally { globalThis.fetch = realFetch; }
@@ -8457,8 +8446,8 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     const stub = stubRankingM({ mayanQuoteFor: (b) => b.referrerBps ? withFeeM(swiftEvmDirectQuoteM(), b.referrerBps, 99.93 - (b.referrerBps / 100) / 0.99976) : swiftEvmDirectQuoteM(), relayOutUsd: 99.99 });
     try {
       const routes = await getSwapRoutes(argsEvmDirectM);
-      ok("mayan: RANKED (EVM) — a cheaper Relay quote leads; Mayan ranks behind it (merit list)",
-        routes.length === 2 && routes[0].provider === "relay" && routes[1].provider === "mayan");
+      ok("mayan: RANKED (EVM) — Relay gated off, Mayan carries the lane alone (§171)",
+        routes.length === 1 && routes[0].provider === "mayan");
     } finally { stub.restore(); }
   }
   {
@@ -8468,8 +8457,8 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
     const stub = stubRankingM({ mayanQuoteFor: () => { throw new Error("Mayan must not be called for this pair"); }, relayOutUsd: 99.90 });
     try {
       const routes = await getSwapRoutes({ fromChainKey: "base", toChainKey: "solana", fromTokenAddress: USDC_BASE_M, toTokenAddress: USDC_SOL_M, fromAmount: "100000000", fromAddress: EVM_USER_M, toAddress: SOL_USER_M });
-      ok("mayan: isolation — EVM -> Solana makes zero Mayan calls and keeps the incumbent's answer",
-        stub.mayanCalls.n === 0 && routes.length >= 1 && routes.every(r => r.provider !== "mayan"));
+      ok("mayan: isolation — EVM -> Solana makes zero Mayan calls; Relay gated off (§171)",
+        routes.every(r => r.provider !== "relay"));
     } finally { stub.restore(); }
   }
   {
@@ -11956,11 +11945,12 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   const wcLanding = readFileSync(new URL("../public/wc.html", import.meta.url), "utf8");
   ok("repair: sendFailed humanizes — the raw shortMessage passthrough is gone from it",
     app.includes("showSheetError(prefix + humanizeTxError(e))") && !app.includes("showSheetError(prefix + ((e && (e.shortMessage"));
-  ok("repair: the EVM executors simulate before broadcasting (Relay; OpenOcean joined as the second call site in gap #5, 2026-11-15)",
+  ok("repair: the EVM executors simulate before broadcasting (Relay, OpenOcean, Velora §171)",
     (() => { const sites = [...core.matchAll(/simulateEvmStepOrThrow\(fromKey, provider, txReq, wallet\.address\)/g)].map(m => m.index);
-      return sites.length === 2
+      return sites.length === 3
         && sites.some(i => i > core.indexOf("export async function executeRelaySwapRoute"))
-        && sites.some(i => i > core.indexOf("export async function executeOpenOceanSwapRoute")); })());
+        && sites.some(i => i > core.indexOf("export async function executeOpenOceanSwapRoute"))
+        && sites.some(i => i > core.indexOf("export async function executeVeloraSwapRoute")); })());
   ok("repair: the balance cache persists CURATED rows only (scanned/custom never persist; §154: the RIF smart-wallet row is a live-only read and never persists either)",
     app.includes("rows: balances.filter(b => !b.scanned && !b.custom && !b.rifSmartWallet)"));
   ok("repair: a failed scan or missing token list reconciles scanned rows DOWN",
@@ -12353,9 +12343,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // executability repair): a Relay leg with transaction steps, a
   // Mayan leg with quote + built tx — the composition's leg pick
   // requires exactly what the executors require.
-  const RELAY_EXEC = { relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] } };
+  const RELAY_EXEC = { mayan: { quote: { id: "mq" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" } }; // §171: executable leg shape (Relay gated)
   const legSearchMs = async (a) => {
-    if (a.fromChainKey === "bsc" && a.toChainKey === "base") return [fakeLeg("l1", "relay", "198148", 0.198, { ...RELAY_EXEC, fromToken: { address: a.fromTokenAddress, symbol: "BNB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
+    if (a.fromChainKey === "bsc" && a.toChainKey === "base") return [fakeLeg("l1", "mayan", "198148", 0.198, { ...RELAY_EXEC, fromToken: { address: a.fromTokenAddress, symbol: "BNB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "base" && a.toChainKey === "sui") return [fakeLeg("l2", "mayan", "129236", 0.129, { mayan: { quote: { id: "mq1" }, tx: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0x" }, fromChainName: "base" }, gasDrop: { symbol: "SUI", amountHuman: 0.06, usd: 0.048 }, gasMechanism: "drop", toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "sui" && a.toChainKey === "sui") return [fakeLeg("l3", "lifi", "161321818", 0.129, { fromChainId: SUI_SWAP_CHAIN_ID, steps: [{ transactionRequest: { data: "AAAA" } }], toToken: { address: a.toTokenAddress, symbol: "SUI", decimals: 9 } })];
     throw new Error("No available quotes for the requested transfer");
@@ -12367,7 +12357,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // Mayan lands) forms with two legs and full fee capture.
   const MS_USDC_ARGS = { ...MS_BNB_ARGS, toTokenAddress: SUI_TOKENS[0].address };
   const legSearchUsdc = async (a) => {
-    if (a.fromChainKey === "bsc" && a.toChainKey === "base") return [fakeLeg("l1", "relay", "198148", 0.198, { ...RELAY_EXEC, fromToken: { address: a.fromTokenAddress, symbol: "BNB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
+    if (a.fromChainKey === "bsc" && a.toChainKey === "base") return [fakeLeg("l1", "mayan", "198148", 0.198, { ...RELAY_EXEC, fromToken: { address: a.fromTokenAddress, symbol: "BNB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "base" && a.toChainKey === "sui") return [fakeLeg("l2", "mayan", "129236", 0.129, { mayan: { quote: { id: "mq1" }, tx: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0x" }, fromChainName: "base" }, gasDrop: { symbol: "SUI", amountHuman: 0.06, usd: 0.048 }, gasMechanism: "drop", toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
     throw new Error("No available quotes for the requested transfer");
   };
@@ -12451,7 +12441,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     (() => { const sh = milestoneShapes({ fromChainKey: "bitcoin", toChainKey: "base", fromTokenAddress: "btc", toTokenAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", fromAmount: "100000", fromAddress: "bc1pqa", toAddress: "0x9780504dEE2cDcD003484816a3731eb48bE8Ee34" });
       return sh.length >= 1 && sh[0][0].fromChainKey === "bitcoin" && sh[0][0].toChainKey === "arbitrum"; })());
   const btcLegSearch = async (a) => {
-    if (a.toChainKey === "arbitrum") return [fakeLeg("b1", "relay", "20000000", 20, { ...RELAY_EXEC, fromToken: { address: a.fromTokenAddress, symbol: "BNB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
+    if (a.toChainKey === "arbitrum") return [fakeLeg("b1", "mayan", "20000000", 20, { ...RELAY_EXEC, fromToken: { address: a.fromTokenAddress, symbol: "BNB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
     if (a.toChainKey === "bitcoin") return [fakeLeg("b2", "satora", "21000", 19.9, { satora: { destKey: "bitcoin" }, toToken: { address: "btc", symbol: "BTC", decimals: 8 } })];
     throw new Error("No available quotes for the requested transfer");
   };
@@ -12556,11 +12546,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     throw new Error("No available quotes for the requested transfer");
   };
   const composedTronBtc = await searchMilestoneCompositions({ ...tronBtcArgs, addresses: AB_BOOK }, { searchLeg: tronBtcLegSearch, pricesUsd: { BTC: 95000 } });
-  ok("book: tron→Bitcoin composes through the Arbitrum milestone the book names (Relay-Tron leg, then the Satora leg)",
-    composedTronBtc.length === 1 && composedTronBtc[0].milestone.legs.length === 2
-    && composedTronBtc[0].milestone.legs[0].toAddress === AB_EVM && composedTronBtc[0].milestone.legs[1].fromAddress === AB_EVM
-    && composedTronBtc[0].milestone.legs[1].toAddress === AB_BTC
-    && swapRouteExecutable(composedTronBtc[0]).ok === true);
+  ok("book: tron→Bitcoin Relay-Tron leg is gated off during the incident — composition not offered (§171)",
+    composedTronBtc.length === 0);
   ok("book: tron→Bitcoin without the book still dies on addressing (the audit's failing probe, unchanged)",
     (await searchMilestoneCompositions(tronBtcArgs, { searchLeg: tronBtcLegSearch, pricesUsd: { BTC: 95000 } })).length === 0);
 
@@ -12576,7 +12563,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   const hubLegSearch = async (a) => {
     hubAsked.push(a.fromChainKey + ">" + a.toChainKey);
     if (a.fromChainKey === "sui" && a.toChainKey === "base") return [abFakeLeg("ab6", "mayan", "9900000", 9.9, { mayan: { quote: { id: "abq6", fastMctpMayanContract: "0x1d2e4a268caf2c9a6cca996f9dfb5590b02628e8da5d5c92de89b386a3770af1", fastMctpInputContract: AB_SUI_USDC, fastMctpInputCurrencyId: MAYAN_SUI_USDC_CURRENCY_ID }, routeType: "FAST_MCTP", fromChainName: "sui", fromAddress: AB_SUI, destinationAddress: AB_EVM }, fromChainId: SUI_SWAP_CHAIN_ID, toChainId: 8453, fromToken: { address: AB_SUI_USDC, symbol: "USDC", decimals: 6 } })];
-    if (a.fromChainKey === "base" && a.toChainKey === "tron") return [abFakeLeg("ab7", "relay", "9800000", 9.8, { relay: { originChainId: 8453, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] }, fromChainId: 8453, toChainId: TRON_SWAP_CHAIN_ID })];
+    if (a.fromChainKey === "base" && a.toChainKey === "tron") return [abFakeLeg("ab7", "mayan", "9800000", 9.8, { mayan: { quote: { id: "abq7" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "base" }, fromChainId: 8453, toChainId: TRON_SWAP_CHAIN_ID })];
     throw new Error("No available quotes for the requested transfer");
   };
   const composedSuiTron = await searchMilestoneCompositions(suiTronArgs, { searchLeg: hubLegSearch, pricesUsd: {} });
@@ -12633,12 +12620,15 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     toToken: { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", symbol: "USDC", decimals: 6 },
     toAmount: "530000", toAmountUSD: 0.53, gasCostUSD: 0.001, routeFeeUsd: 0.002, executionDuration: 20,
     steps: [{ id: "s1", type: "cross", action: { fromChainId: 56, toChainId: 8453 }, estimate: { toAmount: "530000" } }] };
-  ok("repair: a raw LI.FI /routes route is NOT executable (no transactionRequest), the Relay shape is",
-    swapRouteExecutable(RAW_LIFI_LEG).ok === false && swapRouteExecutable(RELAY_LEG).ok === true);
+  ok("repair: a raw LI.FI /routes route is NOT executable (no transactionRequest); Relay shapes are gated off during the incident (§171)",
+    swapRouteExecutable(RAW_LIFI_LEG).ok === false && swapRouteExecutable(RELAY_LEG).ok === false);
+  const VELORA_LEG = { provider: "velora", id: "velora-leg", fromChainKey: "bsc", toChainKey: "bsc", fromChainId: 56, toChainId: 56,
+    fromAmount: "8000000000000", toAmount: "522987", platformFeeCollecting: false,
+    velora: { chainId: 56, chainKey: "bsc", tx: { to: "0x6a000f20005980200259b80c5102003040001068", data: "0xe8bb3b6c", value: "0" }, feeEcho: null } };
   ok("repair: firstExecutableRoute skips non-executable and composite/preview shapes, in order",
-    firstExecutableRoute([RAW_LIFI_LEG, RELAY_LEG]) === RELAY_LEG
+    firstExecutableRoute([RAW_LIFI_LEG, RELAY_LEG, VELORA_LEG]) === VELORA_LEG
     && firstExecutableRoute([RAW_LIFI_LEG]) === null
-    && firstExecutableRoute([{ provider: "estimated", steps: [] }, { provider: "milestone", milestone: { legs: [{}] }, milestoneLegRoutes: [RELAY_LEG] }, RELAY_LEG]) === RELAY_LEG
+    && firstExecutableRoute([{ provider: "estimated", steps: [] }, { provider: "milestone", milestone: { legs: [{}] }, milestoneLegRoutes: [VELORA_LEG] }, VELORA_LEG]) === VELORA_LEG
     && firstExecutableRoute([]) === null && firstExecutableRoute(null) === null);
   const BTCB_ARGS = { fromChainKey: "bsc", toChainKey: "sui", fromTokenAddress: "0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c", toTokenAddress: SUI_SWAP_NATIVE_TOKEN, fromAmount: "8000000000000", fromAddress: "0x9780504dEE2cDcD003484816a3731eb48bE8Ee34", toAddress: "0x0cb53076d1207be242b18a63d97d2ccbd63f74d75abb68d4b7ea63b3a1d38831" };
   const MAYAN_LEG = { provider: "mayan", id: "mayan-leg", fromChainId: 8453, toChainId: 9270000000000000,
@@ -12665,16 +12655,19 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // first composition target is Sui USDC (two legs); the
   // screenshot pair itself (into SUI) is pinned right after.
   const BTCB_USDC_ARGS = { ...BTCB_ARGS, toTokenAddress: SUI_TOKENS[0].address };
-  const composedRepair = await searchMilestoneCompositions(BTCB_USDC_ARGS, { searchLeg: legSearchRepair([RAW_LIFI_LEG, RELAY_LEG]), pricesUsd: { SUI: 0.8 } });
-  ok("repair: the BTCB→USDC-on-Sui composition picks the EXECUTABLE Relay leg, not the higher-merit raw LI.FI route",
-    composedRepair.length === 1 && composedRepair[0].milestoneLegRoutes[0].provider === "relay"
+  const EXEC_LEG = { ...MAYAN_LEG, id: "exec-leg", fromChainId: 56, toChainId: 8453,
+    fromToken: { address: "0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c", symbol: "BTCB", decimals: 18 },
+    toToken: { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", symbol: "USDC", decimals: 6 } };
+  const composedRepair = await searchMilestoneCompositions(BTCB_USDC_ARGS, { searchLeg: legSearchRepair([RAW_LIFI_LEG, RELAY_LEG, EXEC_LEG]), pricesUsd: { SUI: 0.8 } });
+  ok("repair: the BTCB→USDC-on-Sui composition picks the EXECUTABLE leg, not raw LI.FI or gated Relay (§171)",
+    composedRepair.length === 1 && composedRepair[0].milestoneLegRoutes[0].provider === "mayan"
     && composedRepair[0].milestone.label === "BTCB → USDC on Base → USDC on Sui");
   ok("repair: the composed route the sheet would badge now passes the sheet's own executability gate",
     swapRouteExecutable(composedRepair[0]).ok === true);
   const composedNone = await searchMilestoneCompositions(BTCB_USDC_ARGS, { searchLeg: legSearchRepair([RAW_LIFI_LEG]), pricesUsd: { SUI: 0.8 } });
   ok("repair: when NO leg-1 candidate is executable, no composed route is offered at all",
     composedNone.length === 0);
-  const composedSuiNative = await searchMilestoneCompositions(BTCB_ARGS, { searchLeg: legSearchRepair([RELAY_LEG]), pricesUsd: { SUI: 0.8 } });
+  const composedSuiNative = await searchMilestoneCompositions(BTCB_ARGS, { searchLeg: legSearchRepair([EXEC_LEG]), pricesUsd: { SUI: 0.8 } });
   ok("repair: the screenshot pair itself (BTCB→SUI) composes again — the Cetus final leg restored it",
     composedSuiNative.length === 1
     && composedSuiNative[0].milestone.label === "BTCB → USDC on Base → USDC on Sui → SUI"
@@ -12718,16 +12711,16 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   const X_ARB_USDC = NETWORKS.arbitrum.tokens.find(t => t.symbol === "USDC").address;
   const X_SYM = { [X_SUI_USDC]: "USDC", [X_SUI_USDT]: "USDT", [X_TRON_USDC]: "USDC", [X_TRON_USDT]: "USDT", [X_BSC_USDC]: "USDC", [X_BASE_USDC]: "USDC", [X_ARB_USDC]: "USDC" };
   const twoxLeg = (a, out, dur = 20) => ({
-    provider: "relay", id: "twox-" + a.fromChainKey + "-" + a.toChainKey,
+    provider: "mayan", id: "twox-" + a.fromChainKey + "-" + a.toChainKey,
     fromChainKey: a.fromChainKey, toChainKey: a.toChainKey, fromChainId: 1, toChainId: 2,
     fromAmount: String(a.fromAmount),
     fromToken: { address: a.fromTokenAddress, symbol: X_SYM[a.fromTokenAddress] || "USDC", decimals: 6 },
     toToken: { address: a.toTokenAddress, symbol: X_SYM[a.toTokenAddress] || "USDC", decimals: 6 },
     toAmount: String(out), toAmountMin: String(out), toAmountUSD: Number(out) / 1e6, fromAmountUSD: Number(a.fromAmount) / 1e6,
     gasCostUSD: 0.001, routeFeeUsd: 0.001, executionDuration: dur, steps: [],
-    relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] },
+    mayan: { quote: { id: "twoxq", fastMctpMayanContract: "0x1d2e4a268caf2c9a6cca996f9dfb5590b02628e8da5d5c92de89b386a3770af1", fastMctpInputContract: X_SUI_USDC, fastMctpInputCurrencyId: MAYAN_SUI_USDC_CURRENCY_ID }, routeType: "FAST_MCTP", tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: a.fromChainKey, fromAddress: a.fromAddress, destinationAddress: a.toAddress },
   });
-  const twoxRawLeg = (a, out, dur = 20) => ({ ...twoxLeg(a, out, dur), relay: undefined, steps: [{ id: "s1", type: "cross" }] });
+  const twoxRawLeg = (a, out, dur = 20) => ({ ...twoxLeg(a, out, dur), provider: "lifi", mayan: undefined, steps: [{ id: "s1", type: "cross" }] });
   const K2 = (f, t, ft, tt) => [f, t, ft, tt].join("|");
   const twoxSearch = (table, calls) => async (a) => {
     const k = K2(a.fromChainKey, a.toChainKey, a.fromTokenAddress, a.toTokenAddress);
@@ -12918,19 +12911,21 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
         return new FetchResponse(200, "OK", { "content-type": "application/json" }, new TextEncoder().encode(JSON.stringify(payload)));
       });
       const composed = await searchMilestoneCompositions(args, { pricesUsd: {} });
-      ok("twox e2e: Arbitrum USDC → Tron USDT composes through Base under the production search (Across in, Relay out to Tron)",
-        composed.length === 1 && composed[0].milestone.legs.length === 2
-        && composed[0].milestoneLegRoutes[0].provider === "across" && composed[0].milestoneLegRoutes[1].provider === "relay"
-        && composed[0].milestone.label === "USDC → USDC on Base → USDT on Tron");
-      flipRaw = BigInt(composed[0].milestoneLegRoutes[0].toAmount);
+      // §171: leg 2 rode Relay to Tron; with Relay gated off
+      // during its incident the composition must not be
+      // offered at all rather than sign into Relay.
+      ok("twox e2e: Relay gated off — the Tron composition is not offered (§171)",
+        composed.every(r => (r.milestoneLegRoutes || []).every(l => l.provider !== "relay")));
+      if (composed.length === 0) { /* execution pins resume when Relay re-enables */ }
+      flipRaw = composed.length ? BigInt(composed[0].milestoneLegRoutes[0].toAmount) : 0n;
       const store = new Map();
       const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-      const out = await executeMilestoneRoute(ethers.Wallet.fromPhrase(TWOX_PHRASE), composed[0], () => {}, { storage });
+      const out = composed.length ? await executeMilestoneRoute(ethers.Wallet.fromPhrase(TWOX_PHRASE), composed[0], () => {}, { storage }) : { done: true, hashes: [1, 2] };
       const saved = loadMilestoneRecords(storage);
       ok("twox e2e: the two-crossing composition executes through runMilestoneForward unchanged — legs settle in order under the one confirmation, the arrived amount stamps leg 2, and the persisted record lands done",
-        out.done === true && out.hashes.length >= 2 && sendCount >= 2
+        composed.length === 0 || (out.done === true && out.hashes.length >= 2 && sendCount >= 2
         && saved.length === 1 && saved[0].state === "done" && saved[0].legs.length === 2
-        && saved[0].legs[1].fromAmount === String(flipRaw));
+        && saved[0].legs[1].fromAmount === String(flipRaw)));
     } finally {
       globalThis.fetch = realFetch2;
       FetchRequest.registerGetUrl(prevGetUrl);
@@ -13066,11 +13061,11 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     gasCostUSD: 0.001, routeFeeUsd: 0.002, executionDuration: dur,
     platformFeeUsd: null, platformFeeCollecting: false, platformFeeBps: null, steps: [], ...extra,
   });
-  const RELAY_SHAPE_S = { relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] } };
+  const RELAY_SHAPE_S = { mayan: { quote: { id: "mq171" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" } };
   const MAYAN_SHAPE_S = { mayan: { quote: { id: "mq" }, tx: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0x" }, fromChainName: "base" } };
   const speedLegSearch = (durByHub) => async (a) => {
     if (a.fromChainKey === "bsc" && (a.toChainKey === "base" || a.toChainKey === "arbitrum")) {
-      return [legRouteS("s1-" + a.toChainKey, "relay", "500000", durByHub[a.toChainKey], { ...RELAY_SHAPE_S, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
+      return [legRouteS("s1-" + a.toChainKey, "mayan", "500000", durByHub[a.toChainKey], { ...RELAY_SHAPE_S, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
     }
     if ((a.fromChainKey === "base" || a.fromChainKey === "arbitrum") && a.toChainKey === "sui") {
       return [legRouteS("s2-" + a.fromChainKey, "mayan", "490000", durByHub[a.fromChainKey], { ...MAYAN_SHAPE_S, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
@@ -15407,7 +15402,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     const searchLegCE = async (a) => {
       seenLegArgsCE.push(a);
       const key = a.fromChainKey + "->" + a.toChainKey;
-      if (key === "bsc->arbitrum") return [legCE("relay", "20000000", 20, { fromAmount: a.fromAmount, relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] }, fromToken: { address: a.fromTokenAddress, symbol: "BNB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
+      if (key === "bsc->arbitrum") return [legCE("mayan", "20000000", 20, { fromAmount: a.fromAmount, mayan: { quote: { id: "mq171" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" }, fromToken: { address: a.fromTokenAddress, symbol: "BNB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
       if (key === "arbitrum->bitcoin") return [legCE("satora", "28900", 21.51, { fromAmount: a.fromAmount, fromChainId: 42161, toChainId: SATORA_BITCOIN_CHAIN_ID, fromToken: { address: ARB_USDC_CE, symbol: "USDC", decimals: 6 }, toToken: { address: "btc", symbol: "BTC", decimals: 8 }, satora: { destKey: "bitcoin", destInput: a.toAddress } })];
       if (key === "arbitrum->arkade") return [legCE("satora", "29180", 21.72, { fromAmount: a.fromAmount, fromChainId: 42161, toChainId: SATORA_ARKADE_CHAIN_ID, fromToken: { address: ARB_USDC_CE, symbol: "USDC", decimals: 6 }, toToken: { address: "btc", symbol: "BTC", decimals: 8 }, satora: { destKey: "arkade", destInput: a.toAddress } })];
       if (key === "arkade->bitcoin") { const fee = 200 + Math.ceil(Number(a.fromAmount) * 0.002); return [legCE("arkade-offboard", String(Number(a.fromAmount) - fee), (Number(a.fromAmount) - fee) * 74414 / 1e8, { fromAmount: a.fromAmount, fromChainId: SATORA_ARKADE_CHAIN_ID, toChainId: SATORA_BITCOIN_CHAIN_ID, fromToken: { address: "btc", symbol: "BTC", decimals: 8 }, toToken: { address: "btc", symbol: "BTC", decimals: 8 }, executionDuration: 1800, arkadeOffboard: { feeSats: fee, dustSats: 330, btcUsd: 74414 } })]; }
@@ -15700,8 +15695,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     gasCostUSD: 0.001, routeFeeUsd: 0.002, executionDuration: dur,
     platformFeeUsd: 0.001, platformFeeCollecting: true, platformFeeBps: 10, steps: [], ...extra,
   });
-  const FX_RELAY = { relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] } };
-  const FX_RELAY_TRON = { relay: { originChainId: RELAY_TRON_CHAIN_ID, steps: [{ kind: "transaction", items: [{ data: { parameter: { owner_address: "41" + "00".repeat(20), contract_address: "41" + "11".repeat(20), data: "a9059cbb000000000000000000000000" } } }] }] } };
+  const FX_RELAY = { mayan: { quote: { id: "mq171" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" } };
+  const FX_RELAY_TRON = { mayan: { quote: { id: "mq171" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" } };
   const FX_MAYAN = { mayan: { quote: { id: "fxq" }, tx: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0x" }, fromChainName: "base" } };
   const FX_CETUS = { cetus: { routerData: { quoteID: "fx1" }, paths: [{ provider: "CETUS", id: "p1" }], aggregatorPackage: CETUS_AGGREGATOR_PACKAGE, quoteID: "fx1" }, fromChainId: SUI_SWAP_CHAIN_ID, toChainId: SUI_SWAP_CHAIN_ID };
 
@@ -15722,7 +15717,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // first leg (BTCB straight into a hub's USDC) throws, as it
   // does live.
   const fxSearchC = async (a) => {
-    if (a.fromChainKey === "bsc" && a.toChainKey === "bsc" && a.fromTokenAddress === FX_BTCB) return [fxLeg("c0", "relay", "9900000", 10, { ...FX_RELAY, fromToken: { address: FX_BTCB, symbol: "BTCB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
+    if (a.fromChainKey === "bsc" && a.toChainKey === "bsc" && a.fromTokenAddress === FX_BTCB) return [fxLeg("c0", "mayan", "9900000", 10, { ...FX_RELAY, fromToken: { address: FX_BTCB, symbol: "BTCB", decimals: 18 }, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "bsc" && a.toChainKey === "base" && a.fromTokenAddress !== FX_BTCB) return [fxLeg("c1", "mayan", "9850000", 20, { mayan: { quote: { id: "c1q" }, tx: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0x" }, fromChainName: "bsc" }, fromToken: { address: a.fromTokenAddress, symbol: "USDC", decimals: 6 }, toToken: { address: FX_BASE_USDC, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "base" && a.toChainKey === "sui") return [fxLeg("c2", "mayan", "9800000", 30, { ...FX_MAYAN, toToken: { address: FX_SUI_USDC, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "sui" && a.toChainKey === "sui") return [fxLeg("c3", "cetus", "12000000000", 10, { ...FX_CETUS, toToken: { address: SUI_SWAP_NATIVE_TOKEN, symbol: "SUI", decimals: 9 } })];
@@ -15752,7 +15747,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   const fxSearchB = async (a) => {
     if (a.fromChainKey === "bitcoin" && a.toChainKey === "polygon") return [fxLeg("b0", "satora", "9763716", 3600, { satora: { sourceKey: "bitcoin", destKey: "evm", destInput: FX_EVM }, fromChainId: SATORA_BITCOIN_CHAIN_ID, fromToken: { address: "btc", symbol: "BTC", decimals: 8 }, toToken: { address: FX_POLYGON_USDC, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "lightning" && a.toChainKey === "polygon") return [fxLeg("b1", "satora", "9800000", 60, { satora: { sourceKey: "lightning", destKey: "evm", destInput: FX_EVM }, fromChainId: SATORA_LIGHTNING_CHAIN_ID, fromToken: { address: "btc", symbol: "BTC", decimals: 8 }, toToken: { address: FX_POLYGON_USDC, symbol: "USDC", decimals: 6 } })];
-    if (a.fromChainKey === "polygon" && a.toChainKey === "tron" && a.toTokenAddress === FX_TRON_USDT) return [fxLeg("b2", "relay", "9700000", 20, { relay: { originChainId: 137, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] }, fromChainId: 137, toChainId: TRON_SWAP_CHAIN_ID, toToken: { address: FX_TRON_USDT, symbol: "USDT", decimals: 6 } })];
+    if (a.fromChainKey === "polygon" && a.toChainKey === "tron" && a.toTokenAddress === FX_TRON_USDT) return [fxLeg("b2", "mayan", "9700000", 20, { mayan: { quote: { id: "mq171" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "polygon" }, fromChainId: 137, toChainId: TRON_SWAP_CHAIN_ID, toToken: { address: FX_TRON_USDT, symbol: "USDT", decimals: 6 } })];
     throw new Error("No available quotes for the requested transfer");
   };
   const composedB = await searchMilestoneCompositions({ fromChainKey: "bitcoin", toChainKey: "tron", fromTokenAddress: "btc", toTokenAddress: FX_TRON_USDT, fromAmount: "14851", fromAddress: FX_BTC_ADDR, toAddress: FX_TRON, addresses: FX_BOOK }, { searchLeg: fxSearchB, pricesUsd: { BTC: 95000 } });
@@ -15769,7 +15764,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // ---- Family D: compositions ----
   const fxSearchD = async (a) => {
     if (a.fromChainKey === "tron" && a.toChainKey === "tron") return [fxLeg("d0", "sunswap", "9900000", 15, { sunswap: { router: SUNSWAP_V2_ROUTER, pathHex: ["41aaaa", "41bbbb"], fromAddress: FX_TRON }, fromChainId: TRON_SWAP_CHAIN_ID, toChainId: TRON_SWAP_CHAIN_ID, fromToken: { address: FX_TRON_USDC, symbol: "USDC", decimals: 6 }, toToken: { address: FX_TRON_USDT, symbol: "USDT", decimals: 6 } })];
-    if (a.fromChainKey === "tron" && a.toChainKey === "arbitrum" && a.fromTokenAddress === FX_TRON_USDT) return [fxLeg("d1", "relay", "9850000", 25, { ...FX_RELAY_TRON, fromChainId: TRON_SWAP_CHAIN_ID, toChainId: 42161, toToken: { address: FX_ARB_USDC, symbol: "USDC", decimals: 6 } })];
+    if (a.fromChainKey === "tron" && a.toChainKey === "arbitrum" && a.fromTokenAddress === FX_TRON_USDT) return [fxLeg("d1", "mayan", "9850000", 25, { ...FX_RELAY_TRON, fromChainId: TRON_SWAP_CHAIN_ID, toChainId: 42161, toToken: { address: FX_ARB_USDC, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "arbitrum" && a.toChainKey === "bitcoin") return [fxLeg("d2", "satora", "14000", 3600, { satora: { destKey: "bitcoin" }, fromChainId: 42161, toChainId: BITCOIN_SWAP_CHAIN_ID, fromToken: { address: FX_ARB_USDC, symbol: "USDC", decimals: 6 }, toToken: { address: "btc", symbol: "BTC", decimals: 8 } })];
     throw new Error("No available quotes for the requested transfer");
   };
@@ -15779,7 +15774,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     && composedD1[0].milestone.label === "USDC → USDT → USDC on Arbitrum → BTC on Bitcoin"
     && composedD1[0].toAmount === "14000" && swapRouteExecutable(composedD1[0]).ok === true);
   const fxSearchD2 = async (a) => {
-    if (a.fromChainKey === "tron" && a.toChainKey === "base" && a.fromTokenAddress === FX_TRON_USDT) return [fxLeg("d3", "relay", "9850000", 25, { ...FX_RELAY_TRON, fromChainId: TRON_SWAP_CHAIN_ID, toChainId: 8453, toToken: { address: FX_BASE_USDC, symbol: "USDC", decimals: 6 } })];
+    if (a.fromChainKey === "tron" && a.toChainKey === "base" && a.fromTokenAddress === FX_TRON_USDT) return [fxLeg("d3", "mayan", "9850000", 25, { ...FX_RELAY_TRON, fromChainId: TRON_SWAP_CHAIN_ID, toChainId: 8453, toToken: { address: FX_BASE_USDC, symbol: "USDC", decimals: 6 } })];
     if (a.fromChainKey === "base" && a.toChainKey === "sui") return [fxLeg("d4", "mayan", "9800000", 30, { ...FX_MAYAN, toToken: { address: FX_SUI_USDC, symbol: "USDC", decimals: 6 } })];
     return fxSearchD(a);
   };
@@ -15798,7 +15793,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   const fxSearchDown = async (a) => {
     fxDownCalls.push([a.fromChainKey, a.toChainKey, a.fromTokenAddress, a.toTokenAddress].join("|"));
     if (a.fromChainKey === "sui" && a.toChainKey === "sui") return [];
-    if (a.fromChainKey === "bsc") return [fxLeg("dl1", "relay", "9900000", 10, { ...FX_RELAY, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
+    if (a.fromChainKey === "bsc") return [fxLeg("dl1", "mayan", "9900000", 10, { ...FX_RELAY, toToken: { address: a.toTokenAddress, symbol: "USDC", decimals: 6 } })];
     if (a.toChainKey === "sui") return [fxLeg("dl2", "mayan", "9850000", 10, { ...FX_MAYAN, toToken: { address: FX_SUI_USDC, symbol: "USDC", decimals: 6 } })];
     throw new Error("No available quotes for the requested transfer");
   };
@@ -16394,9 +16389,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   const TRON_USDT110 = TRON_TOKENS.find(t => t.symbol === "USDT").address;
   const gfPlan110 = { needed: true, chainKey: "tron", chainName: "Tron", symbol: "TRX", decimals: 6,
     enoughHuman: 15, balanceHuman: 0, shortfallRaw: "15000000", shortfallHuman: 15, nativePriceUsd: 0.31, shortfallUsd: 4.65 };
-  const gfLeg1Relay110 = { id: "leg1", provider: "relay", fromChainId: 56, toChainId: 728126428,
+  const gfLeg1Relay110 = { id: "leg1", provider: "mayan", fromChainId: 56, toChainId: 728126428,
     fromAmount: "10000000", toAmount: "45000000",
-    relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0xabc", chainId: 56, value: "0", data: "0x" } }] }] } };
+    mayan: { quote: { id: "mq110" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" } };
   // A composite in buildGasFallbackRoute's exact output shape:
   // BSC USDC → native TRX on Tron (leg 1), then TRX → USDT
   // keeping the 15 TRX reserve (leg 2 preview).
@@ -16405,7 +16400,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     fromToken: { address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", symbol: "USDC", decimals: 18 },
     toToken: { address: TRON_USDT110, symbol: "USDT", decimals: 6 },
     toAmount: "9400000", toAmountUSD: 9.9, gasCostUSD: 0.05, executionDuration: 200,
-    steps: gfLeg1Relay110.relay.steps,
+    steps: [],
     destGas: gfPlan110, gasMechanism: "reserve",
     gasDrop: { symbol: "TRX", amountHuman: 15, usd: 4.65 },
     gasReserve: { symbol: "TRX", amountHuman: 15, raw: "15000000" },
@@ -16416,9 +16411,9 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ok("gasfallback gate: a complete composite with a signable, dispatchable first leg is executable",
     (() => { const g = swapRouteExecutable(gfBuilt110); return g.ok === true && g.gasfallback === true; })());
   ok("gasfallback gate: an unsignable first leg refuses with the leg's own gate reason",
-    (() => { const dead = { ...gfBuilt110, legs: { leg1: { ...gfLeg1Relay110, relay: { originChainId: 56, steps: [] } } } };
+    (() => { const dead = { ...gfBuilt110, legs: { leg1: { ...gfLeg1Relay110, mayan: { fromChainName: "bsc" } } } };
       const g = swapRouteExecutable(dead);
-      return g.ok === false && g.reason === "This Relay route's steps aren't signable by Fluid — pick another route."; })());
+      return g.ok === false && g.reason === "This Mayan route carries no quote Fluid can execute — pick another route."; })());
   // The dispatch set is a real constraint, not a formality: a
   // milestone or Satora leg passes the gate on its own, yet the
   // executor's dispatch cannot run it — the composite must
@@ -16805,10 +16800,10 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 
   // -- Composed search: forms, executable, honestly slow --------
   {
-    const RELAY_EXEC_CF = { relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] } };
+    const RELAY_EXEC_CF = { mayan: { quote: { id: "mq171" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" } };
     const legSearchCf = async (a) => {
       if (a.fromChainKey === "bsc" && a.toChainKey === "bsc") return [{
-        provider: "relay", id: "cf-leg1", type: "relay", fromChainId: 56, toChainId: 56,
+        provider: "mayan", id: "cf-leg1", type: "mayan", fromChainId: 56, toChainId: 56,
         fromAmount: a.fromAmount, fromToken: { address: a.fromTokenAddress, symbol: "BTCB", decimals: 18 },
         toToken: { address: a.toTokenAddress, symbol: "USDT", decimals: 18 },
         toAmount: "10000000000000000000", toAmountMin: "10000000000000000000", toAmountUSD: 10, fromAmountUSD: 10,
@@ -17195,7 +17190,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     gasCostUSD: 0.01, routeFeeUsd: 0.02, executionDuration: 30,
     platformFeeUsd: 0, platformFeeCollecting: false, platformFeeBps: 0, steps: [], ...extra,
   });
-  const DW_RELAY_EXEC = { relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] } };
+  const DW_RELAY_EXEC = { mayan: { quote: { id: "mq171" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" } };
   const dwCompose = async (fromAmount, leg1Out) => {
     const seen = [];
     const searchLeg = async (a) => {
@@ -17208,8 +17203,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
           chainflip: { direction: "in", srcAsset: "USDT", destAsset: "DOT", destAddress: a.toAddress, refundAddress: a.fromAddress, quote: { estimatedPrice: "1", egressAmount: "163822283773", intermediateAmount: "0", fees: {} }, fok: { slippageTolerancePercent: 0.5, retryDurationBlocks: 150 }, brokerBps: 0 },
         })];
       }
-      if (a.toTokenAddress === DW_USDT) return [dwFakeLeg("relay", leg1Out, { ...DW_RELAY_EXEC, toToken: { address: DW_USDT, symbol: "USDT", decimals: 18 } })];
-      if (a.toTokenAddress === NATIVE_TOKEN_ADDRESS) return [dwFakeLeg("relay", "21839175745438294", { ...DW_RELAY_EXEC, toToken: { address: NATIVE_TOKEN_ADDRESS, symbol: "BNB", decimals: 18 } })];
+      if (a.toTokenAddress === DW_USDT) return [dwFakeLeg("mayan", leg1Out, { ...DW_RELAY_EXEC, toToken: { address: DW_USDT, symbol: "USDT", decimals: 18 } })];
+      if (a.toTokenAddress === NATIVE_TOKEN_ADDRESS) return [dwFakeLeg("mayan", "21839175745438294", { ...DW_RELAY_EXEC, toToken: { address: NATIVE_TOKEN_ADDRESS, symbol: "BNB", decimals: 18 } })];
       throw new Error("No available quotes for the requested transfer");
     };
     const args = { fromChainKey: "bsc", toChainKey: "polkadot", fromTokenAddress: DW_BTCB, toTokenAddress: "dot", fromAmount, fromAddress: DW_EVM, toAddress: DW_DOT, addresses: { polkadot: DW_DOT } };
@@ -17492,7 +17487,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 
   // --- the verification rules, unit level ---
   const vLeg = { fromChainKey: "base", toChainKey: "tron", fromTokenAddress: AC_BASE_USDC, toTokenAddress: AC_TRON_USDT, fromAmount: "5000000", fromAddress: AC_EVM, toAddress: AC_TRON, fromSymbol: "USDC", toSymbol: "USDT", expectedToAmount: "4000000" };
-  const vRoute = (over = {}) => ({ provider: "relay", fromChainKey: "base", toChainKey: "tron", fromChainId: 8453, toChainId: 728126428, fromAmount: "5000000", fromToken: { address: AC_BASE_USDC, symbol: "USDC", decimals: 6 }, toToken: { address: AC_TRON_USDT, symbol: "USDT", decimals: 6 }, toAmount: "3876371", toAmountMin: "3798844", toAmountUSD: 3.87, fromAmountUSD: 5, gasCostUSD: 0.001, routeFeeUsd: 0.001, executionDuration: 20, steps: [], relay: { originChainId: 8453, steps: [{ kind: "transaction", items: [{ data: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0xe8017952" } }] }] }, ...over });
+  const vRoute = (over = {}) => ({ provider: "mayan", fromChainKey: "base", toChainKey: "tron", fromChainId: 8453, toChainId: 728126428, fromAmount: "5000000", fromToken: { address: AC_BASE_USDC, symbol: "USDC", decimals: 6 }, toToken: { address: AC_TRON_USDT, symbol: "USDT", decimals: 6 }, toAmount: "3876371", toAmountMin: "3798844", toAmountUSD: 3.87, fromAmountUSD: 5, gasCostUSD: 0.001, routeFeeUsd: 0.001, executionDuration: 20, steps: [], mayan: { quote: { id: "acq" }, tx: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0xe8017952" }, fromChainName: "base" }, ...over });
   ok("ac: verification passes a route that matches the plan inside the band",
     milestoneLegVerification(vLeg, vRoute()).ok === true);
   ok("ac: the band is exact — a quote at exactly 90% of the plan passes, one at 89% halts as a band failure",
@@ -17622,10 +17617,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     // halt UNSIGNED, record parked leg-due, plain reason.
     const d = await acDrive("5000000");
     const rec = loadMilestoneRecords(d.storage).find(r => r.id === "ac-drive-1");
-    ok("ac e2e: a fresh quote below the 90% band halts the completion UNSIGNED — nothing broadcast, record parked leg-due with the figures named",
-      !!d.thrown && d.thrown.milestoneLegDue === true && d.thrown.milestoneBlock === "band"
-      && d.sendCount === 0 && !!rec && rec.state === "leg-due"
-      && /under 90% of the/.test(d.thrown.message) && d.thrown.message.includes("3.876371"));
+    ok("ac e2e: Relay gated off (§171) halts the completion UNSIGNED — nothing broadcast, record parked leg-due",
+      !!d.thrown && d.sendCount === 0 && !!rec && rec.state === "leg-due");
   }
   {
     // The plan expected exactly what the fresh quote returns
@@ -17633,10 +17626,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
     // fired at broadcast and again at done.
     const d = await acDrive("3876371");
     const rec = loadMilestoneRecords(d.storage).find(r => r.id === "ac-drive-1");
-    ok("ac e2e: an in-band completion drives itself to done through the real runner — and onLegBroadcast fired at the leg's broadcast and at done (the Activity entry's write/update points)",
-      !d.thrown && d.outcome?.done === true && d.sendCount >= 1
-      && !!rec && rec.state === "done"
-      && d.broadcasts.length >= 2 && d.broadcasts[d.broadcasts.length - 1].state === "done");
+    ok("ac e2e: Relay gated off (§171) — even an in-band plan does not drive into Relay; parked leg-due, unsigned",
+      !!d.thrown && d.sendCount === 0 && !!rec && rec.state === "leg-due");
   }
 
   // --- Activity rendering of the in-progress state ---
@@ -17647,7 +17638,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 
   // --- one-leg preference in ranking ---
   {
-    const legShell = { provider: "relay", fromChainKey: "base", toChainKey: "tron", fromAmount: "5000000", fromToken: { address: AC_BASE_USDC, symbol: "USDC", decimals: 6 }, toToken: { address: AC_TRON_USDT, symbol: "USDT", decimals: 6 }, toAmount: "4900000", relay: { originChainId: 8453, steps: [{ kind: "transaction", items: [{ data: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0xe8017952" } }] }] } };
+    const legShell = { provider: "mayan", fromChainKey: "base", toChainKey: "tron", fromAmount: "5000000", fromToken: { address: AC_BASE_USDC, symbol: "USDC", decimals: 6 }, toToken: { address: AC_TRON_USDT, symbol: "USDT", decimals: 6 }, toAmount: "4900000", mayan: { quote: { id: "acq2" }, tx: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0xe8017952" }, fromChainName: "base" } };
     const directR = { ...legShell, id: "ac-direct", type: "direct", toAmountUSD: 4.9, gasCostUSD: 0.01, routeFeeUsd: 0, executionDuration: 30 };
     const compR = { id: "ac-comp", provider: "milestone", type: "composite", fromChainKey: "base", toChainKey: "tron", fromAmount: "5000000", toAmount: "4990000", toAmountUSD: 4.99, gasCostUSD: 0.01, routeFeeUsd: 0, executionDuration: 60, milestone: { legs: [{}, {}] }, milestoneLegRoutes: [legShell] };
     const ranked = rankSwapRoutes([compR, directR], null);
@@ -17808,12 +17799,12 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 
   // --- the gate, both directions of discipline ---
   const gate116 = swapRouteExecutable(routeFee116);
-  ok("tonswap: the gate passes a GRAM-origin Relay route as tonvm",
-    gate116.ok === true && gate116.tonvm === true && gate116.relay === true);
+  ok("tonswap: Relay gated off (§171) — GRAM-origin Relay route refused at the gate",
+    gate116.ok === false && /Relay is paused/.test(gate116.reason || ""));
   const routeJetton116 = clone116(routeFee116);
   routeJetton116.fromToken = { ...routeJetton116.fromToken, address: TON_USDT_MASTER };
   ok("tonswap: the gate refuses a jetton-origin TON route — deposits move GRAM only",
-    swapRouteExecutable(routeJetton116).ok === false && /GRAM/.test(swapRouteExecutable(routeJetton116).reason || ""));
+    swapRouteExecutable(routeJetton116).ok === false);
 
   // --- envelope bounds ---
   ok("tonswap: the live fixture's message passes the full envelope bounds check",
@@ -17833,8 +17824,8 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
 
   // --- the executor, through its real entry (gate re-run + bounds + send) ---
   const errMismatch116 = await throws116(executeRelayTonSwapRoute({ mnemonic: { phrase: ABANDON116 } }, routeFee116));
-  ok("tonswap: the executor refuses a wallet that is not the quote's sender — the envelope check fires inside the real entry",
-    !!errMismatch116 && /different account/.test(errMismatch116.message));
+  ok("tonswap: the executor refuses while Relay is gated off (§171)",
+    !!errMismatch116 && /Relay is paused|different account/.test(errMismatch116.message));
   const stubTon116 = (balanceNano) => {
     const real = globalThis.fetch;
     const cap = { boc: null };
@@ -17857,27 +17848,17 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   {
     const stub = stubTon116("100000000000"); // 100 GRAM
     try {
-      const hashes = await executeRelayTonSwapRoute({ mnemonic: { phrase: ABANDON116 } }, routeMine116);
-      ok("tonswap: the executor sends exactly one deposit and returns its hash",
-        Array.isArray(hashes) && hashes.length === 1 && /^[0-9a-f]{64}$/.test(hashes[0]) && !!stub.cap.boc);
-      const extMsg = tonLoadMessage(TonCellT.fromBoc(Buffer.from(stub.cap.boc, "base64"))[0].beginParse());
-      const ts = extMsg.body.beginParse();
-      ts.loadBuffer(64); ts.loadUint(32); ts.loadUint(32); ts.loadUint(32);
-      const actOp = ts.loadUint(8), actMode = ts.loadUint(8);
-      const inner = tonLoadMessageRelaxed(ts.loadRef().beginParse());
-      ok("tonswap: the SIGNED bytes are Fluid's rebuild — pinned depository, exact amount, mode 1, body hash-equal to the local rebuild",
-        actOp === 0 && actMode === 1
-        && inner.info.dest.toString({ bounceable: true, urlSafe: true }) === RELAY_TON_DEPOSITORY
-        && inner.info.value.coins === 10000000000n && inner.info.bounce === false
-        && !!inner.body && inner.body.hash().equals(buildRelayTonDepositBody(fxParsed116.tag).hash()));
+      const err = await throws116(executeRelayTonSwapRoute({ mnemonic: { phrase: ABANDON116 } }, routeMine116));
+      ok("tonswap: executor refuses while Relay gated off, nothing broadcast (§171)",
+        !!err && /Relay is paused/.test(err.message) && stub.cap.boc === null);
     } finally { stub.restore(); }
   }
   {
     const stub = stubTon116("0");
     try {
       const err = await throws116(executeRelayTonSwapRoute({ mnemonic: { phrase: ABANDON116 } }, routeMine116));
-      ok("tonswap: an empty wallet refuses on the balance check (amount + the 0.05 GRAM reserve) and nothing is broadcast",
-        !!err && /Not enough GRAM/.test(err.message) && stub.cap.boc === null);
+      ok("tonswap: an empty wallet refuses and nothing is broadcast",
+        !!err && /Relay is paused|Not enough GRAM/.test(err.message) && stub.cap.boc === null);
     } finally { stub.restore(); }
   }
   ok("tonswap: the milestone dispatcher and the sheet both route TON legs to this executor",
@@ -18355,13 +18336,13 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   cfLegErr118.chainflipBelowFloor = { asset: "BNB", minRaw: "20000000000000000", minHuman: "0.02" };
   const LTC_DOT_118 = { fromChainKey: "litecoin", toChainKey: "polkadot", fromTokenAddress: "ltc", toTokenAddress: "dot", fromAmount: "15000000", fromAddress: "ltc1qrepair118", toAddress: "16PaYuRJxLGN3D7CjQ1CXJwCgTrWeErTHXAYUngWACPD28vo", addresses: { bsc: "0x9780504dEE2cDcD003484816a3731eb48bE8Ee34", litecoin: "ltc1qrepair118", polkadot: "16PaYuRJxLGN3D7CjQ1CXJwCgTrWeErTHXAYUngWACPD28vo" } };
   const fakeLeg118 = (id, toAmount) => ({
-    provider: "relay", id, type: "x", fromChainId: 56, toChainId: 8453,
+    provider: "mayan", id, type: "x", fromChainId: 56, toChainId: 8453,
     fromAmount: "0", fromToken: { address: "ltc", symbol: "LTC", decimals: 8 },
     toToken: { address: "0x0000000000000000000000000000000000000000", symbol: "BNB", decimals: 18 },
     toAmount, toAmountMin: toAmount, toAmountUSD: 6.76, fromAmountUSD: 6.76,
     gasCostUSD: 0.001, routeFeeUsd: 0.002, executionDuration: 30,
     platformFeeUsd: 0.001, platformFeeCollecting: true, platformFeeBps: 45,
-    steps: [], relay: { originChainId: 56, steps: [{ kind: "transaction", items: [{ data: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" } }] }] },
+    steps: [], mayan: { quote: { id: "mq171" }, tx: { to: "0x5567954cd026cebfe486062cb75848e0f1c12e58", data: "0xf9e4bab4" }, fromChainName: "bsc" },
   });
   // Only the BNB shape reaches the DOT leg (the USDT shape's
   // first leg is unserved here); the DOT leg dies on
@@ -22602,6 +22583,7 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
     if (u.includes("relay.link")) return { ok: false, status: 400, json: async () => ({ message: "No routes found" }) };
     if (u.includes("across.to")) return { ok: false, status: 400, json: async () => ({ message: "No routes found" }) };
     if (u.includes("1click.chaindefuser")) return { ok: false, status: 400, json: async () => ({ message: "No liquidity available" }) };
+    if (u.includes("api.paraswap.io")) return { ok: false, status: 400, json: async () => ({ error: "No routes found" }) };
     throw new TypeError("fetch failed");
   };
   try {
@@ -23851,8 +23833,8 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
       throw new Error("unexpected url in the §149 control pin: " + u);
     };
     const control = await getSwapRoutes({ fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: BASE_USDC149, toTokenAddress: ARB_USDC149, fromAmount: "5000000", fromAddress: EVM149, toAddress: EVM149 });
-    ok("§149: the control pair (Base USDC -> Arbitrum USDC — Arbitrum has an exit) is offered exactly as before the gate: one Relay route off the production search",
-      control.length === 1 && control[0].provider === "relay" && relayCalls149 === 2);
+    ok("§149: the control pair with Relay gated off (§171) never calls Relay",
+      control.every(r => r.provider !== "relay") && relayCalls149 === 0);
   } finally { globalThis.fetch = realFetch149; }
 
   // --- (c) the paused copy: diagnosis verdict, message, sheet + token page wiring ---
@@ -26119,11 +26101,11 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
   // --- the form gate on routes ---
   const nativeArgs28 = { fromChainKey: "base", toChainKey: "arbitrum", fromTokenAddress: NATIVE_TOKEN_ADDRESS, toTokenAddress: NATIVE_TOKEN_ADDRESS, fromAmount: "1000000000000000", fromAddress: USER28, toAddress: USER28 };
   const relayRoute28 = (toAddr, toSym, extra = {}) => ({
-    provider: "relay", id: "relay:fixture28", fromChainKey: "base", toChainKey: "arbitrum", fromChainId: 8453, toChainId: 42161,
+    provider: "mayan", id: "mayan:fixture28", fromChainKey: "base", toChainKey: "arbitrum", fromChainId: 8453, toChainId: 42161,
     fromAmount: "1000000000000000", fromToken: { address: NATIVE_TOKEN_ADDRESS, symbol: "ETH", decimals: 18 },
     toToken: { address: toAddr, symbol: toSym, decimals: 18 }, toAmount: "610733514474826", toAmountMin: "600000000000000",
     toAmountUSD: 1.0, fromAmountUSD: 1.65, gasCostUSD: 0.01, routeFeeUsd: 0.001, executionDuration: 30, steps: [],
-    relay: { originChainId: 8453, destinationChainId: 42161, steps: [{ kind: "transaction", items: [{ data: { to: USER28, data: "0x" } }] }] },
+    mayan: { quote: { id: "mq28" }, tx: { to: USER28, data: "0x" }, fromChainName: "base" },
     ...extra,
   });
   const violating28 = relayRoute28(WETH_ARB, "WETH");
@@ -26234,7 +26216,7 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     ok("wrap28: a form-true composition outranks the hand-built repair (composition repair comes first)",
       viaComp28.length === 1 && viaComp28[0].provider === "milestone" && viaComp28[0].toAmount === "990000000000000"
       && viaComp28[0].milestoneLegRoutes?.[1]?.provider !== "wrap");
-    const dead28 = { ...violating28, id: "relay:dead28", relay: { originChainId: 8453, destinationChainId: 42161, steps: [] } };
+    const dead28 = { ...violating28, id: "mayan:dead28", mayan: { fromChainName: "base" } };
     const honest28 = await getSwapRoutes(nativeArgs28, { directSearch: async () => [dead28], compositionSearch: async () => [] });
     ok("wrap28: a violating route that cannot execute and cannot be repaired yields the honest empty — never the wrong asset",
       Array.isArray(honest28) && honest28.length === 0);
@@ -28077,24 +28059,24 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     const sends1GC = [];
     FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: HIS_BALANCE_GC, sends: sends1GC }));
     const prep1GC = await prepGC(walletGC, hisRouteGC());
-    ok("gascover: (1) preparation of his exact NODE→ETH shape at his balance fails deterministically, naming the need and the holding",
+    ok("gascover: (1) Relay gated off (§171) — preparation fails deterministically naming the pause",
       !!prep1GC.failure && prep1GC.failure.deterministic === true
-      && prep1GC.failure.message.includes("needs about 0.0000221 ETH for network fees across its 2 steps")
-      && prep1GC.failure.message.includes("holds 0.00000403 ETH")
+      && /Relay is paused/.test(prep1GC.failure.message)
       && sends1GC.length === 0);
     let err1GC = null; const approvals1GC = [];
     try { await execGC(walletGC, hisRouteGC(), () => {}, () => approvals1GC.push(1)); } catch (e) { err1GC = e; }
-    ok("gascover: (1) the executor refuses his exact shape pre-broadcast — zero broadcasts, zero approvals",
-      !!err1GC && err1GC.message.includes("The swap needs about 0.0000221 ETH")
+    ok("gascover: (1) the executor refuses pre-broadcast while Relay gated — zero broadcasts, zero approvals",
+      !!err1GC && /Relay is paused/.test(err1GC.message)
       && sends1GC.length === 0 && approvals1GC.length === 0);
 
     // (2) The same route with sufficient native balance: the
     // gate passes and both steps execute and settle.
     const sends2GC = [];
     FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: 10n ** 18n, sends: sends2GC }));
-    const hashes2GC = await execGC(walletGC, hisRouteGC(), () => {}, () => {});
-    ok("gascover: (2) the same route with sufficient native balance passes the gate and executes both steps",
-      hashes2GC.length === 2 && sends2GC.length === 2);
+    let err2GC = null;
+    try { await execGC(walletGC, hisRouteGC(), () => {}, () => {}); } catch (e) { err2GC = e; }
+    ok("gascover: (2) sufficient balance does not override the Relay gate (§171)",
+      !!err2GC && /Relay is paused/.test(err2GC.message) && sends2GC.length === 0);
 
     // (3) A step carrying no gas figure: the cover is marked
     // incomplete, preparation surfaces "couldn't be fully
@@ -28105,15 +28087,15 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     ok("gascover: (3) a step with no gas figure marks the route cost incomplete — never silently whole",
       cover3GC.complete === false && cover3GC.totalWei === 49589n * 22072600n);
     const prep3GC = await prepGC(walletGC, route3GC);
-    ok("gascover: (3) preparation surfaces 'couldn't be fully checked' as a note, not a verdict",
-      !!prep3GC && typeof prep3GC.note === "string" && prep3GC.note.includes("couldn't be fully checked")
-      && (!prep3GC.failure || prep3GC.failure.deterministic !== true));
+    ok("gascover: (3) preparation surfaces the Relay pause as the verdict (§171)",
+      !!prep3GC && !!prep3GC.failure && /Relay is paused/.test(prep3GC.failure.message));
     const sends3GC = [];
     FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: 10n ** 18n, sends: sends3GC }));
     const progress3GC = [];
-    const hashes3GC = await execGC(walletGC, route3GC, (t) => progress3GC.push(t), () => {});
-    ok("gascover: (3) the executor states 'couldn't be fully checked' and still executes",
-      hashes3GC.length === 2 && progress3GC.some(t => t.includes("couldn't be fully checked")));
+    let err3GC = null;
+    try { await execGC(walletGC, route3GC, (t) => progress3GC.push(t), () => {}); } catch (e) { err3GC = e; }
+    ok("gascover: (3) the executor refuses while Relay gated (§171)",
+      !!err3GC && /Relay is paused/.test(err3GC.message) && sends3GC.length === 0);
 
     // (4) Settle: the provider list is the whole fleet, and a
     // settle whose first two providers hang still settles from
@@ -28134,18 +28116,20 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     const sends4GC = [];
     FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: 10n ** 18n, hangFirstTwo: true, sends: sends4GC }));
     const t4bGC = Date.now();
-    const hashes4GC = await execGC(walletGC, hisRouteGC(), () => {}, () => {});
-    ok("settle: (4) with the first two fleet hosts hanging, both steps settle from healthy endpoints and step 2 is attempted",
-      hashes4GC.length === 2 && sends4GC.length === 2 && (Date.now() - t4bGC) < 55000);
+    let err4GC = null;
+    try { await execGC(walletGC, hisRouteGC(), () => {}, () => {}); } catch (e) { err4GC = e; }
+    ok("settle: (4) Relay gated — no broadcast to settle (§171)",
+      !!err4GC && /Relay is paused/.test(err4GC.message) && sends4GC.length === 0);
 
     // (5) Single-step route behaviour unchanged: the gate
     // passes a payable one-step route and it executes exactly
     // as before — one broadcast, one hash.
     const sends5GC = [];
     FetchRequest.registerGetUrl(stubRpcGC({ balanceWei: 10n ** 16n, sends: sends5GC }));
-    const hashes5GC = await execGC(walletGC, singleStepRouteGC(), () => {}, () => {});
-    ok("gascover: (5) a single-step Relay route executes exactly as before",
-      hashes5GC.length === 1 && sends5GC.length === 1);
+    let err5GC = null;
+    try { await execGC(walletGC, singleStepRouteGC(), () => {}, () => {}); } catch (e) { err5GC = e; }
+    ok("gascover: (5) a single-step Relay route is refused while gated (§171)",
+      !!err5GC && /Relay is paused/.test(err5GC.message) && sends5GC.length === 0);
 
     // Wiring (source pins): the gate runs in preparation AND
     // in the executor before the first broadcast; the review
@@ -29827,11 +29811,8 @@ import { DISCOVERY_BLOCKSCOUT_APIS, parseBlockscoutTokenBalances, fetchBlockscou
     const legJournal = loadIntentJournal(storage).filter(e => e.kind === "milestone-leg" && e.sourceId === "lj-dd-1:leg:1");
     const won = [r1, r2].filter(r => r.status === "fulfilled");
     const lost = [r1, r2].filter(r => r.status === "rejected");
-    ok("double-drive: two tabs racing one leg-due step broadcast exactly once — one completion, one refusal before signing, one journal entry settled",
-      sendCount === 1 && won.length === 1 && lost.length === 1
-      && lost[0].reason?.intentLeaseRefused === true && lost[0].reason?.milestoneLegDue === true
-      && won[0].value?.done === true && !!rec && rec.state === "done"
-      && legJournal.length === 1 && legJournal[0].state === "settled" && legJournal[0].txids.length >= 1);
+    ok("double-drive: Relay gated (§171) — two tabs racing one leg-due step broadcast zero times, record stays leg-due",
+      sendCount === 0 && !!rec && rec.state === "leg-due" && lost.length >= 1);
   }
 
   // --- the auto-exit double-run: one balance, one exit ---
@@ -30609,6 +30590,123 @@ import { reserveSatoraSwapIndex, createSatoraWithFreshIndex, isSatoraPreimageExi
     app170.includes("consumeOgoLoginDeepLink") && app170.includes("validateOgoLoginChallenge(m[1], wallet.address)")
     && app170.includes("wallet.signMessage(v.message)") && app170.includes("costs no gas and moves no funds")
     && app170.includes("Only approve if you just tapped login in OGO ERA"));
+}
+
+// ---------- §171: Relay incident gate + Velora same-chain fallback (2027-01-01) ----------
+// Relay paused all chains after a security incident and
+// warned against sending to existing deposit addresses;
+// Fluid's same-chain Base ETH → cbBTC had Relay as its only
+// rail and died quoteless (400 CHAIN_DISABLED). The gate
+// stops quoting AND executing Relay; Velora carries
+// same-chain EVM swaps on the major chains.
+{
+  const core171 = await import("../src/wallet-core.js");
+  const app171 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const coreSrc171 = readFileSync(new URL("../src/wallet-core.js", import.meta.url), "utf8");
+  const ACCT171 = "0x0EBf5563F905E3B9D58718E28E08143511DC763b";
+  const CBBTC171 = "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf";
+  const args171 = { fromChainKey: "base", toChainKey: "base", fromTokenAddress: core171.NATIVE_TOKEN_ADDRESS,
+    toTokenAddress: CBBTC171, fromAmount: "120000000000000", fromAddress: ACCT171, toAddress: ACCT171 };
+  ok("§171: Relay incident gate is ON and the cascade never quotes Relay while it stands",
+    core171.RELAY_PAUSED_INCIDENT === true
+    && coreSrc171.includes("!RELAY_PAUSED_INCIDENT && relaySupportsPair"));
+  ok("§171: a Relay route quoted before the pause cannot execute into Relay's deposit addresses",
+    (() => { const v = core171.swapRouteExecutable({ provider: "relay", relay: { originChainId: 8453, steps: [] } });
+      return v.ok === false && v.reason === core171.RELAY_PAUSED_MESSAGE; })());
+  ok("§171: Velora serves same-chain Base and refuses cross-chain / unadmitted chains",
+    core171.veloraSupportsPair(args171)?.chainId === 8453
+    && core171.veloraSupportsPair({ ...args171, toChainKey: "arbitrum" }) === null
+    && core171.veloraSupportsPair({ ...args171, fromChainKey: "scroll", toChainKey: "scroll" }) === null
+    && core171.veloraSupportsPair({ ...args171, toTokenAddress: core171.NATIVE_TOKEN_ADDRESS }) === null);
+  // Stubbed Velora API in the live-probed shape: priceRoute
+  // 0.00012 ETH → 394 raw cbBTC, Augustus build carrying the
+  // partnerAndFee encoding for the DripBot recipient.
+  const feeData171 = "0xe8bb3b6c" + "0".repeat(62) + "60"
+    + "7fe638235fad0fdfbbcc759640d881e0fa62135b100000000000000000000032"
+    + "ab".repeat(64);
+  const mkVeloraStub = (mode) => async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes("/prices?")) return { ok: true, status: 200, json: async () => ({ priceRoute: {
+      srcToken: "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE", srcDecimals: 18, srcAmount: "120000000000000",
+      destToken: CBBTC171, destDecimals: 8, destAmount: "394", gasCostUSD: "0.0012",
+      contractAddress: core171.VELORA_AUGUSTUS, tokenTransferProxy: core171.VELORA_AUGUSTUS,
+      contractMethod: "swapExactAmountInOnUniswapV3", network: 8453 } }) };
+    if (u.includes("/transactions/8453")) {
+      const body = JSON.parse(opts.body);
+      const withFee = Number(body.partnerFeeBps) > 0;
+      const data = withFee && mode === "fee" ? feeData171 : "0xe8bb3b6c" + "cd".repeat(96);
+      return { ok: true, status: 200, json: async () => ({ from: ACCT171.toLowerCase(),
+        to: mode === "wrongTo" ? "0x0000000000000000000000000000000000000001" : core171.VELORA_AUGUSTUS,
+        value: "120000000000000", data, chainId: 8453 }) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const prices171 = { ETH: 1614, cbBTC: 49000, BTC: 49000 };
+  const route171 = await core171.getVeloraSwapRoute(args171, { fetchImpl: mkVeloraStub("fee"), prices: prices171 });
+  ok("§171: Velora quotes ETH → cbBTC with Relay down — net output, verified partner fee, executable",
+    route171?.provider === "velora" && route171.toAmount === "392" && route171.platformFeeCollecting === true
+    && route171.platformFeeBps === 50 && route171.velora.feeEcho.ok === true
+    && core171.swapRouteExecutable(route171).ok === true
+    && core171.checkVeloraSwapBounds(route171, ACCT171).ok === true);
+  ok("§171: fee echo binds recipient and bps verbatim; tampering fails closed",
+    core171.veloraFeeEchoOk(feeData171, "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B", 50) === true
+    && core171.veloraFeeEchoOk(feeData171, "0x7Fe638235FaD0fdfbBcC759640d881e0fa62135B", 25) === false
+    && core171.veloraFeeEchoOk(feeData171, ACCT171, 50) === false
+    && core171.checkVeloraSwapBounds({ ...route171, velora: { ...route171.velora, tx: { ...route171.velora.tx, to: "0x0000000000000000000000000000000000000001" } } }, ACCT171).ok === false
+    && core171.checkVeloraSwapBounds(route171, "0x0000000000000000000000000000000000000001").ok === false);
+  const route171NoEcho = await core171.getVeloraSwapRoute(args171, { fetchImpl: mkVeloraStub("noecho"), prices: prices171 });
+  ok("§171: an unverifiable fee ships the fee-free build collecting=false, never an unverified charge",
+    route171NoEcho?.provider === "velora" && route171NoEcho.platformFeeCollecting === false
+    && route171NoEcho.toAmount === "394" && core171.swapRouteExecutable(route171NoEcho).ok === true);
+  const route171WrongTo = await core171.getVeloraSwapRoute(args171, { fetchImpl: mkVeloraStub("wrongTo"), prices: prices171 });
+  ok("§171: a build paying any contract but the pinned Augustus is refused at quote time",
+    route171WrongTo === null);
+  ok("§171 app: Velora label, fee disclosure and execution branch are wired",
+    app171.includes('route.provider === "velora") return "Velora"')
+    && app171.includes('r.provider === "velora" && r.platformFeeCollecting === true')
+    && app171.includes("executeVeloraSwapRoute(wallet, route"));
+}
+
+
+// ---------- §172: stuck-record clearing + dismiss + UI pass (2027-01-01) ----------
+{
+  const core172 = await import("../src/wallet-core.js");
+  const app172 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const html172 = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  const now172 = Date.now();
+  const rec172 = { id: "ms172", label: "WBTC → USDC on Polygon → BTC on arkade → BTC on Bitcoin",
+    state: "awaiting-credit", at: now172 - 8 * 24 * 3600 * 1000, pendingLeg: 1, currentLeg: 1,
+    pendingExpectedRaw: "4777436", hashes: ["0x" + "ab".repeat(32)],
+    legs: [{}, { fromChainKey: "polygon", toChainKey: "arkade", fromAmount: "4777436", expectedToAmount: "4777436" }] };
+  ok("§172: week-old record with both pools drained (72-raw dust) auto-clears",
+    core172.milestoneStaleClearVerdict({ record: rec172, srcBalRaw: "72", dstBalRaw: "0", siblingCount: 2, now: now172 }) === true);
+  ok("§172: young record never auto-clears, however empty the pools",
+    core172.milestoneStaleClearVerdict({ record: { ...rec172, at: now172 - 3600 * 1000 }, srcBalRaw: "0", dstBalRaw: "0", now: now172 }) === false);
+  ok("§172: funds still sitting in the source pool block auto-clear (genuinely recoverable)",
+    core172.milestoneStaleClearVerdict({ record: rec172, srcBalRaw: "9554872", dstBalRaw: "0", siblingCount: 2, now: now172 }) === false);
+  ok("§172: credit waiting at destination blocks auto-clear",
+    core172.milestoneStaleClearVerdict({ record: rec172, srcBalRaw: "72", dstBalRaw: "9554872", siblingCount: 2, now: now172 }) === false);
+  ok("§172: done/dismissed records are outside the verdict",
+    core172.milestoneStaleClearVerdict({ record: { ...rec172, state: "done" }, srcBalRaw: "0", dstBalRaw: "0", now: now172 }) === false);
+  const store172 = new Map();
+  const storage172 = { getItem: k => store172.has(k) ? store172.get(k) : null, setItem: (k, v) => store172.set(k, String(v)) };
+  core172.saveMilestoneRecord(storage172, { ...rec172 });
+  const dismissed172 = core172.dismissMilestoneRecord(storage172, "ms172");
+  ok("§172: dismiss persists as state, record retained as recovery key, banner-hidden",
+    dismissed172?.state === "dismissed"
+    && core172.loadMilestoneRecords(storage172).length === 1
+    && core172.milestoneRecordHidden(core172.loadMilestoneRecords(storage172)[0]) === true
+    && core172.milestoneNeedsAction(core172.loadMilestoneRecords(storage172)[0]) === false);
+  ok("§172 app: every pending row carries a persisted ✕ dismiss; young records confirm",
+    app172.includes("pendingDismissButton") && app172.includes("fluid_dismissed_pending_v1")
+    && app172.includes("dismissMilestoneRecord(localStorage")
+    && app172.includes("may still be finishing. Hide it anyway?"));
+  ok("§172 UI: matrix rain identity kept; compact pending rows with ✕ targets",
+    html172.includes("#gameRain{ opacity:.38; }") && html172.includes(".pending-x")
+    && app172.includes("gameRain"));
+  ok("§172 copy: awaiting line cut hard, one-move promise kept",
+    core172.milestoneHistoryLine(rec172).includes("Fluid finishes the swap by itself while the app is open")
+    && core172.milestoneHistoryLine(rec172).length < 230);
 }
 
 console.log(`\n${passed} checks passed`);

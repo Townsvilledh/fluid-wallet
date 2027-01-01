@@ -35,7 +35,7 @@ import {
   gameHonoursForCounts, gameTitleForCounts, GAME_HONOUR_LADDER,
   stacksAddressFromPhrase, fetchStacksAccount, planStacksSend, sendStacks, isValidStacksAddress, stxMicroToStx, stacksRawToAmount, stacksExplorerTxUrl, STACKS_TOKENS, STACKS_EXPLORER,
   cosmosAddresses, getCosmosBalances, getCosmosAllBalances, sendCosmos, estimateCosmosFee, isValidCosmosAddress, formatCosmosSendIntent, COSMOS_CHAINS,
-  SKIP_ASSETS, skipChainOf, executeSkipSwapRoute, executeOpenOceanSwapRoute, executeSoroswapSwapRoute,
+  SKIP_ASSETS, skipChainOf, executeSkipSwapRoute, executeOpenOceanSwapRoute, executeVeloraSwapRoute, executeSoroswapSwapRoute,
   RECEIVE_NETWORKS, filterReceiveNetworks, receiveNetworkMatches, rankPickerTokens, pickerListState, cosmosSendSelection,
   FLUID_DOMAIN, validateFluidName, normalizeFluidName, canonicalHostAction, FLUID_CANONICAL_HOST, fluidNamePreviewHint, buildNameEntry, resolveFluidName, resolveChainRecipient, fetchNameRegistry, findNameForAddresses, annotateHistoryNames, lightningInvoiceForAddress, lightningTargetForNameEntry,
   buildSeedQuiz, seedQuizResults, seedQuizPassed, fetchServedBuildStamp, staleBuildAction,
@@ -60,7 +60,7 @@ import {
   loadSbtcPegRecords, advanceSbtcPegRecords, sbtcPegHistoryLine, sbtcPegPhase, executeBitflowSwapRoute, bitflowDisclosureLines, STACKS_SWAP_NATIVE_TOKEN, stacksAmountToRaw,
   executeAlgoSwapRoute, algoDisclosureLines, ALGORAND_SWAP_TOKENS,
   formatDestGasLine, executeGasFallbackRoute, completeGasFallbackSwap, advanceGasFallbackRecords, loadGasFallbackRecords, gasFallbackHistoryLine, gasFallbackNeedsAction,
-  executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck, milestoneTouchesArkade, homeFinishingTitle, milestoneDuplicatePending, raceDeadline, sheetBusyEscapeDue, milestoneDuplicateMessage, ARKADE_BOOT_TIMEOUT_MS, PENDING_ADVANCE_TIMEOUT_MS, EVM_SETTLE_WAIT_MS,
+  executeMilestoneRoute, completeMilestoneSwap, advanceMilestoneRecords, loadMilestoneRecords, milestoneHistoryLine, milestoneNeedsAction, milestoneRecordFromAmountHuman, milestoneRetryDelayMs, refusalRecheckDue, milestoneRecordDestinationCheck, gasFallbackRecordDestinationCheck, milestoneTouchesArkade, dismissMilestoneRecord, milestoneRecordHidden, homeFinishingTitle, milestoneDuplicatePending, raceDeadline, sheetBusyEscapeDue, milestoneDuplicateMessage, ARKADE_BOOT_TIMEOUT_MS, PENDING_ADVANCE_TIMEOUT_MS, EVM_SETTLE_WAIT_MS,
   createIntentJournalEntry, transitionIntentJournalEntry, loadIntentJournal, unfinishedIntentJournalEntries, reconcileIntentJournal, recordLeaseRefusal, intentJournalSentence,
   looksLikePoison, looksLikePoisonText, revokeApproval, revokeTronApproval, scanOnChainAllowances, LEGACY_ROUTER_DIAMOND,
   registerNetworks, fetchEvmChainSources, gateChains, probeChain, fetchStableTokens,
@@ -11870,6 +11870,7 @@ function swapRouteName(route) {
   if (route && route.provider === "oneclick") return "1Click";
   if (route && route.provider === "skip") return "Skip";
   if (route && route.provider === "openocean") return "OpenOcean";
+  if (route && route.provider === "velora") return "Velora";
   if (route && route.provider === "wrap") return route.wrap?.direction === "unwrap" ? "Direct unwrap" : "Direct wrap";
   if (route && route.provider === "nodebridge") return "LayerZero bridge";
   if (route && route.provider === "soroswap") return "Soroswap";
@@ -13143,6 +13144,7 @@ $("actSwap").onclick = () => {
     host.querySelectorAll("[data-gfb-line]").forEach((el, i) => {
       const r = records[i];
       el.textContent = gasFallbackHistoryLine(r);
+    el.appendChild(pendingDismissButton(() => { dismissPendingId("gf:" + r.id); paintHomeMilestoneSwaps(); }, pendingYoung(r)));
       if (gasFallbackNeedsAction(r)) {
         const b = document.createElement("button");
         b.className = "btn";
@@ -13175,12 +13177,13 @@ $("actSwap").onclick = () => {
   // fresh quote of the next leg, signed on tap).
   function paintMilestoneSwaps() {
     const host = $("wMilestone"); if (!host) return;
-    const records = loadMilestoneRecords(localStorage);
+    const records = loadMilestoneRecords(localStorage).filter(r => !milestoneRecordHidden(r));
     if (!records.length) { host.innerHTML = ""; return; }
     host.innerHTML = `<h4>Milestone swaps</h4>` + records.map(r => `<p class="tag" data-ms-line="${esc(r.id || "")}"></p>`).join("");
     host.querySelectorAll("[data-ms-line]").forEach((el, i) => {
       const r = records[i];
       el.textContent = milestoneHistoryLine(r);
+      if (r.state !== "done") el.appendChild(pendingDismissButton(() => { dismissMilestoneRecord(localStorage, r.id); paintMilestoneSwaps(); }, pendingYoung(r)));
       if (milestoneNeedsAction(r)) {
         const b = document.createElement("button");
         b.className = "btn";
@@ -13804,6 +13807,15 @@ $("actSwap").onclick = () => {
           platformFeeUsd = Number(r.platformFeeUsd);
           const amtUsd = Number(r.fromAmountUSD);
           if (amtUsd > 0) platformFeePct = (platformFeeUsd / amtUsd) * 100;
+        } else if (r.provider === "velora" && r.platformFeeCollecting === true && Number(r.platformFeeUsd) > 0) {
+          // Velora takes the partner fee out of the swap's
+          // OUTPUT inside the Augustus build; core verified
+          // the partnerAndFee encoding (recipient + bps)
+          // verbatim in the calldata before this route could
+          // be picked — disclose exactly that figure.
+          platformFeeUsd = Number(r.platformFeeUsd);
+          const amtUsd = Number(r.fromAmountUSD);
+          if (amtUsd > 0) platformFeePct = (platformFeeUsd / amtUsd) * 100;
         } else if (r.provider === "soroswap" && r.platformFeeCollecting === true && Number(r.platformFeeUsd) > 0) {
           // Soroswap takes the partner fee out of the swap's
           // INPUT, stated in the quote's own platformFee echo;
@@ -14246,6 +14258,15 @@ $("actSwap").onclick = () => {
         // approval when a token goes in, simulates, then signs
         // with the wallet's EVM key.
         hashes = await executeOpenOceanSwapRoute(wallet, route, (t) => msg("wMsg", t, true), recordEvmApproval);
+        srcExplorer = NETWORKS[fromKey].explorer;
+      } else if (route.provider === "velora") {
+        // Velora route (same-chain EVM fallback, 2027-01-01):
+        // core bounds-checks the quoted Augustus build
+        // (pinned contract, exact value, this wallet's build,
+        // the verified partner-fee encoding), takes its own
+        // exact-amount approval when a token goes in,
+        // simulates, then signs with the wallet's EVM key.
+        hashes = await executeVeloraSwapRoute(wallet, route, (t) => msg("wMsg", t, true), recordEvmApproval);
         srcExplorer = NETWORKS[fromKey].explorer;
       } else if (route.provider === "nodebridge") {
         // NodeOps NODE bridge (LayerZero OFT, 2026-11-28): core
@@ -15642,6 +15663,37 @@ const homeMilestoneNotes = new Map();
  *  for a driver to sign). Called from renderMain, so reopen
  *  + unlock surfaces it; every paint also kicks the
  *  auto-driver. */
+/** Per-record banner dismiss (§172): every stuck/finishing
+ *  row carries a ✕. Milestone records persist the dismissal
+ *  in their own state; other families persist ids here.
+ *  Dismissing hides the banner only — records are retained,
+ *  swaps keep finishing, nothing is deleted. Young records
+ *  (funds may genuinely be in flight) confirm first. */
+const DISMISSED_PENDING_KEY = "fluid_dismissed_pending_v1";
+function dismissedPendingIds() {
+  try { const v = JSON.parse(localStorage.getItem(DISMISSED_PENDING_KEY) || "[]"); return new Set(Array.isArray(v) ? v : []); }
+  catch { return new Set(); }
+}
+function dismissPendingId(id) {
+  try {
+    const ids = dismissedPendingIds(); ids.add(id);
+    localStorage.setItem(DISMISSED_PENDING_KEY, JSON.stringify([...ids].slice(-100)));
+  } catch { /* banner hides this paint regardless */ }
+}
+function pendingDismissButton(onDismiss, young) {
+  const x = document.createElement("button");
+  x.className = "pending-x";
+  x.textContent = "✕";
+  x.title = "Hide this swap";
+  x.setAttribute("aria-label", "Hide this swap");
+  x.onclick = (ev) => {
+    ev.stopPropagation();
+    if (young && !confirm("This swap may still be finishing. Hide it anyway? It keeps finishing in the background and nothing is deleted.")) return;
+    onDismiss();
+  };
+  return x;
+}
+const pendingYoung = (r) => !(Number(r?.at) > 0) || Date.now() - Number(r.at) < 7 * 24 * 60 * 60 * 1000;
 try {
   const dismissBtn = $("homeMilestoneDismiss");
   if (dismissBtn) dismissBtn.onclick = () => {
@@ -15668,13 +15720,14 @@ async function paintHomeMilestoneSwaps() {
   if (seq !== homeMilestonePaintSeq || !wallet) return;
   const host = $("homeMilestoneList"); if (!host) return;
   const records = loadMilestoneRecords(localStorage).filter(r => r.state === "leg-due" || r.state === "awaiting-credit");
-  const gfRecords = loadGasFallbackRecords(localStorage).filter(r => r.state === "leg2-due" || r.state === "awaiting-credit");
-  const satRecords = loadSatoraSwapRecords(localStorage).filter(r => !satoraSwapPhase(r.status).terminal);
-  const mayRecords = loadMayanSwapRecords(localStorage).filter(r => !mayanSwapPhase(r.status).terminal);
+  const dismissedIds = dismissedPendingIds();
+  const gfRecords = loadGasFallbackRecords(localStorage).filter(r => (r.state === "leg2-due" || r.state === "awaiting-credit") && !dismissedIds.has("gf:" + r.id));
+  const satRecords = loadSatoraSwapRecords(localStorage).filter(r => !satoraSwapPhase(r.status).terminal && !dismissedIds.has("sat:" + r.id));
+  const mayRecords = loadMayanSwapRecords(localStorage).filter(r => !mayanSwapPhase(r.status).terminal && !dismissedIds.has("may:" + r.id));
   // 1Click swaps in flight show their line and open the swap
   // sheet on tap, like Satora's and Mayan's: after the deposit
   // there is nothing to sign — the protocol settles or refunds.
-  const ocRecords = loadOneClickSwapRecords(localStorage).filter(r => !oneClickSwapPhase(r.status).terminal);
+  const ocRecords = loadOneClickSwapRecords(localStorage).filter(r => !oneClickSwapPhase(r.status).terminal && !dismissedIds.has("oc:" + r.id));
   if (!records.length && !gfRecords.length && !satRecords.length && !mayRecords.length && !ocRecords.length) { host.innerHTML = ""; card.classList.add("hidden"); kickPendingSwapDriver(); return; }
   // §165: the finishing card is dismissible for the session
   // and never modal — hiding it changes nothing about the
@@ -15706,6 +15759,12 @@ async function paintHomeMilestoneSwaps() {
   host.querySelectorAll("[data-home-ms]").forEach((el, i) => {
     const r = msEntries[i].r;
     el.textContent = msEntries[i].count > 1 ? `${msEntries[i].count} swaps — ${msEntries[i].line}` : msEntries[i].line;
+    el.appendChild(pendingDismissButton(() => {
+      for (const rec of loadMilestoneRecords(localStorage)) {
+        if (milestoneHistoryLine(rec) === msEntries[i].line && !milestoneRecordHidden(rec)) dismissMilestoneRecord(localStorage, rec.id);
+      }
+      paintHomeMilestoneSwaps();
+    }, pendingYoung(r)));
     if (milestoneNeedsAction(r)) {
       const b = document.createElement("button");
       b.className = "btn ghost";
@@ -15771,18 +15830,21 @@ async function paintHomeMilestoneSwaps() {
   });
   host.querySelectorAll("[data-home-sat]").forEach((el, i) => {
     el.textContent = satoraSwapHistoryLine(satRecords[i]);
+    el.appendChild(pendingDismissButton(() => { dismissPendingId("sat:" + satRecords[i].id); paintHomeMilestoneSwaps(); }, pendingYoung(satRecords[i])));
     el.style.cursor = "pointer";
     el.title = "Open in the swap sheet";
     el.onclick = () => $("actSwap").click();
   });
   host.querySelectorAll("[data-home-may]").forEach((el, i) => {
     el.textContent = mayanSwapHistoryLine(mayRecords[i]);
+    el.appendChild(pendingDismissButton(() => { dismissPendingId("may:" + mayRecords[i].id); paintHomeMilestoneSwaps(); }, pendingYoung(mayRecords[i])));
     el.style.cursor = "pointer";
     el.title = "Open in the swap sheet";
     el.onclick = () => $("actSwap").click();
   });
   host.querySelectorAll("[data-home-oc]").forEach((el, i) => {
     el.textContent = oneClickSwapHistoryLine(ocRecords[i]);
+    el.appendChild(pendingDismissButton(() => { dismissPendingId("oc:" + ocRecords[i].id); paintHomeMilestoneSwaps(); }, pendingYoung(ocRecords[i])));
     el.style.cursor = "pointer";
     el.title = "Open in the swap sheet";
     el.onclick = () => $("actSwap").click();

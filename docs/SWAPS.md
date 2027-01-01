@@ -116,7 +116,23 @@ The sources, per pair:
   App Fees). Sources: EVM chains and Tron (Fluid builds the Tron
   transaction locally from Relay's call parameters and inspects the
   built bytes before signing). Carries a gas top-up on EVM
-  destinations.
+  destinations. **Gated off since 2027-01-01 (§171):** Relay paused
+  all chains after a security incident and warned against sending
+  to existing deposit addresses, so Fluid neither quotes nor
+  executes Relay routes (including pre-quoted ones) until Relay's
+  status incident is resolved, the deposit-address warning is
+  cleared, and a fresh quote + bounds check passes on the exact
+  path — re-enabling is a deliberate code change, never automatic.
+- **Velora** (ParaSwap, §171, 2027-01-01) — same-chain EVM swaps on
+  Ethereum, OP Mainnet, BSC, Gnosis, Polygon, Base, Arbitrum and
+  Avalanche, through the pinned Augustus contract. Added because
+  same-chain major-chain swaps previously had Relay as their only
+  server rail (Across/Mayan exclude same-chain, 1Click lacks e.g.
+  cbBTC, OpenOcean serves long-tail chains only), so Relay's pause
+  left a liquid Base ETH→cbBTC pair quoteless. Fluid's fee rides
+  Velora's partner fee and is collected only when the built
+  calldata's fee encoding echo-verifies; otherwise the route ships
+  fee-free.
 - **Mayan** — Swift and Fast MCTP routes; carries a native gas drop
   (proven live by Fluid on Base → Sui, 2026-11-11).
 - **SunSwap** — Tron same-chain swaps (direct V2 router port,
