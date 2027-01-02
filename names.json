@@ -424,5 +424,13 @@
     "sol": "4fGujwsXg9eHv7CtocvPtn6u1kwFAZ1migrCG16y65Bt",
     "tron": "TVsf4vmdXDYPNHtTKL12CKWRdXboVVw6WR",
     "sui": "0x54cb12fd7ab220d79304ec49bdd65504d7ec1371970d7e97f4f0074a919be20d"
+  },
+  "warren": {
+    "evm": "0xdfBC85e1Af4424624108F15aD9fb8c73C0b7089D",
+    "btc": "bc1qt84x6te78z76qxa3gr0fa5ws240lpd3hvcxkz3",
+    "algo": "GMSYPGXZ5I6U5E5G6QGPIPPMPEJVGHVC4KD5LHUEXNTXAQIIF7GV4JNQ7M",
+    "sol": "FbRCSMB7vb2BTwR7Y4nZf3Cm5TRFVDERzBDNpD2LhP39",
+    "tron": "TWNDXeFhjsTcK8PdYwY5WwjRCwEcpWFrZr",
+    "sui": "0x0822f361c56b2344d332dbf608ffb1a905fa3647d8dfa48aca4069c46579d83a"
   }
 }
