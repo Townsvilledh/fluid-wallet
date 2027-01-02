@@ -2057,6 +2057,59 @@ export function amountUsdLine(amount, priceUsd) {
   return "≈ " + formatDisplayUsd(a * p);
 }
 
+/** The unit USD price a swap pick may show (§173, 2027-01-02 —
+ *  Ethuram's transparency order: the dollar value under the typed
+ *  amount and beside what he receives, always). The defect: the
+ *  amount painter priced an EVM pick only from a held token row
+ *  matched by contract or the pick's list price — a NATIVE pick
+ *  (Base ETH) has neither (its balance row carries no contract),
+ *  so typing 0.0012 ETH showed no dollars at all while the
+ *  balance line right above it did. Rules, by actual asset:
+ *  a native coin prices from its network's price symbol; an EVM
+ *  token prices by contract only (held row, then its own list
+ *  price) — EXCEPT a hand-verified pin in the network's own
+ *  token table, whose contract identity is known, so its peg
+ *  alias may price it (pinned cbBTC/WBTC as BTC, pinned WETH as
+ *  ETH, a pinned stable at $1); a same-symbol impostor at any
+ *  other contract inherits nothing. Non-EVM families keep the
+ *  symbol table their curated sets are built on. No price →
+ *  null, and the line stays honestly empty, never $0. Pure. */
+export function swapPickPriceUsd(netKey, token, prices, heldPriceUsd = null) {
+  if (!token) return null;
+  const held = Number(heldPriceUsd) > 0 ? Number(heldPriceUsd) : null;
+  const own = Number(token.priceUSD) > 0 ? Number(token.priceUSD) : null;
+  const table = prices || {};
+  const net = NETWORKS[netKey];
+  if (net) {
+    if (token.native) return (Number(table[net.priceSym]) > 0 ? Number(table[net.priceSym]) : null) || held || own;
+    if (held || own) return held || own;
+    const pin = (net.tokens || []).find(t => t.address && token.address
+      && String(t.address).toLowerCase() === String(token.address).toLowerCase());
+    if (!pin) return null;
+    if (pin.stable === true) return 1;
+    if (Number(table[pin.symbol]) > 0) return Number(table[pin.symbol]);
+    if (["cbbtc", "wbtc", "btcb", "tbtc"].includes(String(pin.symbol).toLowerCase()) && Number(table.BTC) > 0) return Number(table.BTC);
+    if (pin.symbol === "W" + net.symbol && Number(table[net.priceSym]) > 0) return Number(table[net.priceSym]);
+    return null;
+  }
+  return (Number(table[token.symbol]) > 0 ? Number(table[token.symbol]) : null) || own || held;
+}
+
+/** What a route's receive amount is worth in USD (§173): the
+ *  route's own toAmountUSD when the rail priced it, else the
+ *  receive amount at the destination pick's unit price the app
+ *  already holds. The defect: Velora priced its output from a
+ *  fresh getPrices() inside core, which can fail on the phone
+ *  while the app's held table (cache-hydrated) already knows
+ *  BTC — the card then read a bare "You receive" with no dollar
+ *  value. Neither source → null, never a fake $0. Pure. */
+export function routeReceiveUsd(route, receiveAmount, unitPriceUsd) {
+  const stated = Number(route?.toAmountUSD);
+  if (Number.isFinite(stated) && stated > 0) return stated;
+  const a = Number(receiveAmount), p = Number(unitPriceUsd);
+  return (Number.isFinite(a) && a > 0 && Number.isFinite(p) && p > 0) ? a * p : null;
+}
+
 /** Held-balance text for amount-deciding surfaces (2026-11-26
  *  defects A/B): the Swap sheet's From line, the Send sheet's
  *  token selector and balance line, and the All-networks send
@@ -33535,7 +33588,7 @@ export async function buildWrappedDeliveryRepairRoute(args, violatingRoute) {
   };
 }
 
-export async function getSwapRoutesDirect(args) {
+export async function getSwapRoutesDirect(args, { prices: pricesOpt = undefined } = {}) {
   // Scam swap block (token trust, 2026-11-17): before any
   // venue is queried, both sides resolve their trust verdicts
   // — a proof-grade Scam on either side refuses the search
@@ -33633,8 +33686,12 @@ export async function getSwapRoutesDirect(args) {
   // Injective EVM, Rootstock, Flare), beside Skip in the
   // same posture.
   if (openOceanSupportsPair(planArgs)) {
-    try { const oo = await getOpenOceanSwapRoute(planArgs); if (oo) routes.push(oo); } catch { /* OpenOcean is a candidate, never a single point of failure */ }
+    try { const oo = await getOpenOceanSwapRoute(planArgs, pricesOpt !== undefined ? { prices: pricesOpt } : {}); if (oo) routes.push(oo); } catch { /* OpenOcean is a candidate, never a single point of failure */ }
   }
+  // §173: the app's held price table rides in (pricesOpt) so
+  // Velora/OpenOcean price their USD figures from prices the
+  // phone already holds instead of a fresh core fetch that can
+  // fail and strip the receive dollar value off the card.
   // Velora (2027-01-01, the Relay-incident fallback):
   // same-chain EVM candidate on the major chains, beside
   // OpenOcean in the same posture — before this rail a
@@ -33644,7 +33701,7 @@ export async function getSwapRoutesDirect(args) {
   // on merit when Relay returns and carries the swap when
   // Relay is down.
   if (veloraSupportsPair(planArgs)) {
-    const ve = await askRail(() => getVeloraSwapRoute(planArgs));
+    const ve = await askRail(() => getVeloraSwapRoute(planArgs, pricesOpt !== undefined ? { prices: pricesOpt } : {}));
     if (ve) routes.push(ve);
   }
   // Soroswap (gap #9, 2026-11-15): the Stellar same-chain
@@ -33759,7 +33816,7 @@ export function applyLnFirstReceiveCost(routes, { firstReceive = false, btcUsd =
  *  the user's own seed; it flows through args untouched into
  *  the composition search, whose milestoneAddressFor consults
  *  it for intermediate chains (see there). */
-export async function getSwapRoutes(args, { directSearch = null, compositionSearch = null } = {}) {
+export async function getSwapRoutes(args, { directSearch = null, compositionSearch = null, prices = undefined } = {}) {
   // Scam swap block (token trust, 2026-11-17): the sheet's
   // entry point checks too, so the refusal lands before the
   // direct search or any composition machinery runs (the
@@ -33778,9 +33835,9 @@ export async function getSwapRoutes(args, { directSearch = null, compositionSear
   // one production compositions pass through.
   if (!directSearch && !compositionSearch && swapInboundGate(args)) return [];
   const directFn = directSearch || getSwapRoutesDirect;
-  const composeFn = compositionSearch || ((a) => searchMilestoneCompositions(a, { searchLeg: (x) => getSwapRoutesDirect(x) }));
+  const composeFn = compositionSearch || ((a) => searchMilestoneCompositions(a, { searchLeg: (x) => getSwapRoutesDirect(x, { prices }) }));
   let routes = null, directErr = null;
-  try { routes = await directFn(args); } catch (e) { directErr = e; }
+  try { routes = await directFn(args, { prices }); } catch (e) { directErr = e; }
   // Wrapped-delivery integrity (2026-11-28): partition the
   // direct answer by delivery FORM. Form-true routes proceed
   // exactly as before. When EVERY direct route states the
@@ -34927,11 +34984,14 @@ export function swapRouteCostLabel(route) {
  *  cost arithmetic still swapRouteCostLabel's (total cost,
  *  never gas alone). Pure; the sheet renders exactly these
  *  strings. */
-export function routeCardReceiveLine(route) {
+export function routeCardReceiveLine(route, receiveAmount = null, unitPriceUsd = null) {
   // No price read = no dollar claim. "$0.00" on a real quote
   // reads as receiving nothing (walk 2027-01-01, Velora
-  // cbBTC); the amount itself is on the card's left.
-  const usd = Number(route?.toAmountUSD);
+  // cbBTC); the amount itself is on the card's left. §173:
+  // when the rail left toAmountUSD unpriced, the card prices
+  // the receive amount from the app's held unit price instead
+  // of dropping the dollar value Ethuram ordered shown.
+  const usd = routeReceiveUsd(route, receiveAmount, unitPriceUsd);
   return usd > 0 ? "You receive ≈ " + formatDisplayUsd(usd) : "You receive";
 }
 export function routeCardCostLine(route) {
@@ -36209,7 +36269,7 @@ export async function fetchStableTokens(chainId) {
  *  markup's edge rather than a flat-rate label. Fluid never hides
  *  its fee in a spread, and never discloses a fee the quote will
  *  not actually charge. */
-export function formatSwapIntent({ fromAmount, fromSymbol, fromNetKey, toAmount, toSymbol, toNetKey, toolName, feeUsd, durationSec, platformFeeUsd, platformFeePct }) {
+export function formatSwapIntent({ fromAmount, fromSymbol, fromNetKey, toAmount, toSymbol, toNetKey, toolName, feeUsd, durationSec, platformFeeUsd, platformFeePct, fromUsd, toUsd }) {
   const f = swapChainOf(fromNetKey), t = swapChainOf(toNetKey);
   const secs = Math.max(1, Math.round(Number(durationSec) || 0));
   const when = Number.isFinite(durationSec)
@@ -36223,7 +36283,12 @@ export function formatSwapIntent({ fromAmount, fromSymbol, fromNetKey, toAmount,
   const platformFeeText = (Number.isFinite(pFee) && pFee > 0)
     ? ` Fluid fee: ${pFee < 0.01 ? "under $0.01" : "$" + pFee.toFixed(2)}${Number.isFinite(pPct) && pPct > 0 ? ` (${parseFloat(pPct.toFixed(3))}%)` : ""}.`
     : "";
-  return `Swap ${fromAmount} ${fromSymbol} on ${f.name} for about ${toAmount} ${toSymbol} on ${t.name} via ${toolName}. ` +
+  // §173 transparency: both sides carry their dollar value in
+  // the sentence he approves — what he pays and what he gets
+  // back — whenever a price is actually held; unpriced sides
+  // omit the clause, never a fake $0.
+  const usdClause = (v) => (Number(v) > 0 ? ` (≈ ${formatDisplayUsd(Number(v))})` : "");
+  return `Swap ${fromAmount} ${fromSymbol}${usdClause(fromUsd)} on ${f.name} for about ${toAmount} ${toSymbol}${usdClause(toUsd)} on ${t.name} via ${toolName}. ` +
          `Route + network fees about ${feeText}.${platformFeeText}${when} Confirm?`;
 }
 

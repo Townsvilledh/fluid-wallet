@@ -65,7 +65,7 @@ import {
   looksLikePoison, looksLikePoisonText, revokeApproval, revokeTronApproval, scanOnChainAllowances, LEGACY_ROUTER_DIAMOND,
   registerNetworks, fetchEvmChainSources, gateChains, probeChain, fetchStableTokens,
   fetchChainTokenList, chainTokenVerified, fetchJupiterStrictMap, getDexScreenerTokenInfo, dexChainIdForEvmChain,
-  getCgContractPrices, pegSymbolForToken, routeCardReceiveLine, routeCardCostLine, evmRowPriceUsd,
+  getCgContractPrices, pegSymbolForToken, routeCardReceiveLine, routeCardCostLine, evmRowPriceUsd, swapPickPriceUsd, routeReceiveUsd,
   scanEvmTokenBalances, getEvmTokenBalance, readEvmTokenMeta, formatTokenAmount,
   DISCOVERY_BLOCKSCOUT_APIS, discoverEvmAccountHoldings, probeEvmTokenContractChains,
   orderEvmScanList, fetchTokenMarketExtras, cgPlatformForChain, cgIdForSymbol, sparklineSvg,
@@ -12275,8 +12275,8 @@ $("actSwap").onclick = () => {
       <div id="wFromList" style="max-height:240px;overflow:auto"></div>
     </div>
     <input id="wAmt" data-autofocus inputmode="decimal" placeholder="Amount">
+    <p class="tag" id="wAmtUsd" style="margin:2px 0 0;color:var(--txt);font-weight:600"></p>
     <p class="tag" id="wFromBal" style="margin:2px 0 0"></p>
-    <p class="tag" id="wAmtUsd" style="margin:2px 0 0"></p>
     <button class="btn ghost" id="wFlip">${icon("swap", "ic ic-sm")} Flip</button>
     <label class="tag">To</label>
     <div style="display:flex;gap:8px">
@@ -12515,17 +12515,21 @@ $("actSwap").onclick = () => {
       }
     })();
   }
+  // The unit price either pick may show (§173): core's
+  // swapPickPriceUsd by actual asset — native from its
+  // network's price symbol (the old painter matched only
+  // contract rows, so Base ETH typed showed no dollars),
+  // EVM tokens by contract, pinned peg aliases only.
+  function pickPriceUsd(side) {
+    const t = pick[side];
+    if (!t) return null;
+    const held = swapHeldState(netSel[side], t)?.priceUsd ?? heldRowPriceUsd(netSel[side], t);
+    return swapPickPriceUsd(netSel[side], t, prices, held);
+  }
   function paintSwapAmtUsd() {
     const el = $("wAmtUsd"); if (!el) return;
     const t = pick.from;
-    // EVM picks price by contract only (2026-11-28): the held
-    // row's by-contract price, then the pick entry's own
-    // by-contract list price — the symbol table never prices
-    // an EVM token here either. Other families keep the
-    // symbol-first order their curated sets are built on.
-    const px = t ? (NETWORKS[netSel.from]
-      ? (heldRowPriceUsd(netSel.from, t) || Number(t.priceUSD) || null)
-      : (Number(prices[t.symbol]) || t.priceUSD || heldRowPriceUsd(netSel.from, t) || null)) : null;
+    const px = pickPriceUsd("from");
     if (t && px == null) kickSwapAmtPrice(t);
     el.textContent = amountUsdLine($("wAmt").value.trim(), px) || "";
   }
@@ -13512,7 +13516,7 @@ $("actSwap").onclick = () => {
         lightningFirstReceive: lnFirstReceive,
       };
       let routes = null, routeErr = null;
-      try { routes = await getSwapRoutes(swapArgs); } catch (e) { routeErr = e; }
+      try { routes = await getSwapRoutes(swapArgs, { prices: Object.keys(prices).length ? prices : undefined }); } catch (e) { routeErr = e; }
       if (stale()) return; // a newer search owns the sheet now
       if (!routes || !routes.length) {
         // A no-quote failure gets a diagnosed answer, not the bare
@@ -13568,7 +13572,7 @@ $("actSwap").onclick = () => {
         return msg("wMsg", "No route found for that pair and amount. Try a different pair or a larger amount.");
       }
       refusalDiagState = null; // progress clears the refusal cadence (repair batch, 2026-11-15)
-      const ranked = rankSwapRoutes(routes, Number(toTok.priceUSD) || null).slice(0, 3);
+      const ranked = rankSwapRoutes(routes, pickPriceUsd("to")).slice(0, 3);
       msg("wMsg", "");
       // Honest badging (2026-11-13 global repair): CHEAPEST /
       // FASTEST are claims about a route the user can actually
@@ -13606,7 +13610,7 @@ $("actSwap").onclick = () => {
         const recv = fmt(swapRawToAmount(r.toAmount, toTok.decimals));
         return `<button class="${ex.ok ? "netitem routecard" : "netitem"}" data-route="${i}" ${ex.ok ? "" : "disabled style=\"opacity:.45\""}>
             <span>${badges}${recv} ${esc(toTok.symbol)}<br><small style="color:var(--dim)">${esc(swapRouteName(r))} · ${swapDurationText(r.durationSec)} · ${esc(routeCardCostLine(r))}${r.usdMismatch ? " · ⚠ quoted value disagrees with the market price" : ""}</small>${r.entryCost ? `<br><small style="color:var(--warn)">Includes the one-time ${Number(r.entryCost.sats).toLocaleString()} sats Lightning channel opening — counted because your Lightning wallet has no channel yet; after it, receives cost no opening.</small>` : ""}${r.provider === "skip" && r.skip?.relayFee ? `<br><small style="color:var(--warn)">Includes the CCTP relay fee for this quote: ${fmt(swapRawToAmount(r.skip.relayFee.raw, 6))} USDC${r.skip.relayFee.usd ? ` (≈ ${usd(r.skip.relayFee.usd)})` : ""} — charged by the relay network, not by Fluid; it is already inside the amount you receive above.</small>` : ""}${(r.provider === "milestone" || r.provider === "oneclick") && (Number(r.durationSec) || 0) > 90 ? `<br><small style="color:var(--warn)">Slow route — about ${swapDurationText(r.durationSec)} in total${r.provider === "oneclick" ? " after your deposit confirms on its own network" : ""}, above the 1–1.5 minute staged-swap standard. No faster ${r.provider === "oneclick" ? "route" : "composition"} was found for this pair.</small>` : ""}${r.provider === "satora" && satoraRifDisclosureLines(r).length ? `<br><small style="color:var(--warn)">${esc(satoraRifDisclosureLines(r).join(" "))}</small>` : ""}${r.provider === "cctp-aptos" ? `<br><small style="color:var(--warn)">${esc(cctpAptosDisclosureLines(r).join(" "))}</small>` : ""}${r.provider === "bitflow" ? `<br><small style="color:var(--warn)">${esc(bitflowDisclosureLines(r).join(" "))}</small>` : ""}${(r.provider === "tinyman" || r.provider === "pact") ? `<br><small style="color:var(--warn)">${esc(algoDisclosureLines(r).join(" "))}</small>` : ""}</span>
-            <span style="text-align:right"><b>${esc(routeCardReceiveLine(r))}</b>${ex.ok ? '<br><span class="swapcta">Swap now ›</span>' : ""}</span></button>
+            <span style="text-align:right"><b>${esc(routeCardReceiveLine(r, swapRawToAmount(r.toAmount, toTok.decimals), pickPriceUsd("to")))}</b>${ex.ok ? '<br><span class="swapcta">Swap now ›</span>' : ""}</span></button>
           ${ex.ok ? "" : `<p class="tag" style="margin:2px 0 8px">${esc(ex.reason)}</p>`}`;
       }).join("");
       syncArkadeWarn(ranked);
@@ -13851,7 +13855,9 @@ $("actSwap").onclick = () => {
         }
         $("wIntentText").textContent = formatSwapIntent({
           fromAmount: amount, fromSymbol: fromTok.symbol, fromNetKey: fromKey,
+          fromUsd: Number(r.fromAmountUSD) > 0 ? Number(r.fromAmountUSD) : (Number(amount) * (pickPriceUsd("from") || 0) || null),
           toAmount: fmt(swapRawToAmount(r.toAmount, toTok.decimals)), toSymbol: toTok.symbol, toNetKey: toKey,
+          toUsd: routeReceiveUsd(r, swapRawToAmount(r.toAmount, toTok.decimals), pickPriceUsd("to")),
           toolName: swapRouteName(r), feeUsd: r.gasCostUSD, durationSec: r.durationSec,
           ...(platformFeeUsd != null ? { platformFeeUsd, platformFeePct } : {}),
         }) + ((fromTok.verified === false || toTok.verified === false) ? " ⚠ " + UNVERIFIED_CAUTION : "");

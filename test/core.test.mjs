@@ -3729,7 +3729,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   ok("rt-f08: honest routes are unflagged", ranked.find(r => r.id === "honest").usdMismatch === false);
   const appSrc = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
   ok("rt-f08: the app passes its independently sourced token price",
-    appSrc.includes("rankSwapRoutes(routes, Number(toTok.priceUSD)") && appSrc.includes("usdMismatch"));
+    appSrc.includes('rankSwapRoutes(routes, pickPriceUsd("to"))') && appSrc.includes("usdMismatch"));
 }
 
 // ---------- red-team F-10: agent request fallback ----------
@@ -9944,7 +9944,7 @@ ok("fee pot due exactly at $2", feePotReport([{ amount: 2, priceUsd: 1 }]).due =
   {
     const appSrc76 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
     ok("F5: the route row renders its cost through routeCardCostLine (swapRouteCostLabel's total, never gasCostUSD alone) and its receive value through routeCardReceiveLine",
-      appSrc76.includes("routeCardCostLine(r)") && appSrc76.includes("routeCardReceiveLine(r)")
+      appSrc76.includes("routeCardCostLine(r)") && appSrc76.includes("routeCardReceiveLine(r,")
       && !appSrc76.includes("fees ≈ ${usd(r.gasCostUSD)}"));
   }
 }
@@ -13432,7 +13432,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   ok("preview wiring: the search handler performs NO balance read before quoting routes",
     searchBlock.length > 0 && !searchBlock.includes("swapBalanceOf(") && !searchBlock.includes("swapExecutionGate(")
     && !searchBlock.includes("Checking your balance")
-    && searchBlock.indexOf("getSwapRoutes(swapArgs)") > searchBlock.indexOf("Searching routes across chains"));
+    && searchBlock.indexOf("getSwapRoutes(swapArgs,") > searchBlock.indexOf("Searching routes across chains"));
   ok("preview wiring: the search no longer answers the not-enough line — it renders routes instead",
     !searchBlock.includes("Not enough") && !searchBlock.includes("const have = await swapBalanceOf"));
   const tapStart = appP.indexOf('document.querySelectorAll("[data-route]")');
@@ -17718,7 +17718,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
   // --- FIX-B: a fresh search replaces, never coexists with, a stale card ---
   const searchStart115 = appSrc115.indexOf("const searchRoutes = async () => {");
   const clearAt115 = appSrc115.indexOf('$("wList").innerHTML = "";', searchStart115);
-  const searchCallAt115 = appSrc115.indexOf("routes = await getSwapRoutes(swapArgs)", searchStart115);
+  const searchCallAt115 = appSrc115.indexOf("routes = await getSwapRoutes(swapArgs,", searchStart115);
   ok("fixb app: every new search clears the previous route list (and its Arkade warning) BEFORE the search runs — no settle path can leave a stale executable card above the new answer",
     searchStart115 > 0 && clearAt115 > searchStart115 && searchCallAt115 > clearAt115
     && appSrc115.includes("syncArkadeWarn([]);"));
@@ -19762,7 +19762,7 @@ const { parseBolt12Offer, parseNameLnOffer, lightningTargetForNameEntry } = awai
       appSrc124.includes('id="tdMove"') && appSrc124.includes("function openMoveSheet(")
       && appSrc124.includes('id="wMoves"')
       && appSrc124.indexOf("movePairForRoute(fromKey, fromTok.address, toKey, toTok.address)") > 0
-      && appSrc124.indexOf("movePairForRoute(fromKey, fromTok.address, toKey, toTok.address)") < appSrc124.indexOf("getSwapRoutes(swapArgs)"));
+      && appSrc124.indexOf("movePairForRoute(fromKey, fromTok.address, toKey, toTok.address)") < appSrc124.indexOf("getSwapRoutes(swapArgs,"));
     ok("move: the docs carry the Move section in its post-removal truth — the empty table, the LADYS removal with its root cause, and the verification standard for any future pair",
       swapsSrc124.includes("Canonical-bridge moves") && swapsSrc124.includes("The pair table is EMPTY")
       && swapsSrc124.includes("calculateL2TokenAddress") && swapsSrc124.includes("funded holder"));
@@ -24968,13 +24968,13 @@ import { swapSearchBlind, swapSearchProbeOutcome, resetSwapSearchProbeState, SWA
   ok("§155: core's by-contract fetch is built on the platform map (one authority for list + price)",
     core155.includes("simple/token_price/${platform}") && core155.includes("const platform = cgPlatformForChain(chainId);"));
   ok("§155: the swap sheet's USD line resolves the held balance row's price and kicks a live by-contract fetch when nothing holds one",
-    app155.includes("|| heldRowPriceUsd(netSel.from, t) || null") && app155.includes("function kickSwapAmtPrice(t)")
+    app155.includes("heldRowPriceUsd(netSel[side], t)") && app155.includes("swapPickPriceUsd(netSel[side], t, prices, held)") && app155.includes("function kickSwapAmtPrice(t)")
     && app155.includes("const m = await getCgContractPrices(net.chainId, [t.address]);")
     && app155.includes("if (p != null && pick.from === t) { t.priceUSD = p; paintSwapAmtUsd(); paintSwapFromBal(); }"));
   ok("§155: the swap sheet still carries the USD line element under the amount input, repainted on every keystroke",
     app155.includes('<p class="tag" id="wAmtUsd"') && app155.includes('$("wAmt").addEventListener("input", paintSwapAmtUsd);'));
   ok("§155: route cards render the labelled receive + cost lines (no unlabelled receive figure remains)",
-    app155.includes("<b>${esc(routeCardReceiveLine(r))}</b>") && app155.includes("${esc(routeCardCostLine(r))}")
+    app155.includes("<b>${esc(routeCardReceiveLine(r, swapRawToAmount(r.toAmount, toTok.decimals), pickPriceUsd(\"to\")))}</b>") && app155.includes("${esc(routeCardCostLine(r))}")
     && !app155.includes('<span style="text-align:right">${usd(r.toAmountUSD)}'));
 }
 
@@ -30711,6 +30711,56 @@ import { reserveSatoraSwapIndex, createSatoraWithFreshIndex, isSatoraPreimageExi
   ok("§172 copy: awaiting line cut hard, one-move promise kept",
     core172.milestoneHistoryLine(rec172).includes("Fluid finishes the swap by itself while the app is open")
     && core172.milestoneHistoryLine(rec172).length < 230);
+}
+
+// ---------- §173: swap dollar transparency (2027-01-02) ----------
+// Ethuram, verbatim in substance: whenever the user types the
+// figures there should be the dollar value beneath it, and the
+// swap itself should show the dollar value received — paying vs
+// receiving transparent. His phone: Base ETH -> cbBTC, typed
+// 0.0012 with NO dollars beneath (native pick priced only from
+// contract rows it never has), route card 0.000039 cbBTC via
+// Velora with NO receive dollars (rail priced from a fresh core
+// price fetch that can fail while the app already holds BTC).
+{
+  const core173 = await import("../src/wallet-core.js");
+  const app173 = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+  const prices173 = { ETH: 1526.16, BTC: 46902 };
+  const native173 = { symbol: "ETH", address: core173.NATIVE_TOKEN_ADDRESS, decimals: 18, native: true, priceUSD: null };
+  ok("§173: native Base ETH pick prices from the network price symbol — typed 0.0012 shows its dollars",
+    core173.swapPickPriceUsd("base", native173, prices173) === 1526.16
+    && core173.amountUsdLine("0.0012", core173.swapPickPriceUsd("base", native173, prices173)) === "≈ $1.83");
+  const cbbtc173 = { symbol: "cbBTC", address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", decimals: 8, native: false, priceUSD: null };
+  ok("§173: pinned cbBTC prices as BTC by its verified contract",
+    core173.swapPickPriceUsd("base", cbbtc173, prices173) === 46902);
+  const impostor173 = { symbol: "cbBTC", address: "0x000000000000000000000000000000000000dEaD", decimals: 8, native: false, priceUSD: null };
+  ok("§173: a same-symbol impostor at another contract inherits no price",
+    core173.swapPickPriceUsd("base", impostor173, prices173) === null
+    && core173.swapPickPriceUsd("base", impostor173, prices173, 0.0001) === 0.0001);
+  ok("§173: receive dollars fall back to the held unit price when the rail left toAmountUSD unpriced",
+    Math.abs(core173.routeReceiveUsd({ toAmountUSD: null }, "0.000039", 46902) - 1.829178) < 1e-9
+    && core173.routeCardReceiveLine({ toAmountUSD: null }, "0.000039", 46902) === "You receive ≈ $1.83"
+    && core173.routeCardReceiveLine({ toAmountUSD: null }, "0.000039", null) === "You receive"
+    && core173.routeReceiveUsd({ toAmountUSD: 2.5 }, "0.000039", 46902) === 2.5);
+  const intent173 = core173.formatSwapIntent({ fromAmount: "0.0012", fromSymbol: "ETH", fromNetKey: "base",
+    fromUsd: 1.831392, toAmount: "0.000039", toSymbol: "cbBTC", toNetKey: "base", toUsd: 1.829178,
+    toolName: "Velora", feeUsd: 0.0016, durationSec: 20 });
+  ok("§173: confirm sentence carries both dollar values — paying and receiving",
+    intent173.includes("Swap 0.0012 ETH (≈ $1.83) on Base for about 0.000039 cbBTC (≈ $1.83) on Base via Velora."));
+  ok("§173: unpriced sides omit the dollar clause, never a fake $0",
+    !core173.formatSwapIntent({ fromAmount: "1", fromSymbol: "ETH", fromNetKey: "base", toAmount: "2",
+      toSymbol: "cbBTC", toNetKey: "base", toolName: "Velora", feeUsd: 0, durationSec: 20 }).includes("$0.00)"));
+  ok("§173 app: USD line sits directly beneath the typed amount, repainted per keystroke and per pick",
+    app173.indexOf('id="wAmt"') < app173.indexOf('id="wAmtUsd"')
+    && app173.indexOf('id="wAmtUsd"') < app173.indexOf('id="wFromBal"')
+    && app173.includes('$("wAmt").addEventListener("input", paintSwapAmtUsd);')
+    && app173.includes("paintSwapAmtUsd(); paintSwapFromBal(); }"));
+  ok("§173 app: held price table rides into route search; card + confirm price from held unit prices",
+    app173.includes("getSwapRoutes(swapArgs, { prices: Object.keys(prices).length ? prices : undefined })")
+    && app173.includes('routeReceiveUsd(r, swapRawToAmount(r.toAmount, toTok.decimals), pickPriceUsd("to"))'));
+  ok("§173 send: EVM send amount keeps its live USD line (checked, not regressed)",
+    app173.includes('id="sAmtUsd"') && app173.includes('$("sAmt").addEventListener("input", paintSendAmtUsd);')
+    && app173.includes('amountUsdLine($("sAmt").value.trim(), b ? pxOf(b) : null)'));
 }
 
 console.log(`\n${passed} checks passed`);
